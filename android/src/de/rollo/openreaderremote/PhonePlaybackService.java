@@ -13,7 +13,7 @@ import org.json.*;
 
 public class PhonePlaybackService extends Service {
     static final String START="start",PLAY="play",PAUSE="pause",STOP="stop",NEXT="next",PREVIOUS="previous",SEEK="seek",SPEED="speed",BOOST="boost";
-    static final String AUDIO_PREFS="phone_audio",BOOST_DB="boost_db";static final int MAX_BOOST_DB=12;
+    static final String AUDIO_PREFS="phone_audio",BOOST_DB="boost_db";static final int DEFAULT_BOOST_DB=12, MAX_BOOST_DB=18;
     static final String CHANNEL="openreader_phone_audio";static final int NOTIFY=731;
     static volatile Snapshot snapshot=new Snapshot("","",0,0,1f,"Idle",false,false);
     static final class Snapshot {
@@ -108,7 +108,7 @@ public class PhonePlaybackService extends Service {
     private void releaseBoost(){if(enhancer!=null){try{enhancer.release();}catch(Exception ignored){}enhancer=null;}}
     private void applyBoost(){
         if(player==null)return;
-        int db=Math.max(0,Math.min(MAX_BOOST_DB,getSharedPreferences(AUDIO_PREFS,MODE_PRIVATE).getInt(BOOST_DB,0)));
+        int db=Math.max(0,Math.min(MAX_BOOST_DB,getSharedPreferences(AUDIO_PREFS,MODE_PRIVATE).getInt(BOOST_DB,DEFAULT_BOOST_DB)));
         if(db==0){releaseBoost();boostUnavailable=false;return;}
         if(boostUnavailable)return;
         try{

@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.12 (development preview)
+## 2.13 (development preview)
+- Default narration boost +12 dB (preserves previously saved selections); slider spans 0 to +18 dB.
+
+## 2.12
 - Show the installed version on the update button and shorten the update-check timeout.
 - First test release for the phone-initiated updater.
 

@@ -28,7 +28,7 @@ public class PhonePlayerActivity extends Activity {
         readAlong=button("Read along",true);addBookmark=button("Add bookmark",false);row(root,readAlong,addBookmark);
         readAlong.setOnClickListener(v->openReader());addBookmark.setOnClickListener(v->bookmarkCurrent());
         speedLabel=text("Speed 1.0x",18,FG,true);speedLabel.setGravity(Gravity.CENTER);add(root,speedLabel,40,4);slower=button("Slower",false);faster=button("Faster",false);row(root,slower,faster);
-        int savedBoost=Math.max(0,Math.min(PhonePlaybackService.MAX_BOOST_DB,getSharedPreferences(PhonePlaybackService.AUDIO_PREFS,MODE_PRIVATE).getInt(PhonePlaybackService.BOOST_DB,0)));
+        int savedBoost=Math.max(0,Math.min(PhonePlaybackService.MAX_BOOST_DB,getSharedPreferences(PhonePlaybackService.AUDIO_PREFS,MODE_PRIVATE).getInt(PhonePlaybackService.BOOST_DB,PhonePlaybackService.DEFAULT_BOOST_DB)));
         boostLabel=text(boostText(savedBoost),18,FG,true);boostLabel.setGravity(Gravity.CENTER);add(root,boostLabel,40,2);
         SeekBar boost=new SeekBar(this);boost.setMax(PhonePlaybackService.MAX_BOOST_DB);boost.setProgress(savedBoost);
         boost.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));boost.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
@@ -37,7 +37,7 @@ public class PhonePlayerActivity extends Activity {
             @Override public void onProgressChanged(SeekBar bar,int db,boolean fromUser){if(!fromUser)return;boostLabel.setText(boostText(db));getSharedPreferences(PhonePlaybackService.AUDIO_PREFS,MODE_PRIVATE).edit().putInt(PhonePlaybackService.BOOST_DB,db).apply();if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.BOOST);}
             @Override public void onStartTrackingTouch(SeekBar bar){}
             @Override public void onStopTrackingTouch(SeekBar bar){}
-        });add(root,boost,48,2);add(root,text("Only changes narration volume. Start low; adjust while listening.",13,MUTED,false),-2,16);
+        });add(root,boost,48,2);add(root,text("Default +12 dB. Adjust from 0 to +18 dB; lower if too loud or distorted.",13,MUTED,false),-2,16);
         books=button("Choose a book",false);chapters=button("Chapters",false);bookmarks=button("Bookmarks",false);usePc=button("Use PC position",false);usePhone=button("Resume saved phone position",false);stop=button("Stop phone playback",false);Button back=button("Back to remote controls",false);
         add(root,books,52,10);row(root,chapters,bookmarks);add(root,usePc,52,10);add(root,usePhone,52,10);add(root,stop,52,10);add(root,back,52,8);
         batteryStatus=text("",13,MUTED,false);add(root,batteryStatus,-2,8);
