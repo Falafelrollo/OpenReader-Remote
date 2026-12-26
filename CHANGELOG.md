@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.10 (development preview)
+## 2.11 (development preview)
+- Phone-initiated private update checks, verified downloads and Android install confirmation.
+- Explicit signed APK publishing from a clean synchronized Git revision; no GitHub credentials on phone.
+
+## 2.10
 - User-controlled Android background battery exemption shortcut and current exemption state.
 - Shorter heartbeat timeout and logging of extended audio-buffer waits and service lifecycle.
 

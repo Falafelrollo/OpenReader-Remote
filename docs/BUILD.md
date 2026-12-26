@@ -17,3 +17,13 @@ The first build creates a local signing key and password under %LOCALAPPDATA%/Op
 The Python tests exercise authorization/dispatch and numbered MP3 segmentation with synthetic data. They do not prove compatibility with a physical phone, Windows power transitions or every network condition. For physical testing, use a small authorized text file: playback, pause/resume, previous/next, speed, volume, read-along, bookmarks, screen rotation, screen lock and Wi-Fi-to-mobile-data transitions.
 
 The SDK/JDK, compiled classes, installer downloads, signing material, APKs and test media are not checked in.
+
+## Publish an in-app update
+
+Increment versionCode and versionName in android/AndroidManifest.xml, run tests, and commit and synchronize the private Git checkout. After verifying origin/main on GitHub, run:
+
+```powershell
+py -3 publish_update.py
+```
+
+The script rebuilds and signs a clean Git revision matching local origin/main, then atomically publishes its version, commit SHA, hash and APK in local private state. The bridge exposes these through its existing authenticated Tailscale HTTPS connection. No GitHub token, private user data or signing password is shipped. A phone checks for a newer version when opening the player and can manually check for updates. Android requires the user's confirmation to install, and may first ask to allow installs from this source. Updates cannot downgrade the app or replace it with an APK signed by a different key. Publishing is an explicit release step, not an automatic installation of every Git commit. Once the project is public, GitHub Releases can replace the private distribution channel.

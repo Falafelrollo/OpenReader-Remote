@@ -124,9 +124,13 @@ def skip_sentence(ident, direction):
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from phone_stream import PhoneStream
+from update_channel import latest as latest_update, payload as update_payload, UpdateError
 PHONE=PhoneStream(api,APIError,doc_id,OPENER,read_json,save_json,STATE)
 
 def dispatch(method,path,body=None):
+    if method=="GET" and path=="/v1/update":
+        try: return latest_update(STATE/"updates")
+        except UpdateError: raise APIError(503,{"error":"Update is unavailable"}) from None
     if path.startswith("/v1/phone/"):
         return PHONE.path(method,path,body)
     if method=="GET" and path=="/v1/status":
@@ -176,6 +180,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not 0<n<=4096: raise APIError(400,{"error":"Invalid body size"})
                 body=json.loads(self.rfile.read(n))
             if "?" in self.path: raise APIError(400,{"error":"Unexpected query"})
+            update=re.fullmatch(r"/v1/update/apk/([a-f0-9]{64})",self.path)
+            if self.command=="GET" and update:
+                try: raw=update_payload(STATE/"updates",update.group(1))
+                except FileNotFoundError: raise APIError(404,{"error":"Update no longer available"}) from None
+                except UpdateError: raise APIError(503,{"error":"Update integrity check failed"}) from None
+                self.send_response(200);self.send_header("Content-Type","application/vnd.android.package-archive");self.send_header("Content-Length",str(len(raw)));self.send_header("Cache-Control","no-store");self.end_headers()
+                try: self.wfile.write(raw)
+                except (BrokenPipeError,ConnectionResetError): pass
+                return
             segment=re.fullmatch(r"/v1/phone/segment/([A-Za-z0-9_-]{32})/([0-9]{1,8})",self.path)
             if self.command=="GET" and segment:
                 PHONE.segment_relay(self,segment.group(1),int(segment.group(2)));return
