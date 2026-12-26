@@ -1,0 +1,38 @@
+# OpenReader Remote
+
+A native Android companion for OpenReader Desktop on Windows. Listen on your phone to locally generated Kokoro narration from your PC, even away from home, using a private Tailscale connection.
+
+**Status:** private development preview, v2.9. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
+
+## Features
+- Browse your OpenReader library, select a book and navigate reading segments.
+- Control playback on the PC or stream PC-generated audio directly to Android.
+- Background media service, play/pause, skip, narration speed, and app-only volume boost.
+- Read-along highlighting, tap-to-seek and local phone bookmarks.
+- Separate desktop and phone resume positions; private networking with authenticated requests.
+- Local playback diagnostics to help troubleshoot interruptions.
+
+## Getting started
+1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
+2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
+3. Install Python 3 on Windows, run the companion bridge setup and enable private Tailscale Serve.
+4. Build and install the Android APK, enter the private Tailscale HTTPS URL and pairing key, and select **Listen on phone**.
+
+See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.
+
+## Documentation
+- [Installation and setup](docs/INSTALL.md)
+- [Build and test guide](docs/BUILD.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Architecture and data](docs/ARCHITECTURE.md)
+- [Security and privacy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+
+## Compatibility
+Development has used OpenReader Desktop 5.7.2, Windows 10 and a Samsung Android phone. Android minimum SDK 26 (Android 8); actual compatibility with other devices and OpenReader versions is not yet established. Direct phone playback currently requires local Kokoro MP3 output. The bridge must remain running on the PC, together with OpenReader and Tailscale.
+
+## Privacy
+The bridge binds to loopback only. Tailscale Serve makes it available privately inside your tailnet; do not use Tailscale Funnel or configure public port forwarding. Credentials, books, generated audio, diagnostics, signing keys and SDK/build artifacts are excluded from source control. Use content you have permission to access.
+
+## License
+Private development project. No public licensing decision has been made yet.
