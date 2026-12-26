@@ -11,6 +11,10 @@ final class SegmentLookahead {
     void prune(int cursor){data.headMap(cursor,false).clear();data.tailMap(cursor+AHEAD,false).clear();}
     void clear(){data.clear();}
     int size(){return data.size();}
+    boolean canSeekForward(int cursor,int target,int readyOrdinal,int downloading,int preparing,int count){
+        return target>cursor&&target<=cursor+AHEAD&&target<count
+            &&(target==readyOrdinal||target==downloading||target==preparing||data.containsKey(target));
+    }
     int nextMissing(int cursor,boolean hasCurrent,int readyOrdinal,int count){
         for(int n=cursor+(hasCurrent?1:0);n<count&&n<=cursor+AHEAD;n++){
             if(n!=readyOrdinal&&!data.containsKey(n))return n;

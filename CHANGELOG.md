@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.16 (development preview)
+## 2.17 (development preview)
+- Read-along sentence taps and Next reuse the same four-segment lookahead for buffered forward seeks.
+
+## 2.16
 - Clear log button in playback diagnostics; automatic rolling retention keeps recent complete log entries within 12,000 characters.
 
 ## 2.15

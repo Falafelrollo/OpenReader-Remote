@@ -336,19 +336,17 @@ public class PhonePlaybackService extends Service {
     }
     private void seek(int target){
         if(count>0)target=Math.max(0,Math.min(count-1,target));
-        if(active){begin(target);return;}
+        if(active){
+            if(lookahead.canSeekForward(ordinal,target,readyOrdinal,loading,preparingOrdinal,count)){
+                diagnostic("Forward seek reusing buffered session");moveForward(target);
+            }else begin(target);
+            return;
+        }
         if(pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();
         // An intentional seek supersedes any asynchronous pause-position update.
         ++run;savingPause=false;resumeWhenSaved=false;ordinal=target;status="Paused";publish();
     }
-    private void skip(int direction){
-        if(doc.isEmpty())return;
-        int next=ordinal+direction;
-        if(direction==1&&active&&next<count&&(readyOrdinal==next||lookahead.get(next)!=null||loading==next||preparingOrdinal==next)){
-            diagnostic("Skip forward reusing buffered session");moveForward(next);return;
-        }
-        seek(next);
-    }
+    private void skip(int direction){if(!doc.isEmpty())seek(ordinal+direction);}
     private void stopAll(){if(active||pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();++run;savingPause=false;resumeWhenSaved=false;doc="";title="";status="Idle";active=false;playing=false;publish();stopForeground(true);foreground=false;stopSelf();}
     private PendingIntent action(String act,int code){Intent i=new Intent(this,PhonePlaybackService.class).setAction(act);return PendingIntent.getService(this,code,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
     private Notification notification(){Intent open=getPackageManager().getLaunchIntentForPackage(getPackageName());open.putExtra("showPhone",true);PendingIntent content=PendingIntent.getActivity(this,100,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title.isEmpty()?"OpenReader":title).setContentText(status+" • Sentence "+(ordinal+1)).setContentIntent(content).setOngoing(active).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous",action(PREVIOUS,1)).build()).addAction(new Notification.Action.Builder(active?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,active?"Pause":"Resume",action(active?PAUSE:PLAY,2)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next,"Next",action(NEXT,3)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Stop",action(STOP,4)).build()).setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2)).build();}
