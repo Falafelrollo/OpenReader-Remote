@@ -1,6 +1,9 @@
 # Changelog
 
-## 2.15 (development preview)
+## 2.16 (development preview)
+- Clear log button in playback diagnostics; automatic rolling retention keeps recent complete log entries within 12,000 characters.
+
+## 2.15
 - Buffer up to four upcoming numbered audio segments and reuse them when skipping forward.
 - Recover stalled audio downloads and decoder preparation independently, with explicit timeout diagnostics.
 

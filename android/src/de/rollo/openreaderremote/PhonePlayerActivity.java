@@ -46,11 +46,15 @@ public class PhonePlayerActivity extends Activity {
         Button updates=button("Check for app updates",false);add(root,updates,48,8);new AppUpdater(this,updates).connect(base,key);
         Button diagnostics=button("Playback diagnostics",false);add(root,diagnostics,48,8);
         diagnostics.setOnClickListener(v->{
-            String log=getSharedPreferences("playback_diagnostics",MODE_PRIVATE).getString("events","No diagnostic events yet.");
-            new AlertDialog.Builder(this).setTitle("Playback diagnostics").setMessage(log).setPositiveButton("Copy",(d,w)->{
+            SharedPreferences prefs=getSharedPreferences(PlaybackLog.PREFS,MODE_PRIVATE);
+            String log=PlaybackLog.trim(prefs.getString(PlaybackLog.EVENTS,""));
+            new AlertDialog.Builder(this).setTitle("Playback diagnostics").setMessage(log.isEmpty()?"No diagnostic events yet. Oldest entries are removed automatically.":log).setPositiveButton("Copy",(d,w)->{
                 android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
                 clipboard.setPrimaryClip(ClipData.newPlainText("OpenReader diagnostics",log));
                 Toast.makeText(this,"Diagnostics copied",Toast.LENGTH_SHORT).show();
+            }).setNeutralButton("Clear log",(d,w)->{
+                prefs.edit().remove(PlaybackLog.EVENTS).apply();
+                Toast.makeText(this,"Diagnostics cleared",Toast.LENGTH_SHORT).show();
             }).setNegativeButton("Close",null).show();
         });
         play.setOnClickListener(v->play());pause.setOnClickListener(v->send(PhonePlaybackService.PAUSE));previous.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));slower.setOnClickListener(v->rate(-0.1f));faster.setOnClickListener(v->rate(0.1f));books.setOnClickListener(v->selectBooks());chapters.setOnClickListener(v->locations(false));bookmarks.setOnClickListener(v->locations(true));usePc.setOnClickListener(v->selectPosition(pcOrdinal));usePhone.setOnClickListener(v->{if(phoneResume>=0)selectPosition(phoneResume);});stop.setOnClickListener(v->send(PhonePlaybackService.STOP));back.setOnClickListener(v->finish());

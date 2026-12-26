@@ -87,12 +87,10 @@ public class PhonePlaybackService extends Service {
     }};
     private void diagnostic(String event){
         // Fixed event descriptions only. Never log book text, server address or pairing keys.
-        SharedPreferences p=getSharedPreferences("playback_diagnostics",MODE_PRIVATE);
-        String old=p.getString("events","");
+        SharedPreferences p=getSharedPreferences(PlaybackLog.PREFS,MODE_PRIVATE);
+        String old=p.getString(PlaybackLog.EVENTS,"");
         String line=new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.US).format(new java.util.Date())+" "+event+"\n";
-        String all=old+line;
-        if(all.length()>12000){int cut=all.indexOf('\n',all.length()-12000);all=all.substring(cut>=0?cut+1:all.length()-12000);}
-        p.edit().putString("events",all).apply();
+        p.edit().putString(PlaybackLog.EVENTS,PlaybackLog.append(old,line)).apply();
     }
     private void inspectPlayback(long now){
         if(watchTick!=0&&now-watchTick>4000)diagnostic("Service timer stopped for "+((now-watchTick)/1000)+"s");
