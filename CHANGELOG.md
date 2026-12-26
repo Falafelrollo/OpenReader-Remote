@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.13 (development preview)
+## 2.14 (development preview)
+- Automatically resume when Android restores temporary audio focus, retaining buffered audio.
+- Manual pause, stop and permanent audio focus loss cancel automatic resume; explicit Resume controls.
+
+## 2.13
 - Default narration boost +12 dB (preserves previously saved selections); slider spans 0 to +18 dB.
 
 ## 2.12
