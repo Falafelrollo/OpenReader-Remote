@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.14 (development preview)
+## 2.15 (development preview)
+- Buffer up to four upcoming numbered audio segments and reuse them when skipping forward.
+- Recover stalled audio downloads and decoder preparation independently, with explicit timeout diagnostics.
+
+## 2.14
 - Automatically resume when Android restores temporary audio focus, retaining buffered audio.
 - Manual pause, stop and permanent audio focus loss cancel automatic resume; explicit Resume controls.
 
