@@ -43,15 +43,16 @@ final class AppUpdater {
             api=new PhoneApi(base,key);latest=null;verified=null;check(false);
         }catch(Exception e){api=null;latest=null;verified=null;button.setText("Check for app updates");}
     }
-    private void label(){if(!alive())return;button.setEnabled(!running);button.setText(running?"Checking / downloading update...":verified!=null?"Install update "+verified.name:latest!=null?"Update to "+latest.name:"Check for app updates");}
+    private String currentVersion(){try{return "v"+installed().versionName;}catch(Exception e){return "installed version";}}
+    private void label(){if(!alive())return;button.setEnabled(!running);button.setText(running?"Checking / downloading update...":verified!=null?"Install update "+verified.name:latest!=null?"Update to "+latest.name:"Check for app updates ("+currentVersion()+")");}
     private void toast(String message){if(alive())Toast.makeText(host,message,Toast.LENGTH_LONG).show();}
     private void check(boolean manual){
         if(running)return;if(api==null){if(manual)toast("Connect to your PC first");return;}
         running=true;label();final PhoneApi a=api;
         WORK.submit(()->{try{
-            JSONObject j=a.get("/v1/update");Release r=j.optBoolean("available")?new Release(j):null;
+            JSONObject j=a.updateInfo();Release r=j.optBoolean("available")?new Release(j):null;
             final Release result=r!=null&&r.code>code(installed())?r:null;
-            host.runOnUiThread(()->{running=false;if(api!=a){label();return;}latest=result;verified=null;label();if(manual&&result==null)toast("You're up to date");if(manual&&result!=null)promptDownload(result);});
+            host.runOnUiThread(()->{running=false;if(api!=a){label();return;}latest=result;verified=null;label();if(manual&&result==null)toast("You're up to date ("+currentVersion()+")");if(manual&&result!=null)promptDownload(result);});
         }catch(Exception e){host.runOnUiThread(()->{running=false;label();if(manual)toast("No update connection. Check your PC bridge and Tailscale.");});}});
     }
     private void click(){if(running)return;if(verified!=null){install(verified);return;}if(latest!=null){promptDownload(latest);return;}check(true);}

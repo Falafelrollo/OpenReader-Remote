@@ -11,6 +11,7 @@ final class PhoneApi {
         this.base=base.replaceAll("/+$","");this.key=key;
     }
     JSONObject get(String path)throws Exception{return req(path,null);}
+    JSONObject updateInfo()throws Exception{return req("/v1/update",null,12000);}
     JSONObject post(String path,JSONObject body)throws Exception{return req(path,body);}
     JSONObject heartbeat(JSONObject body)throws Exception{return req("/v1/phone/segment-tick",body,12000);}
     JSONObject req(String path,JSONObject body)throws Exception{return req(path,body,75000);}

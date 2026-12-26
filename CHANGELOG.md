@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.11 (development preview)
+## 2.12 (development preview)
+- Show the installed version on the update button and shorten the update-check timeout.
+- First test release for the phone-initiated updater.
+
+## 2.11
 - Phone-initiated private update checks, verified downloads and Android install confirmation.
 - Explicit signed APK publishing from a clean synchronized Git revision; no GitHub credentials on phone.
 
