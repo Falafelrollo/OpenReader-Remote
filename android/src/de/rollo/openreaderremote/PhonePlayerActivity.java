@@ -17,7 +17,7 @@ public class PhonePlayerActivity extends Activity {
     private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private PhoneApi api;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady;
-    private TextView title,status,detail,speedLabel,boostLabel;private Button play,pause,previous,next,slower,faster,books,chapters,bookmarks,usePc,usePhone,stop,readAlong,addBookmark;private ReaderPanel reader;
+    private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,pause,previous,next,slower,faster,books,chapters,bookmarks,usePc,usePhone,stop,readAlong,addBookmark;private ReaderPanel reader;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
     @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);base=getIntent().getStringExtra("base");key=getIntent().getStringExtra("key");try{api=new PhoneApi(base,key);}catch(Exception e){Toast.makeText(this,"Set up your connection first",Toast.LENGTH_LONG).show();finish();return;}
         doc=getIntent().getStringExtra("documentId");if(doc==null)doc="";name=getIntent().getStringExtra("title");if(name==null)name="";speed=getPreferences(MODE_PRIVATE).getFloat("speed",1f);
@@ -40,6 +40,9 @@ public class PhonePlayerActivity extends Activity {
         });add(root,boost,48,2);add(root,text("Only changes narration volume. Start low; adjust while listening.",13,MUTED,false),-2,16);
         books=button("Choose a book",false);chapters=button("Chapters",false);bookmarks=button("Bookmarks",false);usePc=button("Use PC position",false);usePhone=button("Resume saved phone position",false);stop=button("Stop phone playback",false);Button back=button("Back to remote controls",false);
         add(root,books,52,10);row(root,chapters,bookmarks);add(root,usePc,52,10);add(root,usePhone,52,10);add(root,stop,52,10);add(root,back,52,8);
+        batteryStatus=text("",13,MUTED,false);add(root,batteryStatus,-2,8);
+        Button background=button("Allow background playback",false);add(root,background,48,8);
+        background.setOnClickListener(v->backgroundSettings());
         Button diagnostics=button("Playback diagnostics",false);add(root,diagnostics,48,8);
         diagnostics.setOnClickListener(v->{
             String log=getSharedPreferences("playback_diagnostics",MODE_PRIVATE).getString("events","No diagnostic events yet.");
@@ -52,12 +55,27 @@ public class PhonePlayerActivity extends Activity {
         play.setOnClickListener(v->play());pause.setOnClickListener(v->send(PhonePlaybackService.PAUSE));previous.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));slower.setOnClickListener(v->rate(-0.1f));faster.setOnClickListener(v->rate(0.1f));books.setOnClickListener(v->selectBooks());chapters.setOnClickListener(v->locations(false));bookmarks.setOnClickListener(v->locations(true));usePc.setOnClickListener(v->selectPosition(pcOrdinal));usePhone.setOnClickListener(v->{if(phoneResume>=0)selectPosition(phoneResume);});stop.setOnClickListener(v->send(PhonePlaybackService.STOP));back.setOnClickListener(v->finish());
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;if(!s.doc.isEmpty()){doc=s.doc;name=s.title;ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;pcOrdinal=ordinal;}else if(doc.matches("[a-f0-9]{64}"))prepare(doc,name);render();
     }
+    private void backgroundSettings(){
+        PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
+        boolean exempt=power.isIgnoringBatteryOptimizations(getPackageName());
+        new AlertDialog.Builder(this).setTitle("Background audio")
+            .setMessage(exempt?"OpenReader Remote is already exempt. In Android battery settings, also allow Tailscale to run in the background.":"Android currently optimizes this app. Allow unrestricted background playback to help keep narration streaming with the screen locked. Also allow Tailscale in Android battery settings. This can increase battery use.")
+            .setPositiveButton(exempt?"Open settings":"Continue",(d,w)->{
+                try{
+                    Intent i=exempt?new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS):new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,android.net.Uri.parse("package:"+getPackageName()));
+                    startActivity(i);
+                }catch(ActivityNotFoundException|SecurityException e){
+                    try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));}
+                    catch(Exception ignored){Toast.makeText(this,"Open Android Settings > Apps > OpenReader Remote > Battery",Toast.LENGTH_LONG).show();}
+                }
+            }).setNegativeButton("Cancel",null).show();
+    }
     private int dp(float v){return (int)(getResources().getDisplayMetrics().density*v+0.5f);}private GradientDrawable box(int c){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(14));return d;}
     private TextView text(String s,int size,int c,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(c);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setBackground(box(primary?ACCENT:PANEL));b.setTextColor(primary?BG:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();worker.shutdownNow();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){if(title==null)return;PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;boolean same=same();if(same&&!busy){ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;status.setText(s.status);}else if(!busy)status.setText(selectedReady?"Ready to listen":"Choose a book");title.setText(name.isEmpty()?"No book selected":name);detail.setText(selectedReady?"Sentence "+(ordinal+1)+(count>0?" of "+count:"")+(voice.isEmpty()?"":" • "+voice):"Select a book to prepare its reading plan.");speedLabel.setText(String.format(Locale.US,"Speed %.1fx",speed));boolean active=same&&s.active;play.setEnabled(!busy&&selectedReady&&!active);pause.setEnabled(active);previous.setEnabled(!busy&&selectedReady&&ordinal>0);next.setEnabled(!busy&&selectedReady&&(count<=0||ordinal<count-1));books.setEnabled(!busy);chapters.setEnabled(!busy&&selectedReady);bookmarks.setEnabled(!busy&&selectedReady);usePc.setEnabled(!busy&&selectedReady);usePhone.setEnabled(!busy&&selectedReady&&phoneResume>=0);readAlong.setEnabled(!busy&&selectedReady);addBookmark.setEnabled(!busy&&selectedReady);stop.setEnabled(!s.doc.isEmpty());slower.setEnabled(speed>0.51f);faster.setEnabled(speed<2.99f);for(Button b:new Button[]{play,pause,previous,next,books,chapters,bookmarks,usePc,usePhone,stop,slower,faster,readAlong,addBookmark})b.setAlpha(b.isEnabled()?1f:0.45f);if(reader!=null)reader.update();}

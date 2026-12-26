@@ -12,8 +12,10 @@ final class PhoneApi {
     }
     JSONObject get(String path)throws Exception{return req(path,null);}
     JSONObject post(String path,JSONObject body)throws Exception{return req(path,body);}
-    JSONObject req(String path,JSONObject body)throws Exception{
-        HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(75000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","application/json");
+    JSONObject heartbeat(JSONObject body)throws Exception{return req("/v1/phone/segment-tick",body,12000);}
+    JSONObject req(String path,JSONObject body)throws Exception{return req(path,body,75000);}
+    private JSONObject req(String path,JSONObject body,int timeout)throws Exception{
+        HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(timeout);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","application/json");
         if(body!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");byte[] b=body.toString().getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(b.length);try(OutputStream out=c.getOutputStream()){out.write(b);}}
         try{int status=c.getResponseCode();InputStream input=status>=400?c.getErrorStream():c.getInputStream();if(input==null)throw new IOException("Server HTTP "+status);ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=input){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>8_000_000)throw new IOException("Response too large");}} JSONObject j=new JSONObject(out.toString("UTF-8"));if(status!=200){Object e=j.opt("error");throw new IOException(e instanceof JSONObject?((JSONObject)e).optString("message","Server HTTP "+status):j.optString("error","Server HTTP "+status));}return j;}finally{c.disconnect();}
     }

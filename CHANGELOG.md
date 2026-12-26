@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.9 (development preview)
+## 2.10 (development preview)
+- User-controlled Android background battery exemption shortcut and current exemption state.
+- Shorter heartbeat timeout and logging of extended audio-buffer waits and service lifecycle.
+
+## 2.9
 - Automatic recovery when the native audio decoder stops progressing.
 - Retry missing audio segments, and local playback diagnostics.
 
