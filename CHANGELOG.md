@@ -1,0 +1,21 @@
+# Changelog
+
+## 2.9 (development preview)
+- Automatic recovery when the native audio decoder stops progressing.
+- Retry missing audio segments, and local playback diagnostics.
+
+## 2.8
+- CPU and Wi-Fi locks during active playback and buffering, released on pause/stop.
+
+## 2.7
+- Landscape read-along layout, preserving the reader across rotation.
+
+## 2.5–2.6
+- Independently numbered MP3 segments and audible-segment read-along alignment.
+- Keep the paused native decoder and buffered audio; reconnect in the background.
+
+## 2.0–2.4
+- Direct phone audio streaming, foreground notification controls, pause/resume checkpointing, app-specific volume boost, read-along, local bookmarks, speed-aware synchronization.
+
+## 1.x
+- Initial private Android remote for desktop playback and library navigation.

@@ -1,0 +1,37 @@
+# Generated SDK/JDK archives and build output
+/toolchain/
+/android/build/
+*.class
+*.dex
+*.apk
+*.idsig
+*.msi
+*.zip
+__pycache__/
+*.pyc
+.venv/
+
+# Machine-specific configuration, logs and private state
+.local-python.cmd
+.env
+.env.*
+*.log
+*.tmp
+*.p12
+*.jks
+*.keystore
+*.pem
+*.key
+password.txt
+pairing.json
+oauth.json
+phone_positions.json
+/OpenReaderRemote/
+*.epub
+*.mobi
+*.pdf
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.opus

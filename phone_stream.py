@@ -1,0 +1,227 @@
+from __future__ import annotations
+import re, secrets, threading, time, urllib.parse, urllib.request, urllib.error
+
+TOKEN=re.compile(r"[A-Za-z0-9_-]{32}\Z")
+SID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+RANGE=re.compile(r"bytes=(?:[0-9]{1,18}-[0-9]{0,18}|-[0-9]{1,18})\Z")
+
+def signed_audio_url(url, sid, start):
+    if not isinstance(url,str) or not SID.fullmatch(sid): raise ValueError("Invalid worker session")
+    u=urllib.parse.urlsplit(url)
+    q=urllib.parse.parse_qs(u.query,keep_blank_values=True)
+    if (u.scheme!="http" or u.hostname!="127.0.0.1" or u.port is None or u.username or u.password or u.fragment
+        or u.path!=f"/v1/tts-playback/sessions/{sid}/audio" or set(q)!={"token"} or len(q["token"])!=1 or not q["token"][0]):
+        raise ValueError("Unexpected local worker audio URL")
+    q["fromOrdinal"]=[str(start)]
+    return urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,urllib.parse.urlencode(q,doseq=True),""))
+
+def exact_mp3_segment(data,duration_ms):
+    """Cut an exact count of complete CBR MPEG-1 Layer III frames.
+    The worker strips ID3 and reports segment duration rounded to 10ms.
+    One MPEG-1 frame is 1152 samples; rounding duration back to frames is exact
+    when timing error is smaller than a half-frame.
+    """
+    if not isinstance(duration_ms,(int,float)) or not 0<duration_ms<=180000:raise ValueError("Invalid segment duration")
+    offset=0;count=None;sample_rate=None
+    bitrates=(0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0)
+    while count is None or count>0:
+        if offset+4>len(data):raise ValueError("Incomplete MP3 fragment")
+        h=int.from_bytes(data[offset:offset+4],"big")
+        if (h&0xffe00000)!=0xffe00000 or ((h>>19)&3)!=3 or ((h>>17)&3)!=1:raise ValueError("Unexpected MP3 frame")
+        index=(h>>10)&3;rate=(44100,48000,32000,0)[index];kb=bitrates[(h>>12)&15]
+        if not rate or kb!=128:raise ValueError("Unexpected stream encoding")
+        if sample_rate is None:sample_rate=rate;count=max(1,round(duration_ms*rate/1152000))
+        elif rate!=sample_rate:raise ValueError("Changing MP3 sample rate")
+        size=144000*kb//rate+((h>>9)&1)
+        if offset+size>len(data):raise ValueError("Incomplete MP3 frame")
+        offset+=size;count-=1
+    return data[:offset]
+
+class PhoneStream:
+    def __init__(self,api,api_error,doc_id,opener,read_json,save_json,state):
+        self.api,self.error,self.doc_id,self.opener=api,api_error,doc_id,opener
+        self.read_json,self.save_json,self.state=read_json,save_json,state
+        self.lock=threading.RLock();self.session=None;self.text_cache=None
+    def fail(self,status,msg): raise self.error(status,{"error":msg})
+    def ordinal(self,v):
+        if type(v) is not int or not 0<=v<=10_000_000: self.fail(400,"Invalid sentence position")
+        return v
+    def plan(self,ident):
+        voice=self.api(f"/documents/{ident}/playback/voice")
+        # User requested PC-generated sound; do not unexpectedly invoke a paid/cloud provider.
+        if voice.get("provider")!="kokoro": self.fail(403,"Select the local Kokoro voice in OpenReader for phone playback.")
+        plan=self.api(f"/documents/{ident}/playback/prepare",{})
+        if plan.get("status")!="ready": self.fail(409,"OpenReader is preparing this book. Try again shortly.")
+        keys={x["ordinal"]:x.get("segmentKey") for x in plan.get("segments",[]) if type(x.get("ordinal")) is int}
+        if not keys: self.fail(409,"No readable sentences in this book")
+        text_rows={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
+        with self.lock:self.text_cache=(ident,time.monotonic(),text_rows,max(keys)+1)
+        return plan,keys,voice
+    def text_window(self,ident,ordinal):
+        with self.lock:cached=self.text_cache
+        if not cached or cached[0]!=ident or time.monotonic()-cached[1]>900:
+            self.plan(ident)
+            with self.lock:cached=self.text_cache
+        if not cached or cached[0]!=ident:self.fail(409,"Try loading text again")
+        rows,count=cached[2:]
+        if ordinal not in rows:self.fail(400,"Sentence is not in this book")
+        start=max(0,ordinal-20);end=min(count,start+100)
+        return {"documentId":ident,"count":count,"segments":[{"ordinal":n,"text":rows[n]} for n in range(start,end) if n in rows]}
+    def prepare(self,ident):
+        plan,keys,voice=self.plan(ident)
+        position=(plan.get("initialPosition") or {}).get("segmentOrdinal",min(keys))
+        if position not in keys: position=min(keys)
+        saved=self.read_json(self.state/"phone_positions.json").get(ident,{})
+        resume=saved.get("ordinal") if saved.get("ordinal") in keys and keys[saved["ordinal"]]==saved.get("key") else None
+        return {"ordinal":position,"phoneResume":resume,"count":max(keys)+1,"voice":voice.get("voiceName") or voice.get("voice"),"provider":"kokoro"}
+    def current(self,token):
+        with self.lock:
+            if not isinstance(token,str) or not TOKEN.fullmatch(token) or not self.session or self.session["token"]!=token: self.fail(404,"Phone session ended; press Play again.")
+            return self.session
+    def persist(self,s):
+        k=s["keys"].get(s["ordinal"])
+        if not k: return
+        with self.lock:
+            data=self.read_json(self.state/"phone_positions.json"); data[s["doc"]]={"ordinal":s["ordinal"],"key":k,"updated":time.time()};self.save_json(self.state/"phone_positions.json",data)
+    def cursor(self,s,active,renew=False):
+        data={"ordinal":s["ordinal"],"sessionInstanceId":s["instance"],"playbackActive":active}
+        if renew: data["renewAudio"]=True
+        result=self.api(s["path"]+"/cursor",data)
+        if renew and result.get("audioUrl"):
+            s["url"]=signed_audio_url(result["audioUrl"],s["sid"],s["start"])
+        s["last"]=time.monotonic()
+        return result
+    def stop(self,token=None):
+        with self.lock:
+            s=self.session
+            if s is None or (token is not None and s["token"]!=token):return {"stopped":True}
+            self.session=None
+        try:self.cursor(s,False)
+        except Exception:pass
+        try:self.persist(s)
+        except Exception:pass
+        return {"stopped":True,"ordinal":s["ordinal"]}
+    def start(self,ident,ordinal):
+        self.stop()
+        plan,keys,voice=self.plan(ident)
+        if ordinal is None:
+            ordinal=(plan.get("initialPosition") or {}).get("segmentOrdinal",min(keys))
+        if ordinal not in keys:self.fail(400,"Sentence is not in this book")
+        # Hand off a running PC reader for the same document. Never stop another book.
+        try: live=self.api("/reader")
+        except self.error:live={}
+        if live.get("source")=="live" and (live.get("document") or {}).get("id")==ident and live.get("playback") in ("playing","preparing"):
+            out=self.api("/reader/commands",{"type":"pause","documentId":ident}).get("outcome")
+            if out not in ("done","sent"):self.fail(409,"Pause this book on the PC before starting the phone.")
+        s0=self.api(f"/documents/{ident}/playback/sessions",{"planId":plan["planId"],"planSignature":plan["planSignature"],"ordinal":ordinal})
+        sid=s0.get("sessionId","")
+        if not SID.fullmatch(sid) or not s0.get("sessionInstanceId"):self.fail(502,"OpenReader did not return a valid playback session")
+        try:url=signed_audio_url(s0["audioUrl"],sid,ordinal)
+        except (ValueError,KeyError):self.fail(502,"OpenReader returned an unexpected worker audio address")
+        s={"token":secrets.token_urlsafe(24),"sid":sid,"doc":ident,"instance":s0["sessionInstanceId"],"path":f"/documents/{ident}/playback/sessions/{sid}","start":ordinal,"ordinal":ordinal,"keys":keys,"count":max(keys)+1,"url":url,"last":time.monotonic(),"lastSaved":0}
+        with self.lock:self.session=s
+        try:self.cursor(s,True,True)
+        except Exception:
+            self.stop(s["token"]);raise
+        return {"token":s["token"],"ordinal":ordinal,"count":s["count"],"voice":voice.get("voiceName") or voice.get("voice")}
+    def tick(self,token,position):
+        s=self.current(token)
+        # Relative MP3 time is anchored by the chosen initial sentence in the canonical timeline.
+        s["last"]=time.monotonic()
+        path=s["path"]+"/timeline"
+        startrow=self.api(path+f"?minOrdinal={s['start']}&limit=1&rows=window").get("segments",[])
+        if not startrow or startrow[0].get("ordinal")!=s["start"]:self.fail(502,"Playback timeline not ready")
+        anchor=startrow[0].get("startMs")
+        if not isinstance(anchor,(int,float)):self.fail(502,"Playback timeline not ready")
+        # The cursor only advances through generated segments, not estimates.
+        target=anchor+position
+        rows=self.api(path+f"?minOrdinal={max(s['start'],s['ordinal']-1)}&limit=64&rows=window").get("segments",[])
+        ordinal=s["ordinal"];timing=[]
+        for row in rows:
+            n=row.get("ordinal"); begin=row.get("startMs"); end=row.get("endMs")
+            if type(n) is not int or n not in s["keys"] or not isinstance(begin,(int,float)) or not isinstance(end,(int,float)):continue
+            if n>=s["start"] and (row.get("generated") or row.get("audioState")=="ready"):
+                timing.append({"ordinal":n,"startMs":max(0,round(begin-anchor)),"endMs":max(0,round(end-anchor))})
+                if begin<=target:ordinal=n
+        s["ordinal"]=ordinal
+        self.cursor(s,True)
+        if time.monotonic()-s["lastSaved"]>5:
+            self.persist(s);s["lastSaved"]=time.monotonic()
+        return {"ordinal":ordinal,"count":s["count"],"timing":timing}
+    def segment_tick(self,token,n):
+        s=self.current(token)
+        if n not in s["keys"] or n<s["start"] or n>s["ordinal"]+32:self.fail(400,"Invalid playback segment")
+        s["ordinal"]=n;self.cursor(s,True)
+        if time.monotonic()-s["lastSaved"]>5:self.persist(s);s["lastSaved"]=time.monotonic()
+        return {"ordinal":n,"count":s["count"]}
+    def segment_audio(self,token,n):
+        s=self.current(token)
+        if n not in s["keys"] or n<s["start"] or n>s["ordinal"]+12:self.fail(400,"Invalid audio segment")
+        self.cursor(s,True,True)
+        deadline=time.monotonic()+35
+        while True:
+            self.current(token)
+            rows=self.api(s["path"]+f"/timeline?minOrdinal={n}&limit=1&rows=window").get("segments",[])
+            row=rows[0] if rows and rows[0].get("ordinal")==n else {}
+            if row.get("generated") or row.get("audioState")=="ready":break
+            if time.monotonic()>deadline:self.fail(503,"Audio segment is still preparing")
+            time.sleep(.4)
+        duration=row.get("durationMs")
+        if not isinstance(duration,(int,float)) or not 0<duration<=180000:self.fail(502,"Invalid audio timing")
+        u=urllib.parse.urlsplit(s["url"]);query=urllib.parse.parse_qs(u.query);query["fromOrdinal"]=[str(n)]
+        url=urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,urllib.parse.urlencode(query,doseq=True),""))
+        length=round(duration*16)+2048
+        try:
+            with self.opener.open(urllib.request.Request(url,headers={"Range":f"bytes=0-{length-1}","Accept":"audio/mpeg"}),timeout=45) as response:
+                if response.status!=206 or response.headers.get("Content-Type","").split(";")[0]!="audio/mpeg":self.fail(502,"Unexpected segment audio response")
+                raw=response.read(length)
+            return exact_mp3_segment(raw,duration)
+        except (ValueError,OSError) as exc:self.fail(502,"Could not read exact MP3 segment")
+    def segment_relay(self,handler,token,n):
+        raw=self.segment_audio(token,n)
+        handler.send_response(200);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Content-Length",str(len(raw)));handler.send_header("Cache-Control","no-store");handler.end_headers()
+        try:handler.wfile.write(raw)
+        except OSError:pass
+    def path(self,method,path,body):
+        if method!="POST" or not isinstance(body,dict):self.fail(400,"Invalid phone request")
+        if path=="/v1/phone/prepare":return self.prepare(self.doc_id(body.get("documentId")))
+        if path=="/v1/phone/text":return self.text_window(self.doc_id(body.get("documentId")),self.ordinal(body.get("ordinal")))
+        if path=="/v1/phone/start":return self.start(self.doc_id(body.get("documentId")),self.ordinal(body["ordinal"]) if body.get("ordinal") is not None else None)
+        if path=="/v1/phone/segment-tick":return self.segment_tick(body.get("token"),self.ordinal(body.get("ordinal")))
+        if path=="/v1/phone/tick":
+            v=body.get("positionMs")
+            if type(v) is not int or not 0<=v<=2147483647:self.fail(400,"Invalid playback time")
+            return self.tick(body.get("token"),v)
+        if path=="/v1/phone/stop":
+            s=self.current(body.get("token"));return self.stop(s["token"])
+        self.fail(404,"Not found")
+    def relay(self,handler,token):
+        s=self.current(token);rng=handler.headers.get("Range")
+        if rng and not RANGE.fullmatch(rng): self.fail(416,"Only one byte range is supported")
+        # Refresh the short-lived worker signature without revealing it or the OAuth token.
+        self.cursor(s,True,True)
+        h={"Accept":"audio/mpeg"}
+        if rng:h["Range"]=rng
+        try:up=self.opener.open(urllib.request.Request(s["url"],headers=h),timeout=45)
+        except urllib.error.HTTPError as e:self.fail(e.code,"OpenReader audio stream unavailable")
+        except OSError:self.fail(503,"Cannot reach OpenReader audio worker")
+        with up:
+            if up.status not in (200,206) or up.headers.get("Content-Type","").split(";")[0]!="audio/mpeg":self.fail(502,"Unexpected worker audio response")
+            handler.send_response(up.status);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Cache-Control","no-store")
+            for k in ("Content-Length","Content-Range","Accept-Ranges"):
+                v=up.headers.get(k)
+                if v:handler.send_header(k,v)
+            handler.end_headers()
+            try:
+                while True:
+                    with self.lock:
+                        if self.session is not s:break
+                    b=up.read(16384)
+                    if not b:break
+                    handler.wfile.write(b);handler.wfile.flush()
+            except (OSError,ValueError):pass
+    def sweep(self):
+        while True:
+            time.sleep(5)
+            with self.lock:s=self.session
+            if s and time.monotonic()-s["last"]>40:self.stop(s["token"])
