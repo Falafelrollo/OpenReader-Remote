@@ -2,7 +2,7 @@
 
 A native Android companion for OpenReader Desktop on Windows. Listen on your phone to locally generated Kokoro narration from your PC, even away from home, using a private Tailscale connection.
 
-**Status:** private development preview, v2.17. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
+**Status:** public development preview, v2.18. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
 
 ## Features
 - Browse your OpenReader library, select a book and navigate reading segments.
@@ -11,13 +11,13 @@ A native Android companion for OpenReader Desktop on Windows. Listen on your pho
 - Read-along highlighting, tap-to-seek and local phone bookmarks.
 - Separate desktop and phone resume positions; private networking with authenticated requests.
 - Local playback diagnostics with manual clearing and automatic oldest-entry retention.
-- Phone-initiated checks for signed app updates through the private PC bridge.
+- Phone-initiated checks for signed app updates from GitHub Releases, independent of the PC.
 
 ## Getting started
 1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
 2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
 3. Install Python 3 on Windows, run the companion bridge setup and enable private Tailscale Serve.
-4. Build and install the Android APK, enter the private Tailscale HTTPS URL and pairing key, and select **Listen on phone**.
+4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and select **Listen on phone**.
 
 See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.
 
@@ -36,4 +36,4 @@ Development has used OpenReader Desktop 5.7.2, Windows 10 and a Samsung Android 
 The bridge binds to loopback only. Tailscale Serve makes it available privately inside your tailnet; do not use Tailscale Funnel or configure public port forwarding. Credentials, books, generated audio, diagnostics, signing keys and SDK/build artifacts are excluded from source control. Use content you have permission to access.
 
 ## License
-Private development project. No public licensing decision has been made yet.
+Free to download and test. No public source-code licensing decision has been made yet.

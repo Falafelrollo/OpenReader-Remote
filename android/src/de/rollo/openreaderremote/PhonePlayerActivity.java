@@ -43,7 +43,7 @@ public class PhonePlayerActivity extends Activity {
         batteryStatus=text("",13,MUTED,false);add(root,batteryStatus,-2,8);
         Button background=button("Allow background playback",false);add(root,background,48,8);
         background.setOnClickListener(v->backgroundSettings());
-        Button updates=button("Check for app updates",false);add(root,updates,48,8);new AppUpdater(this,updates).connect(base,key);
+        Button updates=button("Check for app updates",false);add(root,updates,48,8);new AppUpdater(this,updates).checkOnOpen();
         Button diagnostics=button("Playback diagnostics",false);add(root,diagnostics,48,8);
         diagnostics.setOnClickListener(v->{
             SharedPreferences prefs=getSharedPreferences(PlaybackLog.PREFS,MODE_PRIVATE);

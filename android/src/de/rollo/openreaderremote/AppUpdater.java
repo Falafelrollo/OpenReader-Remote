@@ -21,7 +21,6 @@ final class AppUpdater {
     private static final ExecutorService WORK=Executors.newSingleThreadExecutor();
     private final Activity host;
     private final Button button;
-    private PhoneApi api;
     private Release latest,verified;
     private boolean running;
     private static final class Release {
@@ -37,41 +36,35 @@ final class AppUpdater {
     private static int signatureFlags(){return Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;}
     private static long code(PackageInfo p){return Build.VERSION.SDK_INT>=28?p.getLongVersionCode():p.versionCode;}
     private static Signature[] signers(PackageInfo p){return Build.VERSION.SDK_INT>=28?(p.signingInfo==null?null:p.signingInfo.getApkContentsSigners()):p.signatures;}
-    void connect(String base,String key){
-        try{
-            if(api!=null&&api.base.equals(base)&&api.key.equals(key))return;
-            api=new PhoneApi(base,key);latest=null;verified=null;check(false);
-        }catch(Exception e){api=null;latest=null;verified=null;button.setText("Check for app updates");}
-    }
+    void checkOnOpen(){check(false);}
     private String currentVersion(){try{return "v"+installed().versionName;}catch(Exception e){return "installed version";}}
     private void label(){if(!alive())return;button.setEnabled(!running);button.setText(running?"Checking / downloading update...":verified!=null?"Install update "+verified.name:latest!=null?"Update to "+latest.name:"Check for app updates ("+currentVersion()+")");}
     private void toast(String message){if(alive())Toast.makeText(host,message,Toast.LENGTH_LONG).show();}
     private void check(boolean manual){
-        if(running)return;if(api==null){if(manual)toast("Connect to your PC first");return;}
-        running=true;label();final PhoneApi a=api;
+        if(running)return;
+        running=true;label();
         WORK.submit(()->{try{
-            JSONObject j=a.updateInfo();Release r=j.optBoolean("available")?new Release(j):null;
+            JSONObject j=new JSONObject(GitHubUpdateSource.metadata());Release r=new Release(j);
             final Release result=r!=null&&r.code>code(installed())?r:null;
-            host.runOnUiThread(()->{running=false;if(api!=a){label();return;}latest=result;verified=null;label();if(manual&&result==null)toast("You're up to date ("+currentVersion()+")");if(manual&&result!=null)promptDownload(result);});
-        }catch(Exception e){host.runOnUiThread(()->{running=false;label();if(manual)toast("No update connection. Check your PC bridge and Tailscale.");});}});
+            host.runOnUiThread(()->{running=false;latest=result;verified=null;label();if(manual&&result==null)toast("You're up to date ("+currentVersion()+")");if(manual&&result!=null)promptDownload(result);});
+        }catch(Exception e){host.runOnUiThread(()->{running=false;label();if(manual)toast("Could not check GitHub Releases. Check your internet connection.");});}});
     }
     private void click(){if(running)return;if(verified!=null){install(verified);return;}if(latest!=null){promptDownload(latest);return;}check(true);}
     private void promptDownload(Release r){
         if(!alive())return;
-        new AlertDialog.Builder(host).setTitle("Update to "+r.name).setMessage("Download the signed update from your private PC connection? Installing will close the player; your connection settings and bookmarks stay.")
+        new AlertDialog.Builder(host).setTitle("Update to "+r.name).setMessage("Download the signed update from GitHub Releases? Installing will close the player; your connection settings and bookmarks stay.")
             .setPositiveButton("Download",(d,w)->download(r)).setNegativeButton("Cancel",null).show();
     }
     private void download(Release r){
-        if(running||api==null)return;running=true;label();final PhoneApi a=api;
+        if(running)return;running=true;label();
         WORK.submit(()->{
             File target=UpdateFileProvider.file(host,r.digest),tmp=null;
             try{
                 if(!target.getParentFile().isDirectory()&&!target.getParentFile().mkdirs())throw new IOException("Cannot create update cache");
                 tmp=File.createTempFile("update-",".apk",target.getParentFile());
-                HttpURLConnection c=(HttpURLConnection)new URL(a.base+"/v1/update/apk/"+r.digest).openConnection();
-                c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(30000);c.setRequestProperty("Authorization","Bearer "+a.key);
+                HttpURLConnection c=GitHubUpdateSource.apk(r.name);
                 try{
-                    if(c.getResponseCode()!=200||c.getContentLengthLong()!=r.size)throw new IOException("Update download unavailable");
+                    if(c.getResponseCode()!=200||(c.getContentLengthLong()>=0&&c.getContentLengthLong()!=r.size))throw new IOException("Update download unavailable");
                     MessageDigest hash=MessageDigest.getInstance("SHA-256");long n=0;
                     try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(tmp)){
                         byte[] buf=new byte[8192];int k;while((k=in.read(buf))!=-1){n+=k;if(n>r.size||n>MAX_APK)throw new IOException("APK size mismatch");hash.update(buf,0,k);out.write(buf,0,k);}
@@ -81,7 +74,7 @@ final class AppUpdater {
                 }finally{c.disconnect();}
                 verify(tmp,r);
                 if(!tmp.renameTo(target))throw new IOException("Cannot save update");
-                host.runOnUiThread(()->{running=false;if(api!=a){label();return;}verified=r;label();if(alive())install(r);});
+                host.runOnUiThread(()->{running=false;verified=r;label();if(alive())install(r);});
             }catch(Exception e){host.runOnUiThread(()->{running=false;label();toast("Update rejected or download failed.");});}
             finally{if(tmp!=null&&tmp.exists())tmp.delete();}
         });

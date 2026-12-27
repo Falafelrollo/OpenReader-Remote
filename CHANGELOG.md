@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.18 (development preview)
+- Download the signed Android APK from GitHub Releases. Update checks and downloads no longer require a paired PC or Tailscale.
+- Existing private-bridge updates can install this transition release without uninstalling.
+
 ## 2.17 (development preview)
 - Read-along sentence taps and Next reuse the same four-segment lookahead for buffered forward seeks.
 

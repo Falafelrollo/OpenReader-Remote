@@ -1,4 +1,4 @@
-"""Build a clean Git revision and atomically publish a signed APK to the private bridge."""
+"""Build a synchronized Git revision and prepare two GitHub release assets."""
 import hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 from update_channel import latest, MAX_APK, PACKAGE, VERSION
@@ -22,6 +22,10 @@ def atomic_write(path,data):
     finally:
         if temp.exists(): temp.unlink()
 def main():
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--legacy-bridge",action="store_true",help="Also publish to the old authenticated PC update channel.")
+    args=parser.parse_args()
     commit=clean_revision()
     subprocess.run([sys.executable,"-B",str(ROOT/"build_apk.py")],cwd=ROOT,check=True)
     if clean_revision()!=commit: raise SystemExit("Source changed during build.")
@@ -34,12 +38,16 @@ def main():
     if not 1<=len(data)<=MAX_APK: raise SystemExit("APK too large.")
     digest=hashlib.sha256(data).hexdigest()
     meta={"package":PACKAGE,"versionCode":int(m[2]),"versionName":m[3],"sha256":digest,"size":len(data),"commit":commit}
-    STATE.mkdir(parents=True,exist_ok=True)
-    old=latest(STATE)
-    if old.get("available") and old["versionCode"]>=meta["versionCode"]:
-        if old["sha256"]==digest: print("Already published");return
-        raise SystemExit("Version code must increase for a new release.")
-    atomic_write(STATE/(digest+".apk"),data)
-    atomic_write(STATE/"latest.json",json.dumps(meta).encode("utf-8"))
-    print("UPDATE_PUBLISHED",meta["versionName"],meta["versionCode"],commit,digest)
+    release=ROOT/"android"/"build"/"release"
+    release.mkdir(parents=True,exist_ok=True)
+    atomic_write(release/"OpenReader-Remote.apk",data)
+    atomic_write(release/"update.json",json.dumps(meta).encode("utf-8"))
+    if args.legacy_bridge:
+        STATE.mkdir(parents=True,exist_ok=True)
+        old=latest(STATE)
+        if old.get("available") and old["versionCode"]>=meta["versionCode"] and old["sha256"]!=digest:
+            raise SystemExit("Version code must increase for a new legacy bridge release.")
+        atomic_write(STATE/(digest+".apk"),data)
+        atomic_write(STATE/"latest.json",json.dumps(meta).encode("utf-8"))
+    print("RELEASE_PREPARED",meta["versionName"],meta["versionCode"],commit,digest)
 if __name__=="__main__":main()

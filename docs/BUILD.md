@@ -20,10 +20,14 @@ The SDK/JDK, compiled classes, installer downloads, signing material, APKs and t
 
 ## Publish an in-app update
 
-Increment versionCode and versionName in android/AndroidManifest.xml, run tests, and commit and synchronize the private Git checkout. After verifying origin/main on GitHub, run:
+Increment versionCode and versionName in android/AndroidManifest.xml, run tests, and commit and synchronize the Git checkout. After verifying origin/main on GitHub, run:
 
-```powershell
+\`\`\`powershell
 py -3 publish_update.py
-```
+\`\`\`
 
-The script rebuilds and signs a clean Git revision matching local origin/main, then atomically publishes its version, commit SHA, hash and APK in local private state. The bridge exposes these through its existing authenticated Tailscale HTTPS connection. No GitHub token, private user data or signing password is shipped. A phone checks for a newer version when opening the player and can manually check for updates. Android requires the user's confirmation to install, and may first ask to allow installs from this source. Updates cannot downgrade the app or replace it with an APK signed by a different key. Publishing is an explicit release step, not an automatic installation of every Git commit. Once the project is public, GitHub Releases can replace the private distribution channel.
+Upload **both** generated files from android/build/release (OpenReader-Remote.apk and update.json) to a GitHub Release tagged v<versionName>, e.g. v2.18. Set it as latest. The manifest contains the package, version, byte length, hash and Git revision of the signed APK. Never upload the signing key, password or local user data. The release tag must match the built revision; do not replace a published APK at the same version.
+
+A phone checks for a newer version when opening the player and can manually check for updates. No pairing, PC connection or GitHub token is required. Android requires the user's confirmation to install, and may first ask to allow installs from this source. Updates cannot downgrade the app or replace it with an APK signed by a different key.
+
+For the one-time transition from v2.17's private bridge updater, run publish_update.py with --legacy-bridge. Older phones can install the transition release through their existing paired PC, and subsequent updates come from GitHub.
