@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.26 (development preview)
+- Auto-skip standalone numbered markers such as #123: long-press one to suggest the reusable #number rule, or add it manually in Options. Other text and chapter titles remain unchanged.
+
 ## 2.25 (development preview)
 - Improve contrast of the playback speed +/- buttons and inactive bottom tabs; remove native elevation shadows from app controls while preserving tap feedback.
 

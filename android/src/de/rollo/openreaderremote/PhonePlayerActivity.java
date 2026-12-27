@@ -304,21 +304,22 @@ public class PhonePlayerActivity extends Activity {
     }
     private void addSkipRule(String sample,int selectedOrdinal,boolean returnToOptions){
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));
-        EditText prefix=new EditText(this);prefix.setSingleLine(true);prefix.setHint("Example: TL note:");prefix.setText(AutoSkipRules.suggest(sample));prefix.setSelectAllOnFocus(true);form.addView(prefix);
-        TextView explanation=text("Matches the start of a sentence, ignoring capitalization, brackets and spaces around the colon. Only matching sentences are skipped, across all books on this phone. Saving a rule enables auto-skip.",14,MUTED,false);form.addView(explanation);
+        EditText prefix=new EditText(this);prefix.setSingleLine(true);prefix.setHint("Example: TL note: or #number");prefix.setText(AutoSkipRules.suggest(sample));prefix.setSelectAllOnFocus(true);form.addView(prefix);
+        TextView explanation=text("Matches the start of a sentence, ignoring capitalization, brackets and spaces around the colon. Use #number for standalone markers like #123. Only matching sentences are skipped, across all books on this phone. Saving a rule enables auto-skip.",14,MUTED,false);form.addView(explanation);
         TextView preview=text("",14,FG,false);preview.setPadding(0,dp(8),0,0);form.addView(preview);
         Runnable previewRule=()->{
             String rule=AutoSkipRules.prefix(prefix.getText().toString());
-            String result=sample==null?"Enter a label ending in ':' for precise matching.":AutoSkipRules.matches(sample,rule)?"This sentence matches.":"This sentence does not match.";
-            if(!rule.isEmpty()&&!rule.endsWith(":"))result+=" A word-only prefix may also match ordinary story text.";
+            String result=sample==null?"Enter a label ending in ':' or #number.":AutoSkipRules.matches(sample,rule)?"This sentence matches.":"This sentence does not match.";
+            if(AutoSkipRules.NUMBER_MARKER.equals(rule))result+=" Skips only standalone # followed by digits (e.g. #123, #456).";
+            else if(!rule.isEmpty()&&!rule.endsWith(":"))result+=" A word-only prefix may also match ordinary story text.";
             preview.setText(result);
         };
         prefix.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){previewRule.run();}public void afterTextChanged(android.text.Editable e){}});
         previewRule.run();
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Auto-skip matching sentences?").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save rule",null).create();
         dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{
-            try{String rule=AutoSkipRules.prefix(prefix.getText().toString());if(rule.isEmpty()){prefix.setError("Enter a short sentence prefix");return;}
-                if(sample!=null&&!AutoSkipRules.matches(sample,rule)){prefix.setError("Prefix must match the selected sentence");return;}
+            try{String rule=AutoSkipRules.prefix(prefix.getText().toString());if(rule.isEmpty()){prefix.setError("Enter a short sentence prefix or #number");return;}
+                if(sample!=null&&!AutoSkipRules.matches(sample,rule)){prefix.setError("Rule must match the selected sentence");return;}
                 skipStore.add(rule);refreshSkipRules();dialog.dismiss();
                 if(selectedOrdinal>=0&&selectedOrdinal==currentOrdinal()&&selectedReady&&!busy){
                     if(selectedOrdinal+1<count)selectPosition(selectedOrdinal+1);
@@ -332,7 +333,7 @@ public class PhonePlayerActivity extends Activity {
         ArrayList<SkipRuleStore.Rule> rules=skipStore.read();String[] labels=new String[rules.size()];
         for(int i=0;i<labels.length;i++)labels[i]=rules.get(i).prefix+(rules.get(i).enabled?" (on)":" (off)");
         AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(skipStore.enabled()?"Auto-skip rules":"Auto-skip rules (paused)");
-        if(labels.length==0)builder.setMessage("Long-press a sentence in Read along to create a rule, or add a prefix here.");
+        if(labels.length==0)builder.setMessage("Long-press a sentence in Read along to create a rule, or add a prefix or #number here.");
         else builder.setItems(labels,(d,i)->{
             SkipRuleStore.Rule rule=rules.get(i);
             new AlertDialog.Builder(this).setTitle(rule.prefix).setItems(new String[]{rule.enabled?"Disable rule":"Enable rule","Delete rule"},(which,j)->{
