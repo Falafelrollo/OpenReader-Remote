@@ -1,0 +1,21 @@
+name: Publish signed Android v2.24
+on:
+  push:
+    branches:
+      - release/v2.24
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/9dd27eadb451a286a977e6d7eaee5c294ae074df" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'b94d2d2afbd3d604493365b0fb2eddfa74cf7a7294bc181b8ce0624560dc44b9  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==28 and m["versionName"]=="2.24" and m["commit"]=="7755e739458d3b86b98d4bca2205b2dd8e40c8d9" and m["sha256"]=="b94d2d2afbd3d604493365b0fb2eddfa74cf7a7294bc181b8ce0624560dc44b9" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.24 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "7755e739458d3b86b98d4bca2205b2dd8e40c8d9" --title "OpenReader Remote v2.24 (development preview)" --notes "Add bookmark now lives inside Bookmarks; Chapters and Bookmarks are available directly in Read along. Chapter picker highlights and scrolls to the current chapter. Local bookmarks remain available while PC bookmarks load. Android-only update; PC bridge v2.23 unchanged. Java tests passed; layout ready for device testing." --latest
