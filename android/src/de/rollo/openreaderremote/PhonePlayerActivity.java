@@ -18,7 +18,7 @@ public class PhonePlayerActivity extends Activity {
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
-    private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
+    private LinearLayout listeningCard;private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
     @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=getPreferences(MODE_PRIVATE).getFloat("speed",1f);
@@ -35,7 +35,7 @@ public class PhonePlayerActivity extends Activity {
         playerView=new ScrollView(this);playerView.setFillViewport(true);LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(18),dp(16),dp(18),dp(14));playerView.addView(root);
         add(root,text("OPENREADER  /  AUDIOBOOK",12,ACCENT,true),-2,5);
         add(root,text("Now listening",27,FG,true),-2,14);
-        LinearLayout card=new LinearLayout(this);card.setOrientation(1);card.setPadding(dp(16),dp(16),dp(16),dp(16));card.setBackground(box(PANEL));status=text("Choose a book",14,ACCENT,true);title=text("No book selected",22,FG,true);detail=text("Choose a book to begin.",15,MUTED,false);add(card,status,-2,8);add(card,title,-2,8);add(card,detail,-2,0);add(root,card,-2,16);
+        LinearLayout card=new LinearLayout(this);listeningCard=card;card.setOrientation(1);tintButton(card,PANEL);card.setPadding(dp(16),dp(16),dp(16),dp(16));card.setOnClickListener(v->openReader());card.setFocusable(true);card.setTooltipText("Read along");status=text("Choose a book",14,ACCENT,true);title=text("No book selected",22,FG,true);detail=text("Choose a book to begin.",15,MUTED,false);add(card,status,-2,8);add(card,title,-2,8);add(card,detail,-2,0);add(root,card,-2,16);
         // A single, prominent playback toggle, flanked by sentence navigation.
         LinearLayout transport=new LinearLayout(this);transport.setGravity(Gravity.CENTER_VERTICAL);
         previous=button("Previous",false);previous.setContentDescription("Previous sentence");
@@ -363,7 +363,7 @@ public class PhonePlayerActivity extends Activity {
     private TextView text(String s,int size,int c,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(c);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     // Flat rounded controls retain tactile ripple feedback without framework
     // elevation casting dark outlines on the surrounding dark cards.
-    private void tintButton(Button b,int color){
+    private void tintButton(View b,int color){
         b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);
         int ripple=color==ACCENT?0x330c1318:0x2646dbb3;
         b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),box(color),null));
@@ -385,7 +385,7 @@ public class PhonePlayerActivity extends Activity {
         play.setText(active?"Pause":same?"Resume":"Play");play.setContentDescription(active?"Pause phone playback":same?"Resume phone playback":"Play on phone");
         boolean ready=api!=null&&!busy&&selectedReady;
         play.setEnabled(!changingVoice&&(ready||active));previous.setEnabled(ready&&ordinal>0);next.setEnabled(ready&&(count<=0||ordinal<count-1));
-        books.setEnabled(api!=null&&!busy);chapters.setEnabled(ready);bookmarks.setEnabled(ready);readAlong.setEnabled(ready);
+        books.setEnabled(api!=null&&!busy);chapters.setEnabled(ready);bookmarks.setEnabled(ready);readAlong.setEnabled(ready);listeningCard.setEnabled(ready);
         slower.setEnabled(!changingVoice&&speed>0.51f);faster.setEnabled(!changingVoice&&speed<2.99f);connectionButton.setEnabled(!busy);
         for(Button b:new Button[]{play,previous,next,books,chapters,bookmarks,slower,faster,readAlong})b.setAlpha(b.isEnabled()?1f:0.45f);
         if(reader!=null)reader.update();
@@ -504,7 +504,7 @@ public class PhonePlayerActivity extends Activity {
         });
         picker.show();
     }
-    private void openReader(){if(!selectedReady||reader!=null)return;reader=new ReaderPanel();reader.show();}
+    private void openReader(){if(api==null||busy||!selectedReady||reader!=null)return;reader=new ReaderPanel();reader.show();}
     private final class ReaderPanel {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,getApplicationInfo().theme);
         final ExecutorService loader=Executors.newSingleThreadExecutor();

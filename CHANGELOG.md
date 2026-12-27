@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.27 (development preview)
+- Tap the Now listening book card to open Read along at the current position. The existing Read along button remains available.
+
 ## 2.26 (development preview)
 - Auto-skip standalone numbered markers such as #123: long-press one to suggest the reusable #number rule, or add it manually in Options. Other text and chapter titles remain unchanged.
 
