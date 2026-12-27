@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.32 (development preview)
+- Give the reading area a small gap above its navigation buttons and a subtle theme-matched bottom fade only when text continues below the viewport. The fade does not intercept scrolling or text taps.
+
 ## 2.31 (development preview)
 - Choose Natural scrolling or Current sentence at top in Options > Appearance, or long-press the Following audio/Browse text button in Read along. Top mode pins the current audible sentence to the top, leaves upcoming text below, and allows manual browsing normally. The preference is saved; rotation and returning to the app use the selected mode.
 

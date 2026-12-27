@@ -528,16 +528,19 @@ public class PhonePlayerActivity extends Activity {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
-        ListView list;View followSpacer;TextView caption;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
+        ListView list;FrameLayout textViewport;View followSpacer,textFade;TextView caption;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false;int current=-1,highlight=-1,loadGeneration;long retryAfter=0;
         void show(){
             caption=text("Loading text...",14,MUTED,false);
             done=button("Back to player",false);follow=button("Following audio",true);done.setOnClickListener(v->close());follow.setOnClickListener(v->{setFollowing(!following);if(following){current=-1;retryAfter=0;update();}});follow.setOnLongClickListener(v->{chooseFollowMode();return true;});
             list=new ListView(PhonePlayerActivity.this);list.setDivider(null);list.setDividerHeight(dp(4));list.setCacheColorHint(Color.TRANSPARENT);list.setFooterDividersEnabled(false);followSpacer=new View(PhonePlayerActivity.this);followSpacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);followSpacer.setLayoutParams(new AbsListView.LayoutParams(-1,0));list.addFooterView(followSpacer,null,false);adapter=new SentenceAdapter();list.setAdapter(adapter);setFollowing(true);
+            textViewport=new FrameLayout(PhonePlayerActivity.this);textViewport.setBackgroundColor(BG);textViewport.setClipChildren(true);textViewport.addView(list,new FrameLayout.LayoutParams(-1,-1));
+            // Fade only overflowing text into the current theme background. The overlay never accepts input.
+            textFade=new View(PhonePlayerActivity.this);textFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{BG&0x00ffffff,BG}));textFade.setClickable(false);textFade.setFocusable(false);textFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);textFade.setVisibility(View.INVISIBLE);textViewport.addView(textFade,new FrameLayout.LayoutParams(-1,dp(16),Gravity.BOTTOM));
             list.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot){syncFollowSpacer();if(pinned())list.post(()->{if(!closed&&pinned())alignCurrentAtTop();});}});
             list.setOnItemClickListener((parent,v,i,ignored)->{if(i>=indices.size())return;int n=indices.get(i);setFollowing(true);current=-1;jumpOnUpdate=true;selectPosition(n);});
             list.setOnItemLongClickListener((parent,v,i,ignored)->{if(i<0||i>=contents.size())return false;addSkipRule(contents.get(i),indices.get(i),false);return true;});
-            list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){}public void onScrollStateChanged(AbsListView v,int state){if(state==SCROLL_STATE_TOUCH_SCROLL)setFollowing(false);}});
+            list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){updateTextFade();}public void onScrollStateChanged(AbsListView v,int state){if(state==SCROLL_STATE_TOUCH_SCROLL)setFollowing(false);}});
             backText=button("Earlier text",false);nextText=button("Later text",false);
             backText.setOnClickListener(v->{browse(Math.max(0,indices.isEmpty()?currentOrdinal()-80:indices.get(0)-60));});
             nextText.setOnClickListener(v->{browse(Math.min(count-1,indices.isEmpty()?currentOrdinal()+80:indices.get(indices.size()-1)+1));});
@@ -549,7 +552,7 @@ public class PhonePlayerActivity extends Activity {
         void layoutReader(){
             if(closed||list==null)return;
             int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
-            for(View v:new View[]{caption,list,done,follow,backText,nextText,prev,playPause,next,chapterNav,marks}){
+            for(View v:new View[]{caption,textViewport,done,follow,backText,nextText,prev,playPause,next,chapterNav,marks}){
                 if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
             }
             boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
@@ -557,20 +560,21 @@ public class PhonePlayerActivity extends Activity {
             if(wide){
                 LinearLayout reading=new LinearLayout(PhonePlayerActivity.this);reading.setOrientation(1);
                 LinearLayout.LayoutParams readingParams=new LinearLayout.LayoutParams(0,-1,1);readingParams.rightMargin=dp(12);panel.addView(reading,readingParams);
-                add(reading,caption,-2,5);reading.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+                add(reading,caption,-2,5);reading.addView(textViewport,new LinearLayout.LayoutParams(-1,0,1));
                 ScrollView scroll=new ScrollView(PhonePlayerActivity.this);scroll.setFillViewport(false);panel.addView(scroll,new LinearLayout.LayoutParams(dp(214),-1));
                 LinearLayout rail=new LinearLayout(PhonePlayerActivity.this);rail.setOrientation(1);scroll.addView(rail);
                 add(rail,playPause,48,6);row(rail,prev,next);add(rail,follow,48,6);row(rail,backText,nextText);row(rail,chapterNav,marks);add(rail,done,48,4);
             }else{
                 add(panel,caption,-2,8);row(panel,done,follow);
-                panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));row(panel,backText,nextText);
+                LinearLayout.LayoutParams textArea=new LinearLayout.LayoutParams(-1,0,1);textArea.bottomMargin=dp(8);panel.addView(textViewport,textArea);row(panel,backText,nextText);
                 LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next})controls.addView(b,new LinearLayout.LayoutParams(0,dp(52),1));add(panel,controls,-2,8);row(panel,chapterNav,marks);
             }
             dialog.setContentView(panel);
             if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());}
-            list.post(()->{if(closed)return;syncFollowSpacer();int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,ReaderFollowMode.offset(following,appearance.followTop,dp(wide?24:72)));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
+            list.post(()->{if(closed)return;syncFollowSpacer();updateTextFade();int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,ReaderFollowMode.offset(following,appearance.followTop,dp(wide?24:72)));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
         }
         void close(){if(closed)return;closed=true;loader.shutdownNow();if(reader==this)reader=null;if(dialog.isShowing())dialog.dismiss();}
+        void updateTextFade(){if(textFade!=null&&!closed)textFade.setVisibility(!contents.isEmpty()&&list.canScrollVertically(1)?View.VISIBLE:View.INVISIBLE);}
         boolean pinned(){return ReaderFollowMode.pinned(following,appearance.followTop);}
         void syncFollowSpacer(){
             if(list==null||followSpacer==null)return;
