@@ -1,0 +1,22 @@
+name: Publish signed Android v2.18
+on:
+  push:
+    branches:
+      - release/v2.18
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/release-assets"
+          curl --fail --silent --show-error --location "$base/OpenReader-Remote.apk" --output OpenReader-Remote.apk
+          curl --fail --silent --show-error --location "$base/update.json" --output update.json
+          echo '086bdc46fa8df4a6f8a3c3731a40e2ee5fec38af6d1c97cecbc6a5f809c637a1  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==22 and m["versionName"]=="2.18" and m["commit"]=="308b48dd71609bb7426074211f83fe8b9b9c26ea" and m["sha256"]=="086bdc46fa8df4a6f8a3c3731a40e2ee5fec38af6d1c97cecbc6a5f809c637a1" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.18 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "308b48dd71609bb7426074211f83fe8b9b9c26ea" --title "OpenReader Remote v2.18 (development preview)" --notes "Signed Android app for Windows-hosted OpenReader Desktop. Install OpenReader-Remote.apk and follow the setup guide. New in v2.18: app updates download directly from GitHub Releases instead of the PC bridge. Existing app settings are retained when updating with the same signing certificate. Lock-screen reliability and device compatibility remain under testing." --latest
