@@ -1,0 +1,52 @@
+name: Android 16 APK smoke test
+on:
+  push:
+    branches:
+      - test/android16-v2.18
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Fetch and verify exact published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v2.18 --repo "$GITHUB_REPOSITORY" --pattern 'OpenReader-Remote.apk'
+          echo '086bdc46fa8df4a6f8a3c3731a40e2ee5fec38af6d1c97cecbc6a5f809c637a1  OpenReader-Remote.apk' | sha256sum --check
+      - name: Install Android 16 virtual device
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platform-tools' 'emulator' 'system-images;android-36;google_apis;x86_64'
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force --name openreader-16 --package 'system-images;android-36;google_apis;x86_64'
+      - name: Install and launch OpenReader Remote
+        run: |
+          set -euo pipefail
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/emulator/emulator" -avd openreader-16 -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -memory 2048 -camera-back none -camera-front none > emulator.log 2>&1 &
+          emupid=$!
+          trap 'kill "$emupid" 2>/dev/null || true' EXIT
+          timeout 300 "$adb" wait-for-device
+          for i in $(seq 1 120); do
+            if [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
+            sleep 2
+          done
+          test "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$("$adb" shell getprop ro.build.version.sdk | tr -d '\r')" = 36
+          "$adb" shell input keyevent 82
+          "$adb" install -r OpenReader-Remote.apk
+          "$adb" logcat -c
+          "$adb" shell am start -W -n de.rollo.openreaderremote/.MainActivity
+          sleep 5
+          "$adb" shell pidof de.rollo.openreaderremote
+          "$adb" shell uiautomator dump /sdcard/openreader-smoke.xml
+          "$adb" pull /sdcard/openreader-smoke.xml openreader-smoke.xml
+          grep -q 'Private bridge\|Connection settings\|Your reading desk' openreader-smoke.xml
+          "$adb" logcat -d -s AndroidRuntime:E > android-runtime.log
+          if grep -q 'Process: de.rollo.openreaderremote' android-runtime.log; then cat android-runtime.log; exit 1; fi
+          echo 'PASS: Published v2.18 APK installs and displays first-run UI on Android API 36.'
