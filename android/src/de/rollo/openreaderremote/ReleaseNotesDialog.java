@@ -62,7 +62,7 @@ final class ReleaseNotesDialog {
         if(previous<versionCode)seen();return false;
     }
     void showHistory(PhoneApi api){show(api,false,history.all());}
-    private String minimum(){return "Voice selection and PC bridge updates require bridge v"+history.minimumBridge+" or newer. Older bridges still support normal phone playback.";}
+    private String minimum(){return "New features such as spoken-word highlighting require bridge v"+history.minimumBridge+" or newer. Older bridges still support normal phone playback.";}
     private String migration(){return minimum()+" Install the new Windows manager on your PC once to enable these features. Your bridge pairing and reading positions stay the same.";}
     private TextView label(String value,int color,int size,boolean bold){
         TextView t=new TextView(host);t.setText(value);t.setTextColor(color);t.setTextSize(size);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;

@@ -34,9 +34,21 @@ public class AutoSkipRulesTest {
         yes(!AutoSkipRules.matches("#123.5","#number"),"decimal retained");
         yes(!AutoSkipRules.matches("#","#number"),"no digits");
         yes(AutoSkipRules.prefix("#").isEmpty(),"bare hash rejected");
+        yes(AutoSkipRules.suggest("......").equals("#separator"),"decorative dots");
+        yes(AutoSkipRules.suggest("***").equals("#separator"),"star separator");
+        yes(AutoSkipRules.prefix("#SEPARATOR").equals("#separator"),"manual separator rule");
+        yes(AutoSkipRules.matches(" \u2026\u2026 ","#separator"),"unicode ellipsis");
+        yes(AutoSkipRules.matches("* * *","#separator"),"spaced stars");
+        yes(AutoSkipRules.matches("---","#separator"),"dashes");
+        yes(AutoSkipRules.matches("\u2022 \u2022 \u2022","#separator"),"decorative bullets");
+        yes(!AutoSkipRules.matches("  ","#separator"),"blank isn't a separator");
+        yes(!AutoSkipRules.matches("Wait...","#separator"),"prose retained");
+        yes(!AutoSkipRules.matches("Chapter 123","#separator"),"chapter retained");
+        yes(!AutoSkipRules.matches("#123","#separator"),"number rules separate");
+        yes(!AutoSkipRules.matches("3.14","#separator"),"numbers retained");
         AutoSkipRules.Window w=new AutoSkipRules.Window();
         Map<Integer,String> text=new TreeMap<>();
-        text.put(0,"Beginning");text.put(1,"(TL note: Example)");text.put(2,"[Name : comment]");text.put(3,"Continue the story.");text.put(5,"Name: Another note");text.put(6,"#123");text.put(7,"Chapter 124");
+        text.put(0,"Beginning");text.put(1,"(TL note: Example)");text.put(2,"[Name : comment]");text.put(3,"Continue the story.");text.put(5,"Name: Another note");text.put(6,"#123");text.put(7,"Chapter 124");text.put(8,"......");text.put(9,"***");text.put(10,"The garden was quiet.");
         w.replace(text);List<String> active=Arrays.asList("TL note:","Name:");
         yes(w.skipTo(0,6,active)==0,"keep prose");
         yes(w.skipTo(1,6,active)==3,"skip consecutive matches");
@@ -46,6 +58,7 @@ public class AutoSkipRulesTest {
         yes(w.skipTo(5,6,active)==6,"matching tail reaches end");
         yes(w.skipTo(1,6,Collections.emptyList())==1,"disabled rules keep all");
         yes(w.skipTo(6,8,Collections.singletonList("#number"))==7,"skip marker but keep title");
+        yes(w.skipTo(8,11,Collections.singletonList("#separator"))==10,"skip consecutive separators");
         w.clear();yes(w.skipTo(1,6,active)==1,"new document clears old text");
         System.out.println(checks+" auto-skip rule and window cases passed");
     }

@@ -56,15 +56,32 @@ final class PhoneApi {
             return j;
         }finally{c.disconnect();}
     }
-    byte[] segment(String token,int ordinal)throws Exception{
+    static final class AudioSegment {
+        final byte[] audio;final WordTiming timing;
+        AudioSegment(byte[] audio,WordTiming timing){this.audio=audio;this.timing=timing;}
+    }
+    private static WordTiming decodeWordTiming(String header,int ordinal){
+        if(header==null||header.isEmpty()||header.length()>WordTiming.MAX_HEADER)return null;
+        try{
+            byte[] compressed=java.util.Base64.getDecoder().decode(header);
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try(InputStream in=new java.util.zip.GZIPInputStream(new ByteArrayInputStream(compressed))){byte[] b=new byte[2048];int n;while((n=in.read(b))!=-1){if(out.size()+n>WordTiming.MAX_JSON)return null;out.write(b,0,n);}}
+            JSONObject j=new JSONObject(out.toString("UTF-8"));if(j.getInt("v")!=1||j.getInt("ordinal")!=ordinal)return null;
+            JSONArray words=j.getJSONArray("words");if(words.length()>WordTiming.MAX_WORDS)return null;
+            ArrayList<WordTiming.Span> spans=new ArrayList<>();
+            for(int i=0;i<words.length();i++){JSONArray w=words.getJSONArray(i);if(w.length()!=4)return null;spans.add(new WordTiming.Span(w.getInt(0),w.getInt(1),w.getInt(2),w.getInt(3)));}
+            return WordTiming.create(ordinal,j.getString("hash"),spans);
+        }catch(Exception e){return null;} // missing/malformed timings must never block audio
+    }
+    AudioSegment segment(String token,int ordinal)throws Exception{
         if(!token.matches("[A-Za-z0-9_-]{32}")||ordinal<0)throw new IOException("Invalid segment");
         HttpURLConnection c=(HttpURLConnection)new URL(base+"/v1/phone/segment/"+token+"/"+ordinal).openConnection();
-        c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");
+        c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("X-OpenReader-Want-Word-Timing","1");
         try{
             int status=c.getResponseCode();if(status!=200)throw new IOException("Audio segment unavailable (HTTP "+status+")");
             if(c.getContentType()==null||!c.getContentType().startsWith("audio/mpeg"))throw new IOException("Unexpected audio response");
             ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>3200000)throw new IOException("Audio segment too large");}}
-            byte[] data=out.toByteArray();if(data.length<4)throw new IOException("Empty audio segment");return data;
+            byte[] data=out.toByteArray();if(data.length<4)throw new IOException("Empty audio segment");return new AudioSegment(data,decodeWordTiming(c.getHeaderField("X-OpenReader-Word-Timing"),ordinal));
         }finally{c.disconnect();}
     }
     static JSONObject data(Object... pairs)throws JSONException{JSONObject j=new JSONObject();for(int i=0;i<pairs.length;i+=2)j.put((String)pairs[i],pairs[i+1]);return j;}

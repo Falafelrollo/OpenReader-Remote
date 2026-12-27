@@ -6,6 +6,8 @@ import bridge
 
 ID="a"*64
 KEY="x"*43
+NEXT_VERSION=bridge.BRIDGE_VERSION.split(".")[0]+"."+str(int(bridge.BRIDGE_VERSION.split(".")[1])+1)
+OTHER_VERSION=bridge.BRIDGE_VERSION.split(".")[0]+"."+str(int(bridge.BRIDGE_VERSION.split(".")[1])+2)
 
 class ManagementTests(unittest.TestCase):
     def setUp(self):
@@ -18,13 +20,13 @@ class ManagementTests(unittest.TestCase):
     def tearDown(self):
         self.maintenance_patch.stop();self.phone_patch.stop();self.state_patch.stop();self.temp.cleanup()
     def status(self,**changes):
-        status={"managed":True,"version":bridge.BRIDGE_VERSION,"updated":time.time(),"state":"available","availableVersion":"2.24","message":"private hidden"}
+        status={"managed":True,"version":bridge.BRIDGE_VERSION,"updated":time.time(),"state":"available","availableVersion":NEXT_VERSION,"message":"private hidden"}
         status.update(changes);bridge.save_json(bridge.manager_dir()/"status.json",status)
     def test_manager_status_and_freshness(self):
         self.assertFalse(bridge.dispatch("GET","/v1/bridge/update")["managed"])
         self.status()
         result=bridge.dispatch("GET","/v1/bridge/update")
-        self.assertTrue(result["managed"]);self.assertEqual(result["availableVersion"],"2.24")
+        self.assertTrue(result["managed"]);self.assertEqual(result["availableVersion"],NEXT_VERSION)
         self.assertNotIn("private hidden",str(result))
         self.status(updated=time.time()-60);self.assertFalse(bridge.manager_status()["managerOnline"])
         self.status(managed=False);self.assertFalse(bridge.manager_status()["managed"])
@@ -32,12 +34,12 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(bridge.dispatch("GET","/v1/bridge/health"),{"ok":True,"version":bridge.BRIDGE_VERSION})
     def test_manager_requests(self):
         self.status()
-        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":"2.25"})
-        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":"2.24","url":"https://example.invalid"})
-        r=bridge.manager_request({"action":"install","version":"2.24"})
+        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":OTHER_VERSION})
+        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":NEXT_VERSION,"url":"https://example.invalid"})
+        r=bridge.manager_request({"action":"install","version":NEXT_VERSION})
         self.assertEqual(r["state"],"waiting")
         request=bridge.read_json(bridge.manager_dir()/"request.json")
-        self.assertEqual(request["version"],"2.24");self.assertRegex(request["id"],r"^[a-f0-9]{32}$")
+        self.assertEqual(request["version"],NEXT_VERSION);self.assertRegex(request["id"],r"^[a-f0-9]{32}$")
         with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"check"})
         (bridge.manager_dir()/"last-request.txt").write_text(request["id"])
         self.assertEqual(bridge.manager_request({"action":"check"})["state"],"checking")

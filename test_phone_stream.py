@@ -1,8 +1,8 @@
-import unittest,tempfile,urllib.parse
+import unittest,tempfile,urllib.parse,base64,gzip,json,hashlib
 from pathlib import Path
 from unittest.mock import Mock
 import bridge
-from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment,read_mp3_segment
+from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment,read_mp3_segment,word_timing_header
 class PhoneTests(unittest.TestCase):
  def test_whole_frame_cut(self):
   frames=[bytes.fromhex("fffb90c4")+b"x"*413,bytes.fromhex("fffb92c4")+b"y"*414]*6
@@ -54,6 +54,48 @@ class PhoneTests(unittest.TestCase):
    with self.assertRaises(ValueError):exact_mp3_segment(bad,26)
   for invalid in (False,0,float("nan"),180001):
    with self.assertRaises(ValueError):exact_mp3_segment(b"",invalid)
+ def test_word_alignment_header(self):
+  sentence="Hello, world."
+  row={"ordinal":3,"alignmentSource":"exact","alignment":{"sentence":sentence,"sentenceIndex":3,"words":[
+    {"text":"Hello,","charStart":0,"charEnd":6,"startSec":0.075,"endSec":0.425},
+    {"text":"world.","charStart":7,"charEnd":13,"startSec":0.475,"endSec":0.925}]}}
+  header=word_timing_header(row,3,1000);payload=json.loads(gzip.decompress(base64.b64decode(header)))
+  self.assertEqual(payload,{"v":1,"ordinal":3,"hash":hashlib.sha256(sentence.encode()).hexdigest(),"words":[[0,6,75,425],[7,13,475,925]]})
+  self.assertNotIn(sentence,str(payload));self.assertIsNone(word_timing_header(row,4,1000))
+  self.assertIsNone(word_timing_header({"ordinal":3},3,1000))
+  import copy
+  bad=copy.deepcopy(row);bad["alignmentSource"]="estimated";self.assertIsNone(word_timing_header(bad,3,1000))
+  bad=copy.deepcopy(row);bad["alignment"]["words"][0]["startSec"]=float("nan");self.assertIsNone(word_timing_header(bad,3,1000))
+  bad=copy.deepcopy(row);bad["alignment"]["words"][1]["charEnd"]=999;self.assertIsNone(word_timing_header(bad,3,1000))
+  bad=copy.deepcopy(row);bad["alignment"]["words"][1]["endSec"]=900;self.assertIsNone(word_timing_header(bad,3,1000))
+  bad=copy.deepcopy(row);bad["alignment"]["sentence"]="A\U0001f600";bad["alignment"]["words"]=[{"charStart":1,"charEnd":2,"startSec":0.1,"endSec":0.2}];self.assertIsNone(word_timing_header(bad,3,1000))
+  bad["alignment"]["words"][0]["charEnd"]=3;self.assertIsNotNone(word_timing_header(bad,3,1000))
+ def test_segment_relay_optional_alignment(self):
+  raw=(bytes.fromhex("fffb90c4")+b"x"*413)*10
+  duration=round(10*1152000/44100);requested=round(duration*16)+2048
+  row={"ordinal":0,"segmentKey":"one","generated":True,"durationMs":duration,"alignmentSource":"exact","alignment":{"sentence":"Hi.","sentenceIndex":0,"words":[{"charStart":0,"charEnd":3,"startSec":0.04,"endSec":0.2}]}}
+  class Response:
+   status=206
+   headers={"Content-Type":"audio/mpeg","Content-Range":f"bytes 0-{requested-1}/100000"}
+   def __enter__(self):
+    import io
+    self.data=io.BytesIO(raw);return self
+   def __exit__(self,*args):pass
+   def read(self,n):return self.data.read(n)
+  opener=Mock();opener.open.return_value=Response()
+  api=Mock(side_effect=lambda path,obj=None:{"segments":[row]} if "timeline" in path else {})
+  phone=PhoneStream(api,bridge.APIError,bridge.doc_id,opener,Mock(),Mock(),Path("."))
+  token="a"*32
+  phone.session={"token":token,"keys":{0:"one",1:"two"},"start":0,"ordinal":0,"path":"/fake","instance":"test","url":"http://127.0.0.1:1234/audio?token=abc","sid":"test","last":0}
+  for want in (False,True):
+   handler=Mock();handler.headers={"X-OpenReader-Want-Word-Timing":"1"} if want else {}
+   phone.segment_relay(handler,token,0)
+   handler.wfile.write.assert_called_once_with(raw)
+   headers=dict((call.args[0],call.args[1]) for call in handler.send_header.call_args_list)
+   self.assertEqual("X-OpenReader-Word-Timing" in headers,want)
+  row["segmentKey"]="different";handler=Mock();handler.headers={"X-OpenReader-Want-Word-Timing":"1"}
+  phone.segment_relay(handler,token,0);handler.wfile.write.assert_called_once_with(raw)
+  self.assertNotIn("X-OpenReader-Word-Timing",[call.args[0] for call in handler.send_header.call_args_list])
  def test_worker_url(self):
   u=signed_audio_url('http://127.0.0.1:1234/v1/tts-playback/sessions/test/audio?token=abc','test',23)
   self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(u).query),{'token':['abc'],'fromOrdinal':['23']})

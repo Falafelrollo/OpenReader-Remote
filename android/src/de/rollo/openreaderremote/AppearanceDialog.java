@@ -14,7 +14,7 @@ final class AppearanceDialog {
     private final Consumer<AppearanceSettings> apply;
     private Spinner themes,shape,followMode;
     private SeekBar size,brightness;
-    private CheckBox systemBrightness;
+    private CheckBox systemBrightness,wordHighlight;
     private TextView brightnessLabel;
     private AlertDialog dialog;
     private TextView sizeLabel,previewHeading,previewText,previewHighlight;
@@ -27,7 +27,7 @@ final class AppearanceDialog {
         Spinner s=new Spinner(host);ArrayAdapter<String> a=new ArrayAdapter<>(host,android.R.layout.simple_spinner_item,values);
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;
     }
-    private AppearanceSettings selected(){return new AppearanceSettings(AppearancePalette.ALL[Math.max(0,themes.getSelectedItemPosition())],shape.getSelectedItemPosition()==1,16+size.getProgress(),systemBrightness.isChecked()?BrightnessLevel.SYSTEM:BrightnessLevel.MIN+brightness.getProgress(),followMode.getSelectedItemPosition()==1);}
+    private AppearanceSettings selected(){return new AppearanceSettings(AppearancePalette.ALL[Math.max(0,themes.getSelectedItemPosition())],shape.getSelectedItemPosition()==1,16+size.getProgress(),systemBrightness.isChecked()?BrightnessLevel.SYSTEM:BrightnessLevel.MIN+brightness.getProgress(),followMode.getSelectedItemPosition()==1,wordHighlight.isChecked());}
     private void refresh(){
         AppearanceSettings next=selected();AppearancePalette p=next.palette;
         sizeLabel.setText("Reading text size: "+next.readingSize+" sp");
@@ -36,6 +36,8 @@ final class AppearanceDialog {
         preview.setBackground(next.box(host,p.bg,14));previewHeading.setTextColor(p.accent);
         previewText.setTextSize(next.readingSize);previewText.setTextColor(p.fg);previewText.setBackground(next.box(host,p.panel,14));
         previewHighlight.setTextSize(next.readingSize);previewHighlight.setTextColor(p.onAccent);previewHighlight.setBackground(next.box(host,p.accent,14));
+        String sample="This is the current sentence.";
+        if(next.wordHighlight){android.text.SpannableString demo=new android.text.SpannableString(sample);int start=sample.indexOf("current"),end=start+"current".length();demo.setSpan(new android.text.style.BackgroundColorSpan(p.bg),start,end,android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);demo.setSpan(new android.text.style.ForegroundColorSpan(p.fg),start,end,android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);previewHighlight.setText(demo);}else previewHighlight.setText(sample);
     }
     void show(){
         LinearLayout form=new LinearLayout(host);form.setOrientation(1);form.setPadding(dp(20),dp(8),dp(20),dp(12));
@@ -45,6 +47,7 @@ final class AppearanceDialog {
         add(form,label("Control and card corners",14,true),4);shape=choices(new String[]{"Rounded","Subtle"});shape.setSelection(original.compact?1:0);shape.setContentDescription("Control and card corners");add(form,shape,12);
         sizeLabel=label("",14,true);add(form,sizeLabel,3);size=new SeekBar(host);size.setMax(12);size.setProgress(original.readingSize-16);size.setContentDescription("Read along text size");add(form,size,10);
         add(form,label("Follow audio position",14,true),4);followMode=choices(new String[]{"Natural scrolling","Current sentence at top"});followMode.setSelection(original.followTop?1:0);followMode.setContentDescription("Follow audio position");add(form,followMode,12);
+        wordHighlight=new CheckBox(host);wordHighlight.setText("Highlight spoken word");wordHighlight.setTextColor(original.palette.fg);wordHighlight.setChecked(original.wordHighlight);add(form,wordHighlight,3);add(form,label("Requires PC bridge v2.34. Falls back to sentence highlighting if timings are unavailable.",12,false),12);
         brightnessLabel=label("",14,true);add(form,brightnessLabel,3);
         systemBrightness=new CheckBox(host);systemBrightness.setText("Use system brightness");systemBrightness.setTextColor(original.palette.fg);systemBrightness.setChecked(original.brightnessPercent==BrightnessLevel.SYSTEM);add(form,systemBrightness,2);
         brightness=new SeekBar(host);brightness.setMax(BrightnessLevel.MAX-BrightnessLevel.MIN);brightness.setProgress((original.brightnessPercent==BrightnessLevel.SYSTEM?40:original.brightnessPercent)-BrightnessLevel.MIN);brightness.setContentDescription("App screen brightness");add(form,brightness,10);
@@ -56,10 +59,10 @@ final class AppearanceDialog {
         themes.setOnItemSelectedListener(listen);shape.setOnItemSelectedListener(listen);followMode.setOnItemSelectedListener(listen);
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int progress,boolean user){refresh();}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
         brightness.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int progress,boolean user){refresh();}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
-        systemBrightness.setOnCheckedChangeListener((v,checked)->refresh());
+        systemBrightness.setOnCheckedChangeListener((v,checked)->refresh());wordHighlight.setOnCheckedChangeListener((v,checked)->refresh());
         refresh();
         AlertDialog d=new AlertDialog.Builder(host).setTitle("Appearance").setView(scroll).setPositiveButton("Apply",(v,w)->apply.accept(selected())).setNeutralButton("Default",null).setNegativeButton("Cancel",null).create();
         dialog=d;d.setOnDismissListener(v->{dialog=null;if(!host.isFinishing()&&!host.isDestroyed())AppearanceSettings.load(host).brightness(host.getWindow());});
-        d.setOnShowListener(v->{d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->{themes.setSelection(0);shape.setSelection(0);followMode.setSelection(0);size.setProgress(3);systemBrightness.setChecked(true);brightness.setProgress(40-BrightnessLevel.MIN);refresh();});refresh();});d.show();
+        d.setOnShowListener(v->{d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->{themes.setSelection(0);shape.setSelection(0);followMode.setSelection(0);wordHighlight.setChecked(false);size.setProgress(3);systemBrightness.setChecked(true);brightness.setProgress(40-BrightnessLevel.MIN);refresh();});refresh();});d.show();
     }
 }

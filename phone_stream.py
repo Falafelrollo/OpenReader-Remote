@@ -1,5 +1,5 @@
 from __future__ import annotations
-import io, re, secrets, threading, time, urllib.parse, urllib.request, urllib.error
+import base64, gzip, hashlib, io, json, math, re, secrets, threading, time, urllib.parse, urllib.request, urllib.error
 
 TOKEN=re.compile(r"[A-Za-z0-9_-]{32}\Z")
 SID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
@@ -52,6 +52,41 @@ def read_mp3_segment(response,duration_ms):
 
 def exact_mp3_segment(data,duration_ms):
     return read_mp3_segment(io.BytesIO(data),duration_ms)
+
+MAX_WORD_HEADER=6000
+MAX_WORD_JSON=32768
+MAX_WORDS=512
+
+def word_timing_header(row,ordinal,duration_ms):
+    """Return bounded optional timing metadata for this exact generated MP3.
+    Offsets are UTF-16 (matching OpenReader JS and Android String). The phone
+    verifies the hash of the displayed sentence before applying any spans.
+    Never make otherwise valid audio fail because alignment is unavailable.
+    """
+    try:
+        if row.get("ordinal")!=ordinal or row.get("alignmentSource") not in (None,"exact"):return None
+        a=row.get("alignment")
+        if not isinstance(a,dict) or a.get("sentenceIndex")!=ordinal:return None
+        sentence=a.get("sentence");words=a.get("words")
+        if not isinstance(sentence,str) or not sentence or len(sentence)>100000 or not isinstance(words,list) or not 1<=len(words)<=MAX_WORDS:return None
+        utf16=sentence.encode("utf-16-le");length=len(utf16)//2
+        data=[];last=-1
+        for word in words:
+            if not isinstance(word,dict):return None
+            first,end,start_sec,end_sec=word.get("charStart"),word.get("charEnd"),word.get("startSec"),word.get("endSec")
+            if type(first) is not int or type(end) is not int or not 0<=first<end<=length:return None
+            # A range cannot split a surrogate pair.
+            utf16[first*2:end*2].decode("utf-16-le")
+            if type(start_sec) not in (int,float) or type(end_sec) not in (int,float) or not math.isfinite(start_sec) or not math.isfinite(end_sec) or not 0<=start_sec<end_sec:return None
+            start=round(start_sec*1000);finish=round(end_sec*1000)
+            if start<last or finish<=start or finish>duration_ms+100:return None
+            last=start;data.append([first,end,start,finish])
+        raw=json.dumps({"v":1,"ordinal":ordinal,"hash":hashlib.sha256(sentence.encode("utf-8")).hexdigest(),"words":data},separators=(",",":")).encode("utf-8")
+        if len(raw)>MAX_WORD_JSON:return None
+        header=base64.b64encode(gzip.compress(raw,mtime=0)).decode("ascii")
+        return header if len(header)<=MAX_WORD_HEADER else None
+    except (ValueError,TypeError,UnicodeError,OverflowError,AttributeError):
+        return None
 
 class PhoneStream:
     def __init__(self,api,api_error,doc_id,opener,read_json,save_json,state):
@@ -173,7 +208,7 @@ class PhoneStream:
         s["ordinal"]=n;self.cursor(s,True)
         if time.monotonic()-s["lastSaved"]>5:self.persist(s);s["lastSaved"]=time.monotonic()
         return {"ordinal":n,"count":s["count"]}
-    def segment_audio(self,token,n):
+    def segment_audio(self,token,n,with_timing=False):
         s=self.current(token)
         if n not in s["keys"] or n<s["start"] or n>s["ordinal"]+12:self.fail(400,"Invalid audio segment")
         self.cursor(s,True,True)
@@ -198,11 +233,19 @@ class PhoneStream:
                 match=re.fullmatch(r"bytes 0-([0-9]+)/([0-9]+)",response.headers.get("Content-Range",""))
                 if not match or int(match[1])>=length or int(match[1])>=int(match[2]):
                     self.fail(502,"Unexpected segment audio range")
-                return read_mp3_segment(response,duration)
+                raw=read_mp3_segment(response,duration)
+                if with_timing:
+                    header=word_timing_header(row,n,duration) if row.get("segmentKey")==s["keys"].get(n) else None
+                    return raw,header
+                return raw
         except (ValueError,OSError) as exc:self.fail(502,"Could not read exact MP3 segment")
     def segment_relay(self,handler,token,n):
-        raw=self.segment_audio(token,n)
-        handler.send_response(200);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Content-Length",str(len(raw)));handler.send_header("Cache-Control","no-store");handler.end_headers()
+        want=handler.headers.get("X-OpenReader-Want-Word-Timing")=="1"
+        if want:raw,alignment=self.segment_audio(token,n,True)
+        else:raw=self.segment_audio(token,n);alignment=None
+        handler.send_response(200);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Content-Length",str(len(raw)));handler.send_header("Cache-Control","no-store")
+        if alignment:handler.send_header("X-OpenReader-Word-Timing",alignment)
+        handler.end_headers()
         try:handler.wfile.write(raw)
         except OSError:pass
     def path(self,method,path,body):

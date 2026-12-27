@@ -8,6 +8,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import android.text.Spannable;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.TreeMap;
@@ -323,13 +326,14 @@ public class PhonePlayerActivity extends Activity {
     }
     private void addSkipRule(String sample,int selectedOrdinal,boolean returnToOptions){
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));
-        EditText prefix=new EditText(this);prefix.setSingleLine(true);prefix.setHint("Example: TL note: or #number");prefix.setText(AutoSkipRules.suggest(sample));prefix.setSelectAllOnFocus(true);form.addView(prefix);
-        TextView explanation=text("Matches the start of a sentence, ignoring capitalization, brackets and spaces around the colon. Use #number for standalone markers like #123. Only matching sentences are skipped, across all books on this phone. Saving a rule enables auto-skip.",14,MUTED,false);form.addView(explanation);
+        EditText prefix=new EditText(this);prefix.setSingleLine(true);prefix.setHint("Example: TL note: or #separator");prefix.setText(AutoSkipRules.suggest(sample));prefix.setSelectAllOnFocus(true);form.addView(prefix);
+        TextView explanation=text("Matches the start of a sentence, ignoring capitalization, brackets and spaces around the colon. Use #number for standalone markers like #123 and #separator for punctuation/symbol-only lines like ...... or ***. Only matching sentences are skipped, across all books on this phone. Saving a rule enables auto-skip.",14,MUTED,false);form.addView(explanation);
         TextView preview=text("",14,FG,false);preview.setPadding(0,dp(8),0,0);form.addView(preview);
         Runnable previewRule=()->{
             String rule=AutoSkipRules.prefix(prefix.getText().toString());
-            String result=sample==null?"Enter a label ending in ':' or #number.":AutoSkipRules.matches(sample,rule)?"This sentence matches.":"This sentence does not match.";
+            String result=sample==null?"Enter a label ending in ':', #number or #separator.":AutoSkipRules.matches(sample,rule)?"This sentence matches.":"This sentence does not match.";
             if(AutoSkipRules.NUMBER_MARKER.equals(rule))result+=" Skips only standalone # followed by digits (e.g. #123, #456).";
+            else if(AutoSkipRules.SEPARATOR.equals(rule))result+=" Skips standalone punctuation or symbols only; sentences with letters or numbers stay.";
             else if(!rule.isEmpty()&&!rule.endsWith(":"))result+=" A word-only prefix may also match ordinary story text.";
             preview.setText(result);
         };
@@ -337,7 +341,7 @@ public class PhonePlayerActivity extends Activity {
         previewRule.run();
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Auto-skip matching sentences?").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save rule",null).create();
         dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{
-            try{String rule=AutoSkipRules.prefix(prefix.getText().toString());if(rule.isEmpty()){prefix.setError("Enter a short sentence prefix or #number");return;}
+            try{String rule=AutoSkipRules.prefix(prefix.getText().toString());if(rule.isEmpty()){prefix.setError("Enter a prefix, #number or #separator");return;}
                 if(sample!=null&&!AutoSkipRules.matches(sample,rule)){prefix.setError("Rule must match the selected sentence");return;}
                 skipStore.add(rule);refreshSkipRules();dialog.dismiss();
                 if(selectedOrdinal>=0&&selectedOrdinal==currentOrdinal()&&selectedReady&&!busy){
@@ -352,7 +356,7 @@ public class PhonePlayerActivity extends Activity {
         ArrayList<SkipRuleStore.Rule> rules=skipStore.read();String[] labels=new String[rules.size()];
         for(int i=0;i<labels.length;i++)labels[i]=rules.get(i).prefix+(rules.get(i).enabled?" (on)":" (off)");
         AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(skipStore.enabled()?"Auto-skip rules":"Auto-skip rules (paused)");
-        if(labels.length==0)builder.setMessage("Long-press a sentence in Read along to create a rule, or add a prefix or #number here.");
+        if(labels.length==0)builder.setMessage("Long-press a sentence in Read along to create a rule, or add a prefix, #number or #separator here.");
         else builder.setItems(labels,(d,i)->{
             SkipRuleStore.Rule rule=rules.get(i);
             new AlertDialog.Builder(this).setTitle(rule.prefix).setItems(new String[]{rule.enabled?"Disable rule":"Enable rule","Delete rule"},(which,j)->{
@@ -391,7 +395,7 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(reader!=null)reader.stopWordUpdates();if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
@@ -531,6 +535,8 @@ public class PhonePlayerActivity extends Activity {
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
         ListView list;FrameLayout textViewport;View followSpacer,textFade;TextView caption;TransportButton playPause,prev,next;Button follow,done,chapterNav,marks;SentenceAdapter adapter;
+        WordTiming lastTiming;String lastTimedText;boolean timingMatches;int wordOrdinal=-1;WordTiming.Span wordSpan;
+        final Runnable wordTick=new Runnable(){public void run(){if(closed||!resumed||!appearance.wordHighlight)return;updateWordHighlight();h.postDelayed(this,32);}};
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false,applyingPage=false;int current=-1,highlight=-1,loadGeneration,browseFirst=-1,browseDirection=0;long retryAfter=0;
         void show(){
             caption=text("Loading text...",14,MUTED,false);
@@ -546,7 +552,7 @@ public class PhonePlayerActivity extends Activity {
             playPause=transportButton(TransportButton.Icon.PLAY,"Play on phone",true,29);prev=transportButton(TransportButton.Icon.PREVIOUS,"Previous sentence",false,26);next=transportButton(TransportButton.Icon.NEXT,"Next sentence",false,26);
             prev.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));playPause.setOnClickListener(v->{if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
             chapterNav=button("Chapters",false);marks=button("Bookmarks",false);chapterNav.setOnClickListener(v->locations(false));marks.setOnClickListener(v->showBookmarks());
-            layoutReader();dialog.setOnDismissListener(d->close());dialog.show();dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());update();
+            layoutReader();dialog.setOnDismissListener(d->close());dialog.show();dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());update();startWordUpdates();
         }
         void layoutReader(){
             if(closed||list==null)return;
@@ -572,7 +578,7 @@ public class PhonePlayerActivity extends Activity {
             if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());}
             list.post(()->{if(closed)return;syncFollowSpacer();updateTextFade();int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,ReaderFollowMode.offset(following,appearance.followTop,dp(wide?24:72)));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
         }
-        void close(){if(closed)return;closed=true;loader.shutdownNow();if(reader==this)reader=null;if(dialog.isShowing())dialog.dismiss();}
+        void close(){if(closed)return;closed=true;stopWordUpdates();loader.shutdownNow();if(reader==this)reader=null;if(dialog.isShowing())dialog.dismiss();}
         void updateTextFade(){if(textFade!=null&&!closed)textFade.setVisibility(!contents.isEmpty()&&(list.canScrollVertically(1)||indices.get(indices.size()-1)<count-1)?View.VISIBLE:View.INVISIBLE);}
         boolean pinned(){return ReaderFollowMode.pinned(following,appearance.followTop);}
         void syncFollowSpacer(){
@@ -590,6 +596,34 @@ public class PhonePlayerActivity extends Activity {
             new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Follow audio position").setSingleChoiceItems(new String[]{"Natural scrolling","Current sentence at top"},appearance.followTop?1:0,(d,i)->{
                 appearance=appearance.withFollowTop(i==1);appearance.save(PhonePlayerActivity.this);d.dismiss();setFollowing(following);if(following){current=-1;jumpOnUpdate=true;retryAfter=0;update();}
             }).setNegativeButton("Cancel",null).show();
+        }
+        void startWordUpdates(){h.removeCallbacks(wordTick);if(!closed&&resumed&&appearance.wordHighlight)h.post(wordTick);}
+        void stopWordUpdates(){h.removeCallbacks(wordTick);}
+        void updateWordHighlight(){
+            int n=currentOrdinal();if(n!=highlight)update();
+            WordTiming.Frame frame=same()?PhonePlaybackService.wordFrame(id,n):null;
+            WordTiming timing=frame==null?null:frame.timing;int index=indices.indexOf(n);String value=index<0?null:contents.get(index);
+            if(timing!=lastTiming||!android.text.TextUtils.equals(value,lastTimedText)){lastTiming=timing;lastTimedText=value;timingMatches=timing!=null&&value!=null&&timing.matches(value);}
+            WordTiming.Span span=timingMatches&&frame!=null?frame.span:null;int target=span==null?-1:n;
+            if(wordOrdinal==target&&wordSpan==span)return;
+            int previous=wordOrdinal;wordOrdinal=target;wordSpan=span;
+            if(previous>=0&&previous!=target)refreshWordRow(previous);
+            if(target>=0)refreshWordRow(target);
+        }
+        void refreshWordRow(int n){
+            int index=indices.indexOf(n)-list.getFirstVisiblePosition();
+            if(index<0||index>=list.getChildCount())return;
+            View child=list.getChildAt(index);if(child instanceof TextView&&Integer.valueOf(n).equals(child.getTag()))applyWordSpan((TextView)child,n);
+        }
+        void applyWordSpan(TextView view,int n){
+            if(!(view.getText() instanceof Spannable))return;
+            Spannable value=(Spannable)view.getText();
+            for(BackgroundColorSpan span:value.getSpans(0,value.length(),BackgroundColorSpan.class))value.removeSpan(span);
+            for(ForegroundColorSpan span:value.getSpans(0,value.length(),ForegroundColorSpan.class))value.removeSpan(span);
+            if(appearance.wordHighlight&&n==wordOrdinal&&wordSpan!=null&&timingMatches&&android.text.TextUtils.equals(value,lastTimedText)&&wordSpan.first>=0&&wordSpan.end<=value.length()){
+                value.setSpan(new BackgroundColorSpan(BG),wordSpan.first,wordSpan.end,Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                value.setSpan(new ForegroundColorSpan(FG),wordSpan.first,wordSpan.end,Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
         }
         int visibleOrdinal(){
             if(indices.isEmpty())return currentOrdinal();
@@ -689,7 +723,7 @@ public class PhonePlayerActivity extends Activity {
             @Override public boolean hasStableIds(){return true;}
             @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
                 TextView t=recycled instanceof TextView?(TextView)recycled:text("",appearance.readingSize,FG,false);
-                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setText(contents.get(i));t.setTextColor(hot?ON_ACCENT:skipped?MUTED:FG);t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(box(hot?ACCENT:PANEL));
+                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setTag(indices.get(i));t.setText(contents.get(i),appearance.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);t.setTextColor(hot?ON_ACCENT:skipped?MUTED:FG);applyWordSpan(t,indices.get(i));t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(box(hot?ACCENT:PANEL));
                 t.setPadding(dp(12),dp(9),dp(12),dp(9));t.setLineSpacing(dp(2),1.16f);return t;
             }
         }

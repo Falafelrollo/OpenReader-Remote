@@ -39,7 +39,7 @@ final class SkipRuleStore {
         prefs.edit().putString(RULES,a.toString()).apply();
     }
     void add(String input)throws JSONException{
-        String prefix=AutoSkipRules.prefix(input);if(prefix.isEmpty())throw new IllegalArgumentException("Enter a short prefix starting with a letter or number, or #number.");
+        String prefix=AutoSkipRules.prefix(input);if(prefix.isEmpty())throw new IllegalArgumentException("Enter a short prefix, #number or #separator.");
         ArrayList<Rule> rules=read();
         for(int i=0;i<rules.size();i++)if(AutoSkipRules.equivalent(rules.get(i).prefix,prefix)){
             rules.set(i,new Rule(rules.get(i).prefix,true));save(rules);setEnabled(true);return;

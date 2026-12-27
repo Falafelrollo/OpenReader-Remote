@@ -7,10 +7,12 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Literal anchored prefixes and one explicit standalone numeric-marker rule. */
+/** Literal anchored prefixes and explicit standalone marker rules. */
 final class AutoSkipRules {
     static final int MAX_PREFIX=80,MAX_RULES=100;
-    static final String NUMBER_MARKER="#number";
+    static final String NUMBER_MARKER="#number",SEPARATOR="#separator";
+    private static final Pattern SYMBOLS=Pattern.compile("[\\p{P}\\p{S}][\\p{P}\\p{S}\\s\\p{Z}]*");
+    static boolean isSeparator(String text){return text!=null&&SYMBOLS.matcher(text.replaceAll("[\\s\\p{Z}]+"," ").trim()).matches();}
     private static final Pattern MARKER=Pattern.compile("#[0-9]+");
     static boolean isNumberMarker(String text){return text!=null&&MARKER.matcher(text.replaceAll("[\\s\\p{Z}]+"," ").trim()).matches();}
     private static final Pattern LABEL=Pattern.compile("^[\\p{L}\\p{N}][\\p{L}\\p{N}\\s_.\\-'\u2019]{0,47}:");
@@ -24,11 +26,13 @@ final class AutoSkipRules {
     static String prefix(String text){
         String p=normalize(text);
         if(NUMBER_MARKER.equalsIgnoreCase(p)||isNumberMarker(text))return NUMBER_MARKER;
+        if(SEPARATOR.equalsIgnoreCase(p))return SEPARATOR;
         if(p.length()>MAX_PREFIX||p.isEmpty()||!Character.isLetterOrDigit(p.codePointAt(0)))return "";
         return p;
     }
     static String suggest(String text){
         if(isNumberMarker(text))return NUMBER_MARKER;
+        if(isSeparator(text))return SEPARATOR;
         String s=normalize(text);
         Matcher label=LABEL.matcher(s);
         if(label.find())return label.group();
@@ -39,6 +43,7 @@ final class AutoSkipRules {
     static boolean matches(String text,String rule){
         String p=prefix(rule).toLowerCase(Locale.ROOT);
         if(NUMBER_MARKER.equals(p))return isNumberMarker(text);
+        if(SEPARATOR.equals(p))return isSeparator(text);
         if(p.isEmpty())return false;
         String t=normalize(text).toLowerCase(Locale.ROOT);
         if(!t.startsWith(p))return false;

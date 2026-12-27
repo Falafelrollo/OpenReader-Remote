@@ -11,17 +11,17 @@ import android.view.WindowManager;
 final class AppearanceSettings {
     private static final String PREFS="appearance";
     final AppearancePalette palette;
-    final boolean compact,followTop;
+    final boolean compact,followTop,wordHighlight;
     final int readingSize,brightnessPercent;
-    AppearanceSettings(AppearancePalette palette,boolean compact,int readingSize,int brightnessPercent,boolean followTop){this.palette=palette;this.compact=compact;this.readingSize=AppearancePalette.readingSize(readingSize);this.brightnessPercent=BrightnessLevel.normalize(brightnessPercent);this.followTop=followTop;}
+    AppearanceSettings(AppearancePalette palette,boolean compact,int readingSize,int brightnessPercent,boolean followTop,boolean wordHighlight){this.palette=palette;this.compact=compact;this.readingSize=AppearancePalette.readingSize(readingSize);this.brightnessPercent=BrightnessLevel.normalize(brightnessPercent);this.followTop=followTop;this.wordHighlight=wordHighlight;}
     static AppearanceSettings load(Context c){
         SharedPreferences p=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
-        return new AppearanceSettings(AppearancePalette.find(p.getString("palette","mint")),p.getBoolean("compact",false),p.getInt("reading_size",19),p.getInt("brightness_percent",BrightnessLevel.SYSTEM),p.getBoolean("follow_top",false));
+        return new AppearanceSettings(AppearancePalette.find(p.getString("palette","mint")),p.getBoolean("compact",false),p.getInt("reading_size",19),p.getInt("brightness_percent",BrightnessLevel.SYSTEM),p.getBoolean("follow_top",false),p.getBoolean("word_highlight",false));
     }
-    void save(Context c){c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putString("palette",palette.key).putBoolean("compact",compact).putInt("reading_size",readingSize).putInt("brightness_percent",brightnessPercent).putBoolean("follow_top",followTop).apply();}
+    void save(Context c){c.getSharedPreferences(PREFS,Context.MODE_PRIVATE).edit().putString("palette",palette.key).putBoolean("compact",compact).putInt("reading_size",readingSize).putInt("brightness_percent",brightnessPercent).putBoolean("follow_top",followTop).putBoolean("word_highlight",wordHighlight).apply();}
     boolean sameVisual(AppearanceSettings other){return palette==other.palette&&compact==other.compact&&readingSize==other.readingSize;}
-    boolean same(AppearanceSettings other){return sameVisual(other)&&brightnessPercent==other.brightnessPercent&&followTop==other.followTop;}
-    AppearanceSettings withFollowTop(boolean top){return new AppearanceSettings(palette,compact,readingSize,brightnessPercent,top);}
+    boolean same(AppearanceSettings other){return sameVisual(other)&&brightnessPercent==other.brightnessPercent&&followTop==other.followTop&&wordHighlight==other.wordHighlight;}
+    AppearanceSettings withFollowTop(boolean top){return new AppearanceSettings(palette,compact,readingSize,brightnessPercent,top,wordHighlight);}
     int themeId(Context c){int id=c.getResources().getIdentifier(palette.theme+(compact?"Compact":""),"style",c.getPackageName());return id!=0?id:c.getApplicationInfo().theme;}
     void apply(Activity a){a.setTheme(themeId(a));}
     void bars(Window w){

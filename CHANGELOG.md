@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.34 (development preview)
+- Optional Highlight spoken word switch in Appearance. Real Kokoro word timings accompany each exact numbered audio segment; the phone uses current decoder media position at any playback speed, including pause/resume and skipping. Missing, invalid or mismatched timing data falls back to sentence highlighting without blocking audio.
+- Requires PC bridge v2.34 for word timings; older bridges still play normally. Windows manager 2.3 includes the updated bridge for fresh installs.
+- Long-press standalone decorative separators, such as ...... or ***, to suggest the opt-in #separator auto-skip rule. Normal sentences and numeric text remain unchanged.
+
 ## 2.33 (development preview)
 - Continuous read-along scrolling loads earlier and later text automatically near the edges, with a bounded 400-sentence cache and deduplicated pages. Keep the visible sentence and scroll offset as new text arrives; the Earlier/Later buttons are removed. Following audio still jumps to the actual audible sentence, and manual browsing never moves playback until a sentence is tapped.
 
