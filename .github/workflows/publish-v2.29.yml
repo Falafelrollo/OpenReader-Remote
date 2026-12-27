@@ -1,0 +1,21 @@
+name: Publish signed Android v2.29
+on:
+  push:
+    branches:
+      - release/v2.29
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/cc2d2994ffdcab2f885f02908fb16cb3523b8398" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '794cfd44308df8cc0f024caaf72bbd74d62451b4d6734c6aee9d2fb669dfaa7a  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==33 and m["versionName"]=="2.29" and m["commit"]=="5461100a41b5c32731d313e45e7d252b462f0bc9" and m["sha256"]=="794cfd44308df8cc0f024caaf72bbd74d62451b4d6734c6aee9d2fb669dfaa7a" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.29 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "5461100a41b5c32731d313e45e7d252b462f0bc9" --title "OpenReader Remote v2.29 (development preview)" --notes "Options > Appearance: five themes, rounded/subtle corners, adjustable read-along font size, preview and default reset. Removed the large filename header from read-along in portrait and landscape. No PC bridge update needed." --latest
