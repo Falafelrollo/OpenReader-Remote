@@ -14,7 +14,7 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public class PhonePlayerActivity extends Activity {
-    // Keep the original activity preference file independent of the launcher alias.
+    // Keep the original activity preference file independent of the launcher class.
     private SharedPreferences playerPreferences(){return getSharedPreferences("PhonePlayerActivity",MODE_PRIVATE);}
     private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),INSET_CONTROL=Color.rgb(42,57,67),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
