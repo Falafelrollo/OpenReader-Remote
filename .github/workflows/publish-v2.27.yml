@@ -1,0 +1,21 @@
+name: Publish signed Android v2.27
+on:
+  push:
+    branches:
+      - release/v2.27
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/08c4502e23ae284e5521cce44a97ce620a889edd" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '6d5847e02df70f9346912230f88ddf86bf7b8220c4c0598819df369589fecde3  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==31 and m["versionName"]=="2.27" and m["commit"]=="d4680d87cc65489c5acafa04f1f4267b8f11a91c" and m["sha256"]=="6d5847e02df70f9346912230f88ddf86bf7b8220c4c0598819df369589fecde3" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.27 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "d4680d87cc65489c5acafa04f1f4267b8f11a91c" --title "OpenReader Remote v2.27 (development preview)" --notes "Tap the Now listening book card to open Read along at the current position. The standalone Read along button remains available. No PC bridge update required." --latest
