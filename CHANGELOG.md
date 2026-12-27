@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.36 (development preview)
+- Four softer themes (Candlelight amber, Forest moss, Dusty rose and Soft slate), including matching native dialogs. Choose one of seven reading text colors independently and adjust text intensity with a live preview and a readable contrast floor. Saved preferences survive updates; default appearance and playback stay unchanged.
+
 ## 2.35 (development preview)
 - Refine spoken-word highlighting with a softly theme-tinted active sentence, subtle outline and rounded accent-colored word marker, instead of a harsh inverted rectangle. Word text stays legible, with no change to wrapping or timing. The Appearance preview shows the same style.
 
