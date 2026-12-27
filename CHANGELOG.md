@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.24 (development preview)
+- Add bookmark is now inside the Bookmarks popup, including when there are no saved bookmarks. Chapters and Bookmarks are available directly in the read-along screen.
+- The chapter picker scrolls to the chapter containing the current playback sentence and highlights it. Selecting a chapter or bookmark returns read-along to the selected playback position.
+
 ## 2.23 (development preview)
 - Windows manager 2.2 (separate manager-only release): Start bridge offers a confirmed migration from the verified old v2.18 wizard after phone playback becomes idle, rather than asking users to stop it manually. Unrecognized listeners are never stopped.
 - Fix a possible playback stall: the PC bridge now reads exactly the audio frames of the requested sentence rather than waiting for bytes from the next sentence. Validated with synthetic boundary tests and newly generated local Kokoro audio.

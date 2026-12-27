@@ -18,7 +18,7 @@ public class PhonePlayerActivity extends Activity {
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
-    private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong,addBookmark;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
+    private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
     @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=getPreferences(MODE_PRIVATE).getFloat("speed",1f);
@@ -51,11 +51,11 @@ public class PhonePlayerActivity extends Activity {
         speedLabel=text("1.0x",19,FG,true);speedLabel.setGravity(Gravity.CENTER);
         speedRow.addView(slower,new LinearLayout.LayoutParams(dp(54),dp(46)));speedRow.addView(speedLabel,new LinearLayout.LayoutParams(0,dp(46),1));speedRow.addView(faster,new LinearLayout.LayoutParams(dp(54),dp(46)));
         LinearLayout speedCard=new LinearLayout(this);speedCard.setOrientation(1);speedCard.setPadding(dp(10),dp(8),dp(10),dp(10));speedCard.setBackground(box(PANEL));add(speedCard,text("Playback speed",12,MUTED,false),-2,4);add(speedCard,speedRow,-2,0);add(root,speedCard,-2,16);
-        readAlong=button("Read along",true);addBookmark=button("Add bookmark",false);row(root,readAlong,addBookmark);
-        readAlong.setOnClickListener(v->openReader());addBookmark.setOnClickListener(v->bookmarkCurrent());
+        readAlong=button("Read along",true);chapters=button("Chapters",false);row(root,readAlong,chapters);
+        readAlong.setOnClickListener(v->openReader());
         add(root,text("BOOK",12,MUTED,true),-2,8);
-        books=button("Choose a book",false);chapters=button("Chapters",false);bookmarks=button("Bookmarks",false);
-        add(root,books,50,8);row(root,chapters,bookmarks);
+        books=button("Choose a book",false);bookmarks=button("Bookmarks",false);
+        row(root,books,bookmarks);
         Button more=button("More playback actions",false);add(root,more,48,0);more.setOnClickListener(v->playbackActions());
         // Secondary settings live in one place, not in the playback controls.
         optionsView=new ScrollView(this);optionsView.setFillViewport(true);
@@ -376,9 +376,9 @@ public class PhonePlayerActivity extends Activity {
         play.setText(active?"Pause":same?"Resume":"Play");play.setContentDescription(active?"Pause phone playback":same?"Resume phone playback":"Play on phone");
         boolean ready=api!=null&&!busy&&selectedReady;
         play.setEnabled(!changingVoice&&(ready||active));previous.setEnabled(ready&&ordinal>0);next.setEnabled(ready&&(count<=0||ordinal<count-1));
-        books.setEnabled(api!=null&&!busy);chapters.setEnabled(ready);bookmarks.setEnabled(ready);readAlong.setEnabled(ready);addBookmark.setEnabled(ready);
+        books.setEnabled(api!=null&&!busy);chapters.setEnabled(ready);bookmarks.setEnabled(ready);readAlong.setEnabled(ready);
         slower.setEnabled(!changingVoice&&speed>0.51f);faster.setEnabled(!changingVoice&&speed<2.99f);connectionButton.setEnabled(!busy);
-        for(Button b:new Button[]{play,previous,next,books,chapters,bookmarks,slower,faster,readAlong,addBookmark})b.setAlpha(b.isEnabled()?1f:0.45f);
+        for(Button b:new Button[]{play,previous,next,books,chapters,bookmarks,slower,faster,readAlong})b.setAlpha(b.isEnabled()?1f:0.45f);
         if(reader!=null)reader.update();
     }
     interface Job{JSONObject work()throws Exception;}interface Done{void receive(JSONObject j)throws Exception;}
@@ -420,20 +420,87 @@ public class PhonePlayerActivity extends Activity {
             }catch(Exception e){error(e);}
         }).create();d.show();
     }
-    private void showBookmarks(){
-        final String id=doc;task("Loading bookmarks...",()->{
-            JSONArray merged=localBookmarks(id);try{JSONArray desktop=api.get("/v1/bookmarks/"+id).optJSONArray("data");if(desktop!=null)for(int i=0;i<desktop.length();i++)merged.put(desktop.getJSONObject(i));}catch(Exception e){if(merged.length()==0)throw e;}
-            return PhoneApi.data("data",merged);
-        },j->showLocationList(true,j));
+    private static String bookmarkLabel(JSONObject row,int index){
+        String label=row.optString("label","");
+        return label.isEmpty()||"null".equals(label)?"Sentence "+(row.optInt("segmentOrdinal",index)+1):label;
     }
-    private void locations(boolean bm){if(bm){showBookmarks();return;}String id=doc;task("Loading chapters...",()->api.get("/v1/chapters/"+id),j->showLocationList(false,j));}
-    private void showLocationList(boolean bm,JSONObject j)throws Exception{JSONArray a=j.optJSONArray("data");if(a==null||a.length()==0)throw new Exception(bm?"No bookmarks":"No chapters");String[] labels=new String[a.length()];for(int i=0;i<labels.length;i++){JSONObject x=a.getJSONObject(i);labels[i]=x.optString(bm?"label":"title","Location "+(i+1));}new AlertDialog.Builder(this).setTitle(bm?"Bookmarks":"Chapters").setItems(labels,(d,i)->{int n=a.optJSONObject(i).optInt(bm?"segmentOrdinal":"startOrdinal",-1);if(n>=0)selectPosition(n);else Toast.makeText(this,"Location has no sentence index",Toast.LENGTH_SHORT).show();}).setNegativeButton("Cancel",null).show();}
+    private void showBookmarks(){
+        if(!selectedReady||doc.isEmpty()||changingVoice||api==null)return;
+        final String id=doc;final PhoneApi source=api;
+        final ArrayList<JSONObject> rows=new ArrayList<>();
+        JSONArray local=localBookmarks(id);
+        for(int i=0;i<local.length();i++){JSONObject row=local.optJSONObject(i);if(row!=null)rows.add(row);}
+        ArrayList<String> initial=new ArrayList<>();
+        for(int i=0;i<rows.size();i++)initial.add(bookmarkLabel(rows.get(i),i));
+        initial.add("Loading PC bookmarks...");
+        final ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,initial);
+        // Keep local bookmarks and Add bookmark usable immediately: the optional
+        // PC list loads independently and never blocks the bookmark action.
+        AlertDialog picker=new AlertDialog.Builder(this).setTitle("Bookmarks").setAdapter(adapter,null)
+            .setPositiveButton("Add bookmark",(d,w)->{if(id.equals(doc))bookmarkCurrent();}).setNegativeButton("Close",null).create();
+        picker.setOnShowListener(v->picker.getListView().setOnItemClickListener((parent,view,i,ignored)->{
+            if(i<0||i>=rows.size()||!id.equals(doc))return;
+            picker.dismiss();seekLocation(rows.get(i),"segmentOrdinal");
+        }));
+        picker.show();
+        worker.submit(()->{
+            JSONArray desktop=null;boolean unavailable=false;
+            try{desktop=source.bookmarks(id).optJSONArray("data");}catch(Exception e){unavailable=true;}
+            final JSONArray fetched=desktop;final boolean failed=unavailable;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||!picker.isShowing()||api!=source||!id.equals(doc))return;
+                if(fetched!=null)for(int i=0;i<fetched.length();i++){JSONObject x=fetched.optJSONObject(i);if(x!=null)rows.add(x);}
+                ArrayList<String> labels=new ArrayList<>();
+                for(int i=0;i<rows.size();i++)labels.add(bookmarkLabel(rows.get(i),i));
+                if(failed)labels.add("PC bookmarks unavailable");
+                else if(rows.isEmpty())labels.add("No bookmarks yet");
+                adapter.setNotifyOnChange(false);adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
+            });
+        });
+    }
+    private void locations(boolean bm){
+        if(bm){showBookmarks();return;}String id=doc;
+        task("Loading chapters...",()->api.get("/v1/chapters/"+id),this::showChapterList);
+    }
+    private void seekLocation(JSONObject row,String field){
+        int n=row==null?-1:row.optInt(field,-1);
+        if(n>=0){
+            // Choosing a chapter/bookmark while browsing should return read-along
+            // to the chosen playback position instead of leaving the old text window.
+            if(reader!=null){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;reader.retryAfter=0;}
+            selectPosition(n);
+        }else Toast.makeText(this,"Location has no sentence index",Toast.LENGTH_SHORT).show();
+    }
+    private void showChapterList(JSONObject j)throws Exception{
+        JSONArray rows=j.optJSONArray("data");
+        if(rows==null||rows.length()==0){new AlertDialog.Builder(this).setTitle("Chapters").setMessage("No chapters are available for this book.").setPositiveButton("Close",null).show();return;}
+        String[] labels=new String[rows.length()];int[] starts=new int[rows.length()];
+        for(int i=0;i<labels.length;i++){JSONObject x=rows.optJSONObject(i);labels[i]=x==null?"Chapter "+(i+1):x.optString("title","Chapter "+(i+1));starts[i]=x==null?-1:x.optInt("startOrdinal",-1);}
+        final int selected=ChapterIndex.current(starts,currentOrdinal());
+        ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels){
+            @Override public View getView(int position,View convertView,ViewGroup parent){
+                TextView item=convertView instanceof TextView?(TextView)convertView:text("",16,FG,false);
+                boolean current=position==selected;
+                item.setText(labels[position]+(current?"  \u2022  Current":""));
+                item.setTextColor(current?BG:FG);item.setTypeface(Typeface.DEFAULT,current?Typeface.BOLD:Typeface.NORMAL);
+                item.setPadding(dp(18),dp(13),dp(18),dp(13));item.setMinHeight(dp(52));item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setBackground(current?box(ACCENT):null);
+                item.setContentDescription(current?"Current chapter: "+labels[position]:labels[position]);
+                return item;
+            }
+        };
+        AlertDialog picker=new AlertDialog.Builder(this).setTitle("Chapters").setAdapter(adapter,(d,i)->seekLocation(rows.optJSONObject(i),"startOrdinal")).setNegativeButton("Close",null).create();
+        picker.setOnShowListener(v->{
+            ListView list=picker.getListView();if(list!=null&&selected>=0)list.post(()->list.setSelectionFromTop(selected,dp(8)));
+        });
+        picker.show();
+    }
     private void openReader(){if(!selectedReady||reader!=null)return;reader=new ReaderPanel();reader.show();}
     private final class ReaderPanel {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,getApplicationInfo().theme);
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
-        ListView list;TextView caption,heading;Button playPause,follow,backText,nextText,done,prev,next,mark,marks;SentenceAdapter adapter;
+        ListView list;TextView caption,heading;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false;int current=-1,highlight=-1,loadGeneration;long retryAfter=0;
         void show(){
             heading=text(name,20,FG,true);heading.setMaxLines(2);
@@ -448,13 +515,13 @@ public class PhonePlayerActivity extends Activity {
             nextText.setOnClickListener(v->{browse(Math.min(count-1,indices.isEmpty()?currentOrdinal()+80:indices.get(indices.size()-1)+1));});
             playPause=button("Play",true);prev=button("Previous",false);next=button("Next",false);
             prev.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));playPause.setOnClickListener(v->{if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
-            mark=button("Add bookmark",false);marks=button("Bookmarks",false);mark.setOnClickListener(v->bookmarkCurrent());marks.setOnClickListener(v->showBookmarks());
+            chapterNav=button("Chapters",false);marks=button("Bookmarks",false);chapterNav.setOnClickListener(v->locations(false));marks.setOnClickListener(v->showBookmarks());
             layoutReader();dialog.setOnDismissListener(d->close());dialog.show();dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);update();
         }
         void layoutReader(){
             if(closed||list==null)return;
             int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
-            for(View v:new View[]{heading,caption,list,done,follow,backText,nextText,prev,playPause,next,mark,marks}){
+            for(View v:new View[]{heading,caption,list,done,follow,backText,nextText,prev,playPause,next,chapterNav,marks}){
                 if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
             }
             boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
@@ -465,11 +532,11 @@ public class PhonePlayerActivity extends Activity {
                 heading.setMaxLines(1);add(reading,heading,-2,3);add(reading,caption,-2,5);reading.addView(list,new LinearLayout.LayoutParams(-1,0,1));
                 ScrollView scroll=new ScrollView(PhonePlayerActivity.this);scroll.setFillViewport(false);panel.addView(scroll,new LinearLayout.LayoutParams(dp(214),-1));
                 LinearLayout rail=new LinearLayout(PhonePlayerActivity.this);rail.setOrientation(1);scroll.addView(rail);
-                add(rail,playPause,48,6);row(rail,prev,next);add(rail,follow,48,6);row(rail,backText,nextText);row(rail,mark,marks);add(rail,done,48,4);
+                add(rail,playPause,48,6);row(rail,prev,next);add(rail,follow,48,6);row(rail,backText,nextText);row(rail,chapterNav,marks);add(rail,done,48,4);
             }else{
                 heading.setMaxLines(2);add(panel,heading,-2,4);add(panel,caption,-2,8);row(panel,done,follow);
                 panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));row(panel,backText,nextText);
-                LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next})controls.addView(b,new LinearLayout.LayoutParams(0,dp(52),1));add(panel,controls,-2,8);row(panel,mark,marks);
+                LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next})controls.addView(b,new LinearLayout.LayoutParams(0,dp(52),1));add(panel,controls,-2,8);row(panel,chapterNav,marks);
             }
             dialog.setContentView(panel);
             if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);}

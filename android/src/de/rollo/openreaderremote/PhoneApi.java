@@ -23,6 +23,7 @@ final class PhoneApi {
         return documentId;
     }
     JSONObject bridgeUpdate(JSONObject command)throws Exception{return req("/v1/bridge/update",command,8000);}
+    JSONObject bookmarks(String documentId)throws Exception{return req("/v1/bookmarks/"+voiceDocument(documentId),null,5000,4000);}
     JSONObject bridgeHealth()throws Exception{return req("/v1/bridge/health",null,4000,4000);}
     JSONObject authorizationStatus()throws Exception{return req("/v1/bridge/authorization",null,4000,4000);}
     static AuthorizationNotice authorizationNotice(JSONObject response){
