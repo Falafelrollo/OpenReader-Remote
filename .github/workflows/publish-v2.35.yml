@@ -1,0 +1,21 @@
+name: Publish signed Android v2.35
+on:
+  push:
+    branches:
+      - release/v2.35
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/6dc1c2ad857512b095f0314e6aaa9ea3b4ba1dd6" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '66cde469f3b96a9c0a246497c13c082baf814b163465edc681fb95a6e5e6ed7a  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==39 and m["versionName"]=="2.35" and m["commit"]=="abb247bca5aa3f0e52f141d625a182eee50d9a09" and m["sha256"]=="66cde469f3b96a9c0a246497c13c082baf814b163465edc681fb95a6e5e6ed7a" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.35 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "abb247bca5aa3f0e52f141d625a182eee50d9a09" --title "OpenReader Remote v2.35 (development preview)" --notes "Refine spoken-word highlight: softer theme-tinted active sentence, subtle outline and rounded accent-colored marker. Updated Appearance preview and contrast checks. No PC bridge update needed for this style change (word timings still require bridge v2.34)." --latest
