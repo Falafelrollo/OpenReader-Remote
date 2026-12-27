@@ -1,0 +1,21 @@
+name: Publish signed Android v2.26
+on:
+  push:
+    branches:
+      - release/v2.26
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/736f013d6e39e0b28769c2bad6cac0cdffccb889" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'b1ab65520c3c94bea7b110485409ae6cdf5a9f72ebdaa9930e9fff730cb4e65f  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==30 and m["versionName"]=="2.26" and m["commit"]=="3d4e59120e14042c000516870a5ebb784c0e2141" and m["sha256"]=="b1ab65520c3c94bea7b110485409ae6cdf5a9f72ebdaa9930e9fff730cb4e65f" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.26 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "3d4e59120e14042c000516870a5ebb784c0e2141" --title "OpenReader Remote v2.26 (development preview)" --notes "New #number auto-skip rule for standalone numbered markers. Long-press a marker or add the rule in Options. Normal text and chapter titles are preserved. No PC bridge update required." --latest
