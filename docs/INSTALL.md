@@ -1,6 +1,12 @@
 # Installation and setup
 
-## Prerequisites
+## Recommended: Windows setup wizard
+
+Download [OpenReader-Remote-Setup.exe](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.18/OpenReader-Remote-Setup.exe) for Windows 10/11 x64. It includes the official Python embeddable runtime; no Python or Git install is required. The executable is unsigned, so Windows may show a SmartScreen warning. Only run the version from the project release after verifying its checksum. Open the wizard and follow its five numbered steps. Install OpenReader Desktop and Tailscale from their official sites if missing. Approve the OpenReader connected app in your browser and approve Tailscale administrative access only to enable private Serve. If a conflicting HTTPS route or Funnel is configured, the wizard refuses to replace it. Copy the private URL and pairing key into the Android app. Both devices must be signed into the same Tailscale tailnet.
+
+The wizard installs bridge files under your local Windows user profile, preserves previously saved credentials, and cannot stop a bridge that it did not start. If you choose **Start at sign-in**, the bridge starts automatically after your Windows user signs in; this does not launch OpenReader Desktop or recover before sign-in. Keep OpenReader and Tailscale running. Use **Disable startup** to remove only the wizard entry.
+
+## Manual prerequisites (without the wizard)
 - Windows PC with OpenReader Desktop installed and running, a local Kokoro voice downloaded, and at least one book you can play.
 - Python 3.10+ installed on Windows. The bridge uses the Python standard library.
 - Android 8 or later; secondary-device compatibility is not yet fully tested.

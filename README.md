@@ -14,9 +14,12 @@ A native Android companion for OpenReader Desktop on Windows. Listen on your pho
 - Phone-initiated checks for signed app updates from GitHub Releases, independent of the PC.
 
 ## Getting started
+
+Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.18/OpenReader-Remote-Setup.exe). It bundles Python, checks the prerequisites, guides OpenReader authorization and private Tailscale Serve, and shows your PC-specific pairing key. The unsigned installer may prompt Windows SmartScreen; verify its source and checksum. Manual source setup remains available below.
+
 1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
 2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
-3. Install Python 3 on Windows, run the companion bridge setup and enable private Tailscale Serve.
+3. Run the Windows setup wizard, or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
 4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and select **Listen on phone**.
 
 See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.
