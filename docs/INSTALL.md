@@ -34,6 +34,9 @@ Download OpenReader-Remote.apk from [GitHub Releases](https://github.com/Falafel
 
 Open the app and enter the private HTTPS address and pairing key in Connection settings. Connect Tailscale on the phone and test the connection. In the default **Player** tab, choose a book, then tap **Play**. The **Remote** tab controls desktop playback separately. The narration is generated on the PC and plays on the phone. For app updates, open **Options** and tap **Check for app updates**. Downloads come directly from GitHub, without requiring the PC or Tailscale. Android asks before installing.
 
+## Auto-skip comments
+Long-press a sentence in **Read along** and confirm an editable prefix such as TL note: or Editor:. Rules match the start of a sentence, not mentions inside the text. Case, initial opening brackets, and whitespace around a colon are ignored. Rules apply across books on this phone, including locked-screen playback. Manage them under **Options > Auto-skip rules**. Unlabeled continuation sentences are not inferred to be comments. Nothing is removed from the book.
+
 ## 4. Screen lock and remote use
 Allow background battery usage for both OpenReader Remote and Tailscale. On Samsung, add them to Never sleeping apps in battery/background usage settings. Use Allow background playback in **Options** to check Android battery optimization exemption. Lock the screen and verify continued playback; lock-screen reliability is still under active development. Verify mobile data works with Wi-Fi off and Tailscale connected.
 

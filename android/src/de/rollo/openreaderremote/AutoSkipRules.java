@@ -1,0 +1,59 @@
+package de.rollo.openreaderremote;
+
+import java.util.Collection;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Literal, anchored matching only; never search for an author's name inside prose. */
+final class AutoSkipRules {
+    static final int MAX_PREFIX=80,MAX_RULES=100;
+    private static final Pattern LABEL=Pattern.compile("^[\\p{L}\\p{N}][\\p{L}\\p{N}\\s_.\\-'\u2019]{0,47}:");
+    private static final Pattern WORD=Pattern.compile("^[\\p{L}\\p{N}]+(?:[-_][\\p{L}\\p{N}]+)*");
+    static String normalize(String text){
+        if(text==null)return "";
+        String s=text.replace('\uFF1A',':').replaceAll("[\\s\\p{Z}]+"," ").trim();
+        while(!s.isEmpty()&&"([{\uFF08\u3010\u3014\uFF3B\uFF5B".indexOf(s.charAt(0))>=0)s=s.substring(1).trim();
+        return s.replaceAll("\\s*:\\s*",":");
+    }
+    static String prefix(String text){
+        String p=normalize(text);
+        if(p.length()>MAX_PREFIX||p.isEmpty()||!Character.isLetterOrDigit(p.codePointAt(0)))return "";
+        return p;
+    }
+    static String suggest(String text){
+        String s=normalize(text);
+        Matcher label=LABEL.matcher(s);
+        if(label.find())return label.group();
+        Matcher word=WORD.matcher(s);
+        return word.find()?prefix(word.group()):"";
+    }
+    static boolean equivalent(String a,String b){return normalize(a).equalsIgnoreCase(normalize(b));}
+    static boolean matches(String text,String rule){
+        String p=prefix(rule).toLowerCase(Locale.ROOT);
+        if(p.isEmpty())return false;
+        String t=normalize(text).toLowerCase(Locale.ROOT);
+        if(!t.startsWith(p))return false;
+        if(t.length()==p.length()||p.endsWith(":"))return true;
+        int next=t.codePointAt(p.length());
+        return !Character.isLetterOrDigit(next)&&next!='_';
+    }
+    static boolean matchesAny(String text,Collection<String> rules){
+        for(String rule:rules)if(matches(text,rule))return true;
+        return false;
+    }
+    /** One bounded text window, separate from audio. Missing text is never skipped. */
+    static final class Window {
+        private final TreeMap<Integer,String> text=new TreeMap<>();
+        void replace(Map<Integer,String> rows){text.clear();text.putAll(rows);}
+        void clear(){text.clear();}
+        boolean has(int ordinal){return text.containsKey(ordinal);}
+        int skipTo(int start,int count,Collection<String> rules){
+            int n=start;
+            while(n<count&&text.containsKey(n)&&matchesAny(text.get(n),rules))n++;
+            return n;
+        }
+    }
+}

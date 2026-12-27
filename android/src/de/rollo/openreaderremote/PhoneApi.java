@@ -13,6 +13,7 @@ final class PhoneApi {
     JSONObject get(String path)throws Exception{return req(path,null);}
     JSONObject updateInfo()throws Exception{return req("/v1/update",null,12000);}
     JSONObject post(String path,JSONObject body)throws Exception{return req(path,body);}
+    JSONObject textWindow(String documentId,int ordinal)throws Exception{return req("/v1/phone/text",data("documentId",documentId,"ordinal",ordinal),5000);}
     JSONObject heartbeat(JSONObject body)throws Exception{return req("/v1/phone/segment-tick",body,12000);}
     JSONObject req(String path,JSONObject body)throws Exception{return req(path,body,75000);}
     private JSONObject req(String path,JSONObject body,int timeout)throws Exception{

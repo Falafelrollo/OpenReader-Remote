@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Keep native dialogs usable with TalkBack, large text, keyboards and scrolling lists. -->
+    <style name="OpenReaderTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#46DBB3</item>
+        <item name="android:colorBackground">#0C1318</item>
+        <item name="android:windowBackground">#0C1318</item>
+        <item name="android:colorBackgroundFloating">#1A272F</item>
+        <item name="android:textColorPrimary">#ECF5F3</item>
+        <item name="android:textColorSecondary">#98B0B2</item>
+        <item name="android:textColorHint">#98B0B2</item>
+        <item name="android:colorControlNormal">#98B0B2</item>
+        <item name="android:colorControlActivated">#46DBB3</item>
+        <item name="android:colorControlHighlight">#2246DBB3</item>
+        <item name="android:statusBarColor">#0C1318</item>
+        <item name="android:navigationBarColor">#0C1318</item>
+        <item name="android:alertDialogTheme">@style/OpenReaderDialog</item>
+    </style>
+    <style name="OpenReaderDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#46DBB3</item>
+        <item name="android:colorBackground">#1A272F</item>
+        <item name="android:colorBackgroundFloating">#1A272F</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:backgroundDimAmount">0.60</item>
+        <item name="android:textColorPrimary">#ECF5F3</item>
+        <item name="android:textColorSecondary">#98B0B2</item>
+        <item name="android:textColorHint">#98B0B2</item>
+        <item name="android:colorControlNormal">#98B0B2</item>
+        <item name="android:colorControlActivated">#46DBB3</item>
+        <item name="android:colorControlHighlight">#2246DBB3</item>
+        <item name="android:buttonBarButtonStyle">@style/OpenReaderDialogAction</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/OpenReaderDialogPrimary</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/OpenReaderDialogAction</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/OpenReaderDialogAction</item>
+    </style>
+    <style name="OpenReaderDialogAction" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#46DBB3</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+    <style name="OpenReaderDialogPrimary" parent="@style/OpenReaderDialogAction">
+        <item name="android:background">@drawable/dialog_primary</item>
+        <item name="android:textColor">#0C1318</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+    </style>
+</resources>

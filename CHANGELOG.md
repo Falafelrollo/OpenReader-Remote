@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.21 (development preview)
+- Consistent dark rounded dialogs with mint actions throughout the app, while preserving native accessible dialog controls.
+- Long-press read-along text to confirm an editable, literal sentence-start auto-skip rule, such as TL note: or Editor:.
+- Rules are private and work across books during phone playback, even when the screen is locked. Manage, disable or delete rules in Options. Missing text does not cause a silent skip or indefinite playback stall.
+- Matched text remains visible with strikethrough; rules match individual sentence segments, not unlabeled continuation sentences.
+
 ## 2.20 (development preview)
 - Phone-first navigation: Player, Remote and Options tabs, with one play/pause button and compact speed controls.
 - Move connection, narration volume, background playback, updates and diagnostics to Options. Keep secondary resume/stop actions in a playback menu.

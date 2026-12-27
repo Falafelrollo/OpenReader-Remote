@@ -16,10 +16,10 @@ import org.json.*;
 public class PhonePlayerActivity extends Activity {
     private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady;
+    private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady;
     private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong,addBookmark;private ReaderPanel reader;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
-    @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();
+    @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);
         speed=getPreferences(MODE_PRIVATE).getFloat("speed",1f);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
         content=new FrameLayout(this);shell.addView(content,new LinearLayout.LayoutParams(-1,0,1));
@@ -74,6 +74,7 @@ public class PhonePlayerActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar bar){}
             @Override public void onStopTrackingTouch(SeekBar bar){}
         });add(settingsRoot,boost,48,2);add(settingsRoot,text("Default +12 dB. Adjust from 0 to +18 dB; lower if too loud or distorted.",13,MUTED,false),-2,16);
+        skipButton=button("Auto-skip rules",false);add(settingsRoot,skipButton,50,16);skipButton.setOnClickListener(v->manageSkipRules());refreshSkipRules();
         add(settingsRoot,text("BACKGROUND PLAYBACK",12,ACCENT,true),-2,8);
         batteryStatus=text("",13,MUTED,false);add(settingsRoot,batteryStatus,-2,8);
         Button background=button("Allow background playback",false);add(settingsRoot,background,48,8);
@@ -152,6 +153,51 @@ public class PhonePlayerActivity extends Activity {
             }catch(Exception e){password.setError("Could not save credentials securely");}};
             if(!PhonePlaybackService.snapshot.doc.isEmpty())new AlertDialog.Builder(this).setTitle("Change connection?").setMessage("Changing the paired PC stops current phone playback.").setPositiveButton("Change",(d,i)->apply.run()).setNegativeButton("Cancel",null).show();else apply.run();
         }));dialog.show();
+    }
+    private void refreshSkipRules(){
+        if(skipButton!=null)skipButton.setText("Auto-skip rules ("+skipStore.active().size()+" active)");
+        if(reader!=null){reader.rules=skipStore.active();reader.adapter.notifyDataSetChanged();}
+    }
+    private void addSkipRule(String sample,int selectedOrdinal,boolean returnToOptions){
+        LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));
+        EditText prefix=new EditText(this);prefix.setSingleLine(true);prefix.setHint("Example: TL note:");prefix.setText(AutoSkipRules.suggest(sample));prefix.setSelectAllOnFocus(true);form.addView(prefix);
+        TextView explanation=text("Matches the start of a sentence, ignoring capitalization, brackets and spaces around the colon. Only matching sentences are skipped, across all books on this phone. Saving a rule enables auto-skip.",14,MUTED,false);form.addView(explanation);
+        TextView preview=text("",14,FG,false);preview.setPadding(0,dp(8),0,0);form.addView(preview);
+        Runnable previewRule=()->{
+            String rule=AutoSkipRules.prefix(prefix.getText().toString());
+            String result=sample==null?"Enter a label ending in ':' for precise matching.":AutoSkipRules.matches(sample,rule)?"This sentence matches.":"This sentence does not match.";
+            if(!rule.isEmpty()&&!rule.endsWith(":"))result+=" A word-only prefix may also match ordinary story text.";
+            preview.setText(result);
+        };
+        prefix.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){previewRule.run();}public void afterTextChanged(android.text.Editable e){}});
+        previewRule.run();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Auto-skip matching sentences?").setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save rule",null).create();
+        dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{
+            try{String rule=AutoSkipRules.prefix(prefix.getText().toString());if(rule.isEmpty()){prefix.setError("Enter a short sentence prefix");return;}
+                if(sample!=null&&!AutoSkipRules.matches(sample,rule)){prefix.setError("Prefix must match the selected sentence");return;}
+                skipStore.add(rule);refreshSkipRules();dialog.dismiss();
+                if(selectedOrdinal>=0&&selectedOrdinal==currentOrdinal()&&selectedReady&&!busy){
+                    if(selectedOrdinal+1<count)selectPosition(selectedOrdinal+1);
+                    else if(same())selectPosition(selectedOrdinal); // let the service end a matched final sentence
+                }
+                Toast.makeText(this,"Auto-skip rule saved",Toast.LENGTH_SHORT).show();if(returnToOptions)manageSkipRules();
+            }catch(Exception e){prefix.setError(e.getMessage()==null?"Could not save rule":e.getMessage());}
+        }));dialog.show();
+    }
+    private void manageSkipRules(){
+        ArrayList<SkipRuleStore.Rule> rules=skipStore.read();String[] labels=new String[rules.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=rules.get(i).prefix+(rules.get(i).enabled?" (on)":" (off)");
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(skipStore.enabled()?"Auto-skip rules":"Auto-skip rules (paused)");
+        if(labels.length==0)builder.setMessage("Long-press a sentence in Read along to create a rule, or add a prefix here.");
+        else builder.setItems(labels,(d,i)->{
+            SkipRuleStore.Rule rule=rules.get(i);
+            new AlertDialog.Builder(this).setTitle(rule.prefix).setItems(new String[]{rule.enabled?"Disable rule":"Enable rule","Delete rule"},(which,j)->{
+                try{skipStore.change(rule.prefix,j==1?null:!rule.enabled);refreshSkipRules();manageSkipRules();}catch(Exception e){error(e);}
+            }).setNegativeButton("Cancel",(d2,w)->manageSkipRules()).show();
+        });
+        builder.setPositiveButton("Add rule",(d,w)->addSkipRule(null,-1,true))
+            .setNeutralButton(skipStore.enabled()?"Pause all":"Enable all",(d,w)->{skipStore.setEnabled(!skipStore.enabled());refreshSkipRules();manageSkipRules();})
+            .setNegativeButton("Close",null).show();
     }
     private void backgroundSettings(){
         PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
@@ -241,9 +287,9 @@ public class PhonePlayerActivity extends Activity {
     private void showLocationList(boolean bm,JSONObject j)throws Exception{JSONArray a=j.optJSONArray("data");if(a==null||a.length()==0)throw new Exception(bm?"No bookmarks":"No chapters");String[] labels=new String[a.length()];for(int i=0;i<labels.length;i++){JSONObject x=a.getJSONObject(i);labels[i]=x.optString(bm?"label":"title","Location "+(i+1));}new AlertDialog.Builder(this).setTitle(bm?"Bookmarks":"Chapters").setItems(labels,(d,i)->{int n=a.optJSONObject(i).optInt(bm?"segmentOrdinal":"startOrdinal",-1);if(n>=0)selectPosition(n);else Toast.makeText(this,"Location has no sentence index",Toast.LENGTH_SHORT).show();}).setNegativeButton("Cancel",null).show();}
     private void openReader(){if(!selectedReady||reader!=null)return;reader=new ReaderPanel();reader.show();}
     private final class ReaderPanel {
-        final Dialog dialog=new Dialog(PhonePlayerActivity.this,android.R.style.Theme_Material_NoActionBar);
+        final Dialog dialog=new Dialog(PhonePlayerActivity.this,getApplicationInfo().theme);
         final ExecutorService loader=Executors.newSingleThreadExecutor();
-        final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();
+        final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
         ListView list;TextView caption,heading;Button playPause,follow,backText,nextText,done,prev,next,mark,marks;SentenceAdapter adapter;
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false;int current=-1,highlight=-1,loadGeneration;long retryAfter=0;
         void show(){
@@ -252,6 +298,7 @@ public class PhonePlayerActivity extends Activity {
             done=button("Back to player",false);follow=button("Following audio",true);done.setOnClickListener(v->close());follow.setOnClickListener(v->{following=!following;follow.setText(following?"Following audio":"Browse text");if(following){current=-1;retryAfter=0;update();}});
             list=new ListView(PhonePlayerActivity.this);list.setDivider(null);list.setDividerHeight(dp(4));list.setCacheColorHint(Color.TRANSPARENT);adapter=new SentenceAdapter();list.setAdapter(adapter);
             list.setOnItemClickListener((parent,v,i,ignored)->{if(i>=indices.size())return;int n=indices.get(i);following=true;follow.setText("Following audio");selectPosition(n);});
+            list.setOnItemLongClickListener((parent,v,i,ignored)->{if(i<0||i>=contents.size())return false;addSkipRule(contents.get(i),indices.get(i),false);return true;});
             list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){}public void onScrollStateChanged(AbsListView v,int state){if(state==SCROLL_STATE_TOUCH_SCROLL){following=false;follow.setText("Browse text");}}});
             backText=button("Earlier text",false);nextText=button("Later text",false);
             backText.setOnClickListener(v->{browse(Math.max(0,indices.isEmpty()?currentOrdinal()-80:indices.get(0)-60));});
@@ -292,7 +339,7 @@ public class PhonePlayerActivity extends Activity {
             int n=currentOrdinal();boolean active=same()&&PhonePlaybackService.snapshot.active;playPause.setText(active?"Pause":"Resume");
             if(n!=highlight){highlight=n;adapter.notifyDataSetChanged();}
             if(!following)return;
-            if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){caption.setText("Sentence "+(n+1)+" / "+count+"  •  Tap text to seek");if(jumpOnUpdate||i<list.getFirstVisiblePosition()||i>=list.getLastVisiblePosition()-1)list.setSelectionFromTop(i,dp(72));jumpOnUpdate=false;}}
+            if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){caption.setText("Sentence "+(n+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");if(jumpOnUpdate||i<list.getFirstVisiblePosition()||i>=list.getLastVisiblePosition()-1)list.setSelectionFromTop(i,dp(72));jumpOnUpdate=false;}}
             int i=indices.indexOf(n);
             if(!loading&&SystemClock.elapsedRealtime()>=retryAfter&&(i<0||(i>=indices.size()-8&&!indices.isEmpty()&&indices.get(indices.size()-1)<count-1)))load(n);
         }
@@ -301,7 +348,7 @@ public class PhonePlayerActivity extends Activity {
             loader.submit(()->{try{
                 JSONObject response=api.post("/v1/phone/text",PhoneApi.data("documentId",id,"ordinal",n));JSONArray data=response.getJSONArray("segments");
                 ArrayList<Integer> ii=new ArrayList<>();ArrayList<String> tt=new ArrayList<>();for(int k=0;k<data.length();k++){JSONObject x=data.getJSONObject(k);ii.add(x.getInt("ordinal"));tt.add(x.getString("text"));}
-                runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;indices.clear();indices.addAll(ii);contents.clear();contents.addAll(tt);adapter.notifyDataSetChanged();int target=following?currentOrdinal():n;int at=indices.indexOf(target);if(at>=0)list.setSelectionFromTop(at,dp(72));caption.setText("Sentence "+(target+1)+" / "+count+"  •  Tap text to seek");backText.setEnabled(!indices.isEmpty()&&indices.get(0)>0);nextText.setEnabled(!indices.isEmpty()&&indices.get(indices.size()-1)<count-1);});
+                runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;indices.clear();indices.addAll(ii);contents.clear();contents.addAll(tt);adapter.notifyDataSetChanged();int target=following?currentOrdinal():n;int at=indices.indexOf(target);if(at>=0)list.setSelectionFromTop(at,dp(72));caption.setText("Sentence "+(target+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");backText.setEnabled(!indices.isEmpty()&&indices.get(0)>0);nextText.setEnabled(!indices.isEmpty()&&indices.get(indices.size()-1)<count-1);});
             }catch(Exception e){runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;retryAfter=SystemClock.elapsedRealtime()+8000;caption.setText(e.getMessage()==null?"Text unavailable. Retrying...":e.getMessage());});}});
         }
         final class SentenceAdapter extends BaseAdapter {
@@ -310,7 +357,7 @@ public class PhonePlayerActivity extends Activity {
             @Override public long getItemId(int i){return indices.get(i);}
             @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
                 TextView t=recycled instanceof TextView?(TextView)recycled:text("",19,FG,false);
-                boolean hot=indices.get(i)==highlight;t.setText(contents.get(i));t.setTextColor(hot?BG:FG);t.setBackground(box(hot?ACCENT:PANEL));
+                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setText(contents.get(i));t.setTextColor(hot?BG:skipped?MUTED:FG);t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(box(hot?ACCENT:PANEL));
                 t.setPadding(dp(12),dp(9),dp(12),dp(9));t.setLineSpacing(dp(2),1.16f);return t;
             }
         }
