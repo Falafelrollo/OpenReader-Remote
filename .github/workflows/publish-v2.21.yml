@@ -1,0 +1,21 @@
+name: Publish signed Android v2.21
+on:
+  push:
+    branches:
+      - release/v2.21
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/a429dbb1d85f1a310e9a131cf0c67a0f3eb48b20" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'b5dbbf3fe2b80b1f54f59448c239ca3bddfd811cfb03381e32d64fb1b2658706  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==25 and m["versionName"]=="2.21" and m["commit"]=="0c6aaefc6e9586dcd687f1b742f1774a4113bd20" and m["sha256"]=="b5dbbf3fe2b80b1f54f59448c239ca3bddfd811cfb03381e32d64fb1b2658706" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.21 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "0c6aaefc6e9586dcd687f1b742f1774a4113bd20" --title "OpenReader Remote v2.21 (development preview)" --notes "Long-press read-along text to confirm a reusable sentence-prefix auto-skip rule. Manage individual rules or pause all under Options. All app dialogs use a consistent rounded dark and mint theme. 25 matching/window tests and existing regressions passed; phone UI and live skip testing pending." --latest
