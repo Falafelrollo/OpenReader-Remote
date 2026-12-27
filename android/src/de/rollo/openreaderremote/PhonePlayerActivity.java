@@ -21,7 +21,7 @@ public class PhonePlayerActivity extends Activity {
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private LinearLayout listeningCard;private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
-    private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
+    private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
     @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=playerPreferences().getFloat("speed",1f);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
@@ -389,7 +389,7 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
@@ -495,7 +495,7 @@ public class PhonePlayerActivity extends Activity {
         if(n>=0){
             // Choosing a chapter/bookmark while browsing should return read-along
             // to the chosen playback position instead of leaving the old text window.
-            if(reader!=null){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;reader.retryAfter=0;}
+            if(reader!=null){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;reader.retryAfter=0;}
             selectPosition(n);
         }else Toast.makeText(this,"Location has no sentence index",Toast.LENGTH_SHORT).show();
     }
@@ -528,15 +528,16 @@ public class PhonePlayerActivity extends Activity {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
-        ListView list;TextView caption;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
+        ListView list;View followSpacer;TextView caption;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false;int current=-1,highlight=-1,loadGeneration;long retryAfter=0;
         void show(){
             caption=text("Loading text...",14,MUTED,false);
-            done=button("Back to player",false);follow=button("Following audio",true);done.setOnClickListener(v->close());follow.setOnClickListener(v->{following=!following;follow.setText(following?"Following audio":"Browse text");if(following){current=-1;retryAfter=0;update();}});
-            list=new ListView(PhonePlayerActivity.this);list.setDivider(null);list.setDividerHeight(dp(4));list.setCacheColorHint(Color.TRANSPARENT);adapter=new SentenceAdapter();list.setAdapter(adapter);
-            list.setOnItemClickListener((parent,v,i,ignored)->{if(i>=indices.size())return;int n=indices.get(i);following=true;follow.setText("Following audio");selectPosition(n);});
+            done=button("Back to player",false);follow=button("Following audio",true);done.setOnClickListener(v->close());follow.setOnClickListener(v->{setFollowing(!following);if(following){current=-1;retryAfter=0;update();}});follow.setOnLongClickListener(v->{chooseFollowMode();return true;});
+            list=new ListView(PhonePlayerActivity.this);list.setDivider(null);list.setDividerHeight(dp(4));list.setCacheColorHint(Color.TRANSPARENT);list.setFooterDividersEnabled(false);followSpacer=new View(PhonePlayerActivity.this);followSpacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);followSpacer.setLayoutParams(new AbsListView.LayoutParams(-1,0));list.addFooterView(followSpacer,null,false);adapter=new SentenceAdapter();list.setAdapter(adapter);setFollowing(true);
+            list.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot){syncFollowSpacer();if(pinned())list.post(()->{if(!closed&&pinned())alignCurrentAtTop();});}});
+            list.setOnItemClickListener((parent,v,i,ignored)->{if(i>=indices.size())return;int n=indices.get(i);setFollowing(true);current=-1;jumpOnUpdate=true;selectPosition(n);});
             list.setOnItemLongClickListener((parent,v,i,ignored)->{if(i<0||i>=contents.size())return false;addSkipRule(contents.get(i),indices.get(i),false);return true;});
-            list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){}public void onScrollStateChanged(AbsListView v,int state){if(state==SCROLL_STATE_TOUCH_SCROLL){following=false;follow.setText("Browse text");}}});
+            list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){}public void onScrollStateChanged(AbsListView v,int state){if(state==SCROLL_STATE_TOUCH_SCROLL)setFollowing(false);}});
             backText=button("Earlier text",false);nextText=button("Later text",false);
             backText.setOnClickListener(v->{browse(Math.max(0,indices.isEmpty()?currentOrdinal()-80:indices.get(0)-60));});
             nextText.setOnClickListener(v->{browse(Math.min(count-1,indices.isEmpty()?currentOrdinal()+80:indices.get(indices.size()-1)+1));});
@@ -567,16 +568,32 @@ public class PhonePlayerActivity extends Activity {
             }
             dialog.setContentView(panel);
             if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());}
-            list.post(()->{if(closed)return;int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,dp(wide?24:72));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
+            list.post(()->{if(closed)return;syncFollowSpacer();int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,ReaderFollowMode.offset(following,appearance.followTop,dp(wide?24:72)));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
         }
         void close(){if(closed)return;closed=true;loader.shutdownNow();if(reader==this)reader=null;if(dialog.isShowing())dialog.dismiss();}
-        void browse(int n){following=false;follow.setText("Browse text");retryAfter=0;load(n);}
+        boolean pinned(){return ReaderFollowMode.pinned(following,appearance.followTop);}
+        void syncFollowSpacer(){
+            if(list==null||followSpacer==null)return;
+            int height=ReaderFollowMode.spacerHeight(following,appearance.followTop,Math.max(0,list.getHeight()-list.getPaddingTop()-list.getPaddingBottom()));
+            android.view.ViewGroup.LayoutParams lp=followSpacer.getLayoutParams();if(lp.height!=height){lp.height=height;followSpacer.setLayoutParams(lp);}
+        }
+        void alignCurrentAtTop(){int i=indices.indexOf(currentOrdinal());if(i>=0)list.setSelectionFromTop(i,0);}
+        void setFollowing(boolean value){
+            following=value;follow.setText(value?(appearance.followTop?"Following audio (top)":"Following audio"):"Browse text");
+            follow.setContentDescription(follow.getText()+". Hold to choose follow position.");syncFollowSpacer();
+        }
+        void chooseFollowMode(){
+            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Follow audio position").setSingleChoiceItems(new String[]{"Natural scrolling","Current sentence at top"},appearance.followTop?1:0,(d,i)->{
+                appearance=appearance.withFollowTop(i==1);appearance.save(PhonePlayerActivity.this);d.dismiss();setFollowing(following);if(following){current=-1;jumpOnUpdate=true;retryAfter=0;update();}
+            }).setNegativeButton("Cancel",null).show();
+        }
+        void browse(int n){setFollowing(false);retryAfter=0;load(n);}
         void update(){
             if(closed||list==null)return;
             int n=currentOrdinal();boolean active=same()&&PhonePlaybackService.snapshot.active;playPause.setText(active?"Pause":"Resume");
             if(n!=highlight){highlight=n;adapter.notifyDataSetChanged();}
             if(!following)return;
-            if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){caption.setText("Sentence "+(n+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");if(jumpOnUpdate||i<list.getFirstVisiblePosition()||i>=list.getLastVisiblePosition()-1)list.setSelectionFromTop(i,dp(72));jumpOnUpdate=false;}}
+            if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){caption.setText("Sentence "+(n+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");if(ReaderFollowMode.shouldAlign(following,appearance.followTop,jumpOnUpdate,i,list.getFirstVisiblePosition(),Math.min(indices.size()-1,list.getLastVisiblePosition())))list.setSelectionFromTop(i,ReaderFollowMode.offset(following,appearance.followTop,dp(72)));jumpOnUpdate=false;}}
             int i=indices.indexOf(n);
             if(!loading&&SystemClock.elapsedRealtime()>=retryAfter&&(i<0||(i>=indices.size()-8&&!indices.isEmpty()&&indices.get(indices.size()-1)<count-1)))load(n);
         }
@@ -585,7 +602,7 @@ public class PhonePlayerActivity extends Activity {
             loader.submit(()->{try{
                 JSONObject response=api.post("/v1/phone/text",PhoneApi.data("documentId",id,"ordinal",n));JSONArray data=response.getJSONArray("segments");
                 ArrayList<Integer> ii=new ArrayList<>();ArrayList<String> tt=new ArrayList<>();for(int k=0;k<data.length();k++){JSONObject x=data.getJSONObject(k);ii.add(x.getInt("ordinal"));tt.add(x.getString("text"));}
-                runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;indices.clear();indices.addAll(ii);contents.clear();contents.addAll(tt);adapter.notifyDataSetChanged();int target=following?currentOrdinal():n;int at=indices.indexOf(target);if(at>=0)list.setSelectionFromTop(at,dp(72));caption.setText("Sentence "+(target+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");backText.setEnabled(!indices.isEmpty()&&indices.get(0)>0);nextText.setEnabled(!indices.isEmpty()&&indices.get(indices.size()-1)<count-1);});
+                runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;indices.clear();indices.addAll(ii);contents.clear();contents.addAll(tt);adapter.notifyDataSetChanged();int target=following?currentOrdinal():n;int at=indices.indexOf(target);syncFollowSpacer();if(at>=0)list.setSelectionFromTop(at,ReaderFollowMode.offset(following,appearance.followTop,dp(72)));caption.setText("Sentence "+(target+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");backText.setEnabled(!indices.isEmpty()&&indices.get(0)>0);nextText.setEnabled(!indices.isEmpty()&&indices.get(indices.size()-1)<count-1);});
             }catch(Exception e){runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;retryAfter=SystemClock.elapsedRealtime()+8000;caption.setText(e.getMessage()==null?"Text unavailable. Retrying...":e.getMessage());});}});
         }
         final class SentenceAdapter extends BaseAdapter {

@@ -2,12 +2,12 @@
 
 A native Android companion for OpenReader Desktop on Windows. Listen on your phone to locally generated Kokoro narration from your PC, even away from home, using a private Tailscale connection.
 
-**Status:** public development preview, v2.30. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
+**Status:** public development preview, v2.31. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
 
 ## Features
 - A phone-first Player tab, separate Desktop Remote and Options tabs. Play/pause, skip, speed and book navigation stay together.
 - Browse your OpenReader library, select a book and navigate reading segments.
-- Customize the app in Options > Appearance: five themes, rounded or subtle controls, read-along text size and app-only brightness with preview.
+- Customize the app in Options > Appearance: five themes, rounded or subtle controls, read-along text size and app-only brightness with preview, plus natural or top-pinned audio following.
 - Control playback on the PC or stream PC-generated audio directly to Android.
 - Background media service, play/pause, automatic resume after temporary audio interruption, skip, narration speed, and app-only volume boost (0 to +18 dB, default +12 dB).
 - Read-along highlighting (open by tapping the Now listening card), tap-to-seek, current-chapter navigation and local phone bookmarks (add them from the Bookmarks popup).

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.31 (development preview)
+- Choose Natural scrolling or Current sentence at top in Options > Appearance, or long-press the Following audio/Browse text button in Read along. Top mode pins the current audible sentence to the top, leaves upcoming text below, and allows manual browsing normally. The preference is saved; rotation and returning to the app use the selected mode.
+
 ## 2.30 (development preview)
 - Options > Appearance now includes an app-only brightness slider (1–100%) with live preview and System default. Brightness applies to the app and Read along without changing Android system brightness or restarting playback.
 - Keep playing while an app update downloads. After verification, save the actual listening sentence locally, pause playback and open the installer automatically. The checkpoint is scoped to the updated app version, paired PC and book.
