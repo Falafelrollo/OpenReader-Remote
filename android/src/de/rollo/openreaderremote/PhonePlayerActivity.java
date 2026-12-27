@@ -14,7 +14,7 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public class PhonePlayerActivity extends Activity {
-    private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
+    private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),INSET_CONTROL=Color.rgb(42,57,67),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
@@ -48,6 +48,7 @@ public class PhonePlayerActivity extends Activity {
         add(root,transport,-2,16);
         LinearLayout speedRow=new LinearLayout(this);speedRow.setGravity(Gravity.CENTER_VERTICAL);
         slower=button("−",false);slower.setContentDescription("Slower playback");faster=button("+",false);faster.setContentDescription("Faster playback");
+        for(Button b:new Button[]{slower,faster}){tintButton(b,INSET_CONTROL);b.setTextSize(20);b.setPadding(0,0,0,0);b.setMinWidth(0);}
         speedLabel=text("1.0x",19,FG,true);speedLabel.setGravity(Gravity.CENTER);
         speedRow.addView(slower,new LinearLayout.LayoutParams(dp(54),dp(46)));speedRow.addView(speedLabel,new LinearLayout.LayoutParams(0,dp(46),1));speedRow.addView(faster,new LinearLayout.LayoutParams(dp(54),dp(46)));
         LinearLayout speedCard=new LinearLayout(this);speedCard.setOrientation(1);speedCard.setPadding(dp(10),dp(8),dp(10),dp(10));speedCard.setBackground(box(PANEL));add(speedCard,text("Playback speed",12,MUTED,false),-2,4);add(speedCard,speedRow,-2,0);add(root,speedCard,-2,16);
@@ -136,7 +137,7 @@ public class PhonePlayerActivity extends Activity {
         View page=tab==0?playerView:tab==1?remote.view:optionsView;
         content.addView(page,new FrameLayout.LayoutParams(-1,-1));
         for(int i=0;i<tabs.length;i++){
-            boolean active=i==tab;tabs[i].setBackground(box(active?ACCENT:PANEL));tabs[i].setTextColor(active?BG:FG);tabs[i].setSelected(active);
+            boolean active=i==tab;tintButton(tabs[i],active?ACCENT:INSET_CONTROL);tabs[i].setTextColor(active?BG:FG);tabs[i].setSelected(active);
         }
         if(remote!=null)remote.setVisible(resumed&&tab==1);if(tab==2)refreshConnectionStatus();
     }
@@ -359,7 +360,14 @@ public class PhonePlayerActivity extends Activity {
     }
     private int dp(float v){return (int)(getResources().getDisplayMetrics().density*v+0.5f);}private GradientDrawable box(int c){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(14));return d;}
     private TextView text(String s,int size,int c,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(c);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
-    private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setBackground(box(primary?ACCENT:PANEL));b.setTextColor(primary?BG:FG);return b;}
+    // Flat rounded controls retain tactile ripple feedback without framework
+    // elevation casting dark outlines on the surrounding dark cards.
+    private void tintButton(Button b,int color){
+        b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);
+        int ripple=color==ACCENT?0x330c1318:0x2646dbb3;
+        b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),box(color),null));
+    }
+    private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?BG:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
     @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();super.onDestroy();}

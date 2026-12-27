@@ -31,7 +31,7 @@ final class RemotePanel {
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(host);t.setText(s);t.setTextColor(color);t.setTextSize(size);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private void pad(LinearLayout v,int n){v.setPadding(dp(n),dp(n),dp(n),dp(n));}
     private void add(LinearLayout root,View view,int height,int space){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(space);root.addView(view,lp);}
-    private Button button(String label, boolean primary){Button b=new Button(host);b.setText(label);b.setAllCaps(false);b.setTextSize(17);b.setTextColor(primary?BG:FG);b.setBackground(box(primary?ACCENT:PANEL,14));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return b;}
+    private Button button(String label, boolean primary){Button b=new Button(host);b.setText(label);b.setAllCaps(false);b.setTextSize(17);b.setTextColor(primary?BG:FG);b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(primary?0x330c1318:0x2646dbb3),box(primary?ACCENT:PANEL,14),null));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return b;}
     RemotePanel(Activity host,ConnectionStore connection){
         this.host=host;this.base=connection.base;this.pairKey=connection.pairKey;
         ScrollView scroll=new ScrollView(host);view=scroll;scroll.setFillViewport(true);scroll.setBackgroundColor(BG);

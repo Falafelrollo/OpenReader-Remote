@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.25 (development preview)
+- Improve contrast of the playback speed +/- buttons and inactive bottom tabs; remove native elevation shadows from app controls while preserving tap feedback.
+
 ## 2.24 (development preview)
 - Add bookmark is now inside the Bookmarks popup, including when there are no saved bookmarks. Chapters and Bookmarks are available directly in the read-along screen.
 - The chapter picker scrolls to the chapter containing the current playback sentence and highlights it. Selecting a chapter or bookmark returns read-along to the selected playback position.
