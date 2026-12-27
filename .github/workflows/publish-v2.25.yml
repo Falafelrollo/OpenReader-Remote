@@ -1,0 +1,21 @@
+name: Publish signed Android v2.25
+on:
+  push:
+    branches:
+      - release/v2.25
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/77b399ca6316ba5bf1f4b7fccd828c512e5151b3" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'ee21e238dfcab3dce41a3f28813ba42cf8ca8586a2beb639878cb60a156e3c81  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==29 and m["versionName"]=="2.25" and m["commit"]=="cfdd0fb78b9218410de03ea0dd7c0c0ebe73645f" and m["sha256"]=="ee21e238dfcab3dce41a3f28813ba42cf8ca8586a2beb639878cb60a156e3c81" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.25 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "cfdd0fb78b9218410de03ea0dd7c0c0ebe73645f" --title "OpenReader Remote v2.25 (development preview)" --notes "Improve playback speed and bottom-tab contrast; remove default Android button elevation shadows. Includes v2.24 nested bookmarks and highlighted current-chapter navigation. Android-only update; PC bridge v2.23 unchanged." --latest
