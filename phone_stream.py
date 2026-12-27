@@ -41,7 +41,7 @@ class PhoneStream:
     def __init__(self,api,api_error,doc_id,opener,read_json,save_json,state):
         self.api,self.error,self.doc_id,self.opener=api,api_error,doc_id,opener
         self.read_json,self.save_json,self.state=read_json,save_json,state
-        self.lock=threading.RLock();self.session=None;self.text_cache=None
+        self.lock=threading.RLock();self.session=None;self.text_cache=None;self.closing=0
     def fail(self,status,msg): raise self.error(status,{"error":msg})
     def ordinal(self,v):
         if type(v) is not int or not 0<=v<=10_000_000: self.fail(400,"Invalid sentence position")
@@ -95,12 +95,15 @@ class PhoneStream:
         with self.lock:
             s=self.session
             if s is None or (token is not None and s["token"]!=token):return {"stopped":True}
-            self.session=None
-        try:self.cursor(s,False)
-        except Exception:pass
-        try:self.persist(s)
-        except Exception:pass
-        return {"stopped":True,"ordinal":s["ordinal"]}
+            self.session=None;self.closing+=1
+        try:
+            try:self.cursor(s,False)
+            except Exception:pass
+            try:self.persist(s)
+            except Exception:pass
+            return {"stopped":True,"ordinal":s["ordinal"]}
+        finally:
+            with self.lock:self.closing-=1
     def start(self,ident,ordinal):
         self.stop()
         plan,keys,voice=self.plan(ident)

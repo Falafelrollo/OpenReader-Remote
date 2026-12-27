@@ -1,5 +1,5 @@
 from pathlib import Path
-import os, subprocess, zipfile, secrets, hashlib, sys, shutil
+import os, subprocess, zipfile, secrets, hashlib, sys, shutil, re
 root=Path(__file__).resolve().parent
 tools=root/"toolchain"
 jdk=next(tools.glob("jdk/*/bin/javac.exe")).parent
@@ -17,8 +17,16 @@ def run(*a,secret=False):
     a=[str(x) for x in a]
     print("Running",Path(a[0]).name,flush=True)
     subprocess.run(a,check=True)
+# Embed release history in the signed APK. These generated resources stay
+# under the ignored build directory; the tracked CHANGELOG is the source.
+minimum=re.search(r'^BRIDGE_VERSION\s*=\s*["\']([0-9]{1,6}(?:\.[0-9]{1,6}){1,2})["\']', (root/"bridge.py").read_text(encoding="utf-8"),re.M)
+if not minimum: raise RuntimeError("Could not read the required PC bridge version")
+generated=work/"generated-res"/"raw"
+generated.mkdir(parents=True,exist_ok=True)
+(generated/"release_notes.txt").write_text(minimum.group(1)+"\n"+(root/"CHANGELOG.md").read_text(encoding="utf-8"),encoding="utf-8")
 run(buildtools/"aapt2.exe","compile","--dir",src/"res","-o",work/"resources.zip")
-run(buildtools/"aapt2.exe","link","-I",androidjar,"--manifest",src/"AndroidManifest.xml","-o",work/"unsigned.apk",work/"resources.zip")
+run(buildtools/"aapt2.exe","compile","--dir",generated.parent,"-o",work/"generated-resources.zip")
+run(buildtools/"aapt2.exe","link","-I",androidjar,"--manifest",src/"AndroidManifest.xml","-o",work/"unsigned.apk",work/"resources.zip",work/"generated-resources.zip")
 run(jdk/"javac.exe","-encoding","UTF-8","-source","8","-target","8","-classpath",androidjar,"-d",classes,*list((src/"src").rglob("*.java")))
 run(jdk/"java.exe","-cp",buildtools/"lib"/"d8.jar","com.android.tools.r8.D8","--min-api","26","--lib",androidjar,"--output",dex,*list(classes.rglob("*.class")))
 with zipfile.ZipFile(work/"unsigned.apk","a",compression=zipfile.ZIP_DEFLATED) as z:

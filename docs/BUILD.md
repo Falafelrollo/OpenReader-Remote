@@ -6,7 +6,7 @@ From PowerShell inside the checkout:
 ```powershell
 py -3 prepare_toolchain.py
 py -3 build_apk.py
-py -3 -m unittest -v test_bridge test_phone_stream
+py -3 -m unittest -v test_bridge test_phone_stream test_update_channel test_bridge_management
 ```
 If your system uses python rather than py, substitute python for py -3.
 
@@ -22,9 +22,9 @@ The SDK/JDK, compiled classes, installer downloads, signing material, APKs and t
 
 Increment versionCode and versionName in android/AndroidManifest.xml, run tests, and commit and synchronize the Git checkout. After verifying origin/main on GitHub, run:
 
-\`\`\`powershell
+```powershell
 py -3 publish_update.py
-\`\`\`
+```
 
 Upload **both** generated files from android/build/release (OpenReader-Remote.apk and update.json) to a GitHub Release tagged v<versionName>, e.g. v2.18. Set it as latest. The manifest contains the package, version, byte length, hash and Git revision of the signed APK. Never upload the signing key, password or local user data. The release tag must match the built revision; do not replace a published APK at the same version.
 
@@ -32,14 +32,26 @@ A phone checks for a newer version when opening the player and can manually chec
 
 For the one-time transition from v2.17's private bridge updater, run publish_update.py with --legacy-bridge. Older phones can install the transition release through their existing paired PC, and subsequent updates come from GitHub.
 
-## Windows bridge setup wizard
+## Windows bridge setup and tray manager
 
 Build on Windows x64 with .NET Framework 4.x and Python 3.10+:
 
-\`\`\`powershell
+```powershell
 py -3 build_windows_setup.py --self-test
-\`\`\`
+```
 
-The script downloads the official Python 3.13.16 64-bit embeddable ZIP, verifies its published SHA-256, bundles only the three bridge modules and the runtime (including its license), and compiles the WinForms launcher. The self-test extracts into a temporary directory, generates isolated credentials, tests an authenticated loopback endpoint and checks Tailscale route conflict handling using synthetic configuration. It does not configure the actual PC, modify existing credentials, authorize a real account or exercise a physical phone.
+The script downloads the official Python 3.13.16 64-bit embeddable ZIP, verifies its published SHA-256, bundles only the three bridge modules and the runtime (including its license), and compiles the WinForms manager and setup launcher, with the public bridge release signing certificate pinned. The self-test extracts into a temporary directory, generates isolated credentials, tests an authenticated loopback endpoint and checks Tailscale route conflict handling using synthetic configuration. It does not configure the actual PC, modify existing credentials, authorize a real account or exercise a physical phone.
 
-Output: android/build/windows-setup/OpenReader-Remote-Setup.exe. Upload the EXE and its SHA-256 to the project release when ready. The EXE does not contain signing keys, OAuth tokens, pairing keys, book files, personal data or a fixed Tailscale hostname. The Android APK remains signed with its existing key. Windows EXE is unsigned.
+Output: android/build/windows-setup/OpenReader-Remote-Setup.exe. Upload the EXE and its SHA-256 to the project release when ready. The EXE does not contain private signing keys, OAuth tokens, pairing keys, book files, personal data or a fixed Tailscale hostname. The Android APK remains signed with its existing key. Windows EXE is unsigned.
+
+## Publish an official bridge update
+
+Increment BRIDGE_VERSION and BRIDGE_VERSION_CODE in bridge.py for an actual bridge change; use the corresponding Android release version when publishing a combined release. Commit and synchronize the source, then on the maintainer's Windows machine:
+
+```powershell
+py -3 publish_bridge_update.py
+```
+
+This creates OpenReader-Bridge.zip and bridge-channel.json under android/build/release. The ZIP contains only the three bridge source files. The channel file encloses a SHA-256 RSA-signed manifest specifying version, code, byte length, hash and matching release tag. The script signs using the existing local signing certificate, which must match the public certificate pinned in the manager. Do not copy the private key to GitHub or the installer.
+
+Upload OpenReader-Bridge.zip to the matching v<version> release along with the APK and Windows setup EXE/checksum when applicable. Only after the versioned assets are verified, upload bridge-channel.json to the permanent bridge-channel release (not marked latest); replace that single envelope for subsequent bridge releases. The Android latest release remains separate. Never replace a versioned bridge ZIP after publication; bump the version instead. The manager rejects a modified or unsigned bundle and never executes arbitrary Git contents.

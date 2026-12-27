@@ -14,7 +14,7 @@ import java.util.TreeMap;
 import org.json.*;
 
 public class PhonePlaybackService extends Service {
-    static final String START="start",PLAY="play",PAUSE="pause",STOP="stop",NEXT="next",PREVIOUS="previous",SEEK="seek",SPEED="speed",BOOST="boost";
+    static final String START="start",PLAY="play",PAUSE="pause",STOP="stop",RELEASE_VOICE="release-voice",NEXT="next",PREVIOUS="previous",SEEK="seek",SPEED="speed",BOOST="boost";
     static final String AUDIO_PREFS="phone_audio",BOOST_DB="boost_db";static final int DEFAULT_BOOST_DB=12, MAX_BOOST_DB=18;
     static final String CHANNEL="openreader_phone_audio";static final int NOTIFY=731;
     static volatile Snapshot snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);
@@ -22,6 +22,12 @@ public class PhonePlaybackService extends Service {
         final String doc,title,status;final int ordinal,count;final float speed;final boolean playing,active,interrupted;
         Snapshot(String d,String t,int o,int c,float sp,String s,boolean p,boolean a,boolean interrupted){doc=d;title=t;ordinal=o;count=c;speed=sp;status=s;playing=p;active=a;this.interrupted=interrupted;}
     }
+    static final class VoiceRelease {
+        final String request;final int ordinal;final boolean wasActive;
+        VoiceRelease(String request,int ordinal,boolean wasActive){this.request=request;this.ordinal=ordinal;this.wasActive=wasActive;}
+    }
+    static volatile VoiceRelease voiceRelease;
+    private boolean releasingVoice;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService network=Executors.newSingleThreadExecutor(),segmentLoader=Executors.newFixedThreadPool(2);
     private final ExecutorService skipLoader=Executors.newSingleThreadExecutor();
@@ -140,7 +146,10 @@ public class PhonePlaybackService extends Service {
     }
     @Override public void onCreate(){super.onCreate();skipStore=new SkipRuleStore(this);skipRules=skipStore.active();skipStore.prefs.registerOnSharedPreferenceChangeListener(skipChanged);diagnostic("Playback service created");audio=(AudioManager)getSystemService(AUDIO_SERVICE);focusRequest=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(focus,main).build();NotificationManager n=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);n.createNotificationChannel(new NotificationChannel(CHANNEL,"OpenReader phone playback",NotificationManager.IMPORTANCE_LOW));registerReceiver(noisy,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));session=new MediaSession(this,"OpenReader phone");session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS|MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);session.setCallback(new MediaSession.Callback(){public void onPlay(){resumeSession();}public void onPause(){pauseSession();}public void onSkipToNext(){skip(1);}public void onSkipToPrevious(){skip(-1);}public void onStop(){stopAll();}});session.setActive(true);main.post(tick);}
     @Override public IBinder onBind(Intent intent){return null;}
-    @Override public int onStartCommand(Intent i,int flags,int startId){if(i==null)return START_NOT_STICKY;String action=i.getAction();if(START.equals(action)){
+    @Override public int onStartCommand(Intent i,int flags,int startId){if(i==null)return START_NOT_STICKY;String action=i.getAction();
+        if(RELEASE_VOICE.equals(action)){releaseForVoice(i.getStringExtra("request"),i.getStringExtra("doc"));return START_NOT_STICKY;}
+        if(releasingVoice)return START_NOT_STICKY;
+        if(START.equals(action)){
         try{PhoneApi nextApi=new PhoneApi(i.getStringExtra("base"),i.getStringExtra("key"));String id=i.getStringExtra("doc");if(id==null||!id.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Choose a book first");
             // Cancel old playback using its original API before changing credentials.
             if(active||pausedPlayer)saveAndClose();resetSkipWindow();api=nextApi;doc=id;title=i.getStringExtra("title");if(title==null)title="Current book";ordinal=i.getIntExtra("ordinal",0);count=i.getIntExtra("count",0);speed=clamp(i.getFloatExtra("speed",1f));begin(ordinal);
@@ -390,7 +399,7 @@ public class PhonePlaybackService extends Service {
         });
     }
     private void resumeSession(){
-        if(active||api==null||doc.isEmpty())return;resumeGate.cancel();diagnostic("Resume playback");watchedPlayer=null;
+        if(releasingVoice||active||api==null||doc.isEmpty())return;resumeGate.cancel();diagnostic("Resume playback");watchedPlayer=null;
         if(pausedPlayer&&player!=null){
             main.removeCallbacks(expirePause);
             if(requestFocus()!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){status="Could not obtain audio focus";publish();main.postDelayed(expirePause,20000);return;}
@@ -401,6 +410,7 @@ public class PhonePlaybackService extends Service {
         begin(ordinal);
     }
     private void seek(int target){
+        if(releasingVoice)return;
         if(count>0)target=Math.max(0,Math.min(count-1,target));
         if(active){
             if(lookahead.canSeekForward(ordinal,target,readyOrdinal,loading,preparingOrdinal,count)){
@@ -413,7 +423,32 @@ public class PhonePlaybackService extends Service {
         ++run;savingPause=false;resumeWhenSaved=false;ordinal=target;status="Paused";publish();
     }
     private void skip(int direction){if(!doc.isEmpty())seek(ordinal+direction);}
-    private void stopAll(){resetSkipWindow();if(active||pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();++run;savingPause=false;resumeWhenSaved=false;doc="";title="";status="Idle";active=false;playing=false;publish();stopForeground(true);foreground=false;stopSelf();}
+    private void stopAll(){if(releasingVoice)return;resetSkipWindow();if(active||pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();++run;savingPause=false;resumeWhenSaved=false;doc="";title="";status="Idle";active=false;playing=false;publish();stopForeground(true);foreground=false;stopSelf();}
+    /**
+     * Release playback before a confirmed per-document voice edit. Old decoded
+     * audio is dropped, the exact sentence is saved, and the activity waits
+     * for the serialized network queue (including late session starts).
+     */
+    private void releaseForVoice(String request,String expectedDoc){
+        if(releasingVoice||request==null||!request.matches("[A-Za-z0-9-]{36}")||doc.isEmpty()||!doc.equals(expectedDoc))return;
+        releasingVoice=true;
+        final boolean wasActive=active;final int n=ordinal;final String old=token;final PhoneApi a=api;
+        ++run;token="";active=false;playing=false;pausedPlayer=false;ticking=false;reconnecting=false;savingPause=false;resumeWhenSaved=false;
+        main.removeCallbacks(expirePause);resumeGate.cancel();abandonFocus();resetSkipWindow();releasePlayer();
+        status="Closing old voice session...";publish();
+        network.submit(()->{
+            if(a!=null&&!old.isEmpty()){saveSegment(a,old,n);safeStop(a,old);}
+            // Main-thread replies from every older network task are ahead of
+            // this reply. Their stale-session cleanup tasks enter the queue
+            // before the second barrier, so the new voice cannot race them.
+            main.post(()->{if(!releasingVoice)return;network.submit(()->main.post(()->{
+                if(!releasingVoice)return;
+                doc="";title="";status="Idle";publish();stopForeground(true);foreground=false;
+                releasingVoice=false;stopSelf();
+                voiceRelease=new VoiceRelease(request,n,wasActive);
+            }));});
+        });
+    }
     private PendingIntent action(String act,int code){Intent i=new Intent(this,PhonePlaybackService.class).setAction(act);return PendingIntent.getService(this,code,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
     private Notification notification(){Intent open=new Intent(this,PhonePlayerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);PendingIntent content=PendingIntent.getActivity(this,100,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title.isEmpty()?"OpenReader":title).setContentText(status+" • Sentence "+(ordinal+1)).setContentIntent(content).setOngoing(active).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous",action(PREVIOUS,1)).build()).addAction(new Notification.Action.Builder(active?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,active?"Pause":"Resume",action(active?PAUSE:PLAY,2)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next,"Next",action(NEXT,3)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Stop",action(STOP,4)).build()).setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2)).build();}
     private void ensureForeground(){startForeground(NOTIFY,notification());foreground=true;}

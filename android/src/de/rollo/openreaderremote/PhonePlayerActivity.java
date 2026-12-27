@@ -16,10 +16,10 @@ import org.json.*;
 public class PhonePlayerActivity extends Activity {
     private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady;
-    private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong,addBookmark;private ReaderPanel reader;
+    private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
+    private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong,addBookmark;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
-    @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);
+    @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=getPreferences(MODE_PRIVATE).getFloat("speed",1f);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
         content=new FrameLayout(this);shell.addView(content,new LinearLayout.LayoutParams(-1,0,1));
@@ -81,6 +81,9 @@ public class PhonePlayerActivity extends Activity {
         background.setOnClickListener(v->backgroundSettings());
         add(settingsRoot,text("APP & SUPPORT",12,ACCENT,true),-2,8);
         Button updates=button("Check for app updates",false);add(settingsRoot,updates,48,8);new AppUpdater(this,updates).checkOnOpen();
+        Button changelog=button("Changelog",false);add(settingsRoot,changelog,48,8);changelog.setOnClickListener(v->releaseNotes.showHistory(api));
+        Button bridgeUpdates=button("PC bridge updates",false);add(settingsRoot,bridgeUpdates,48,8);
+        bridgeUpdates.setOnClickListener(v->openBridgeUpdates());
         Button diagnostics=button("Playback diagnostics",false);add(settingsRoot,diagnostics,48,8);
         diagnostics.setOnClickListener(v->{
             SharedPreferences prefs=getSharedPreferences(PlaybackLog.PREFS,MODE_PRIVATE);
@@ -98,7 +101,7 @@ public class PhonePlayerActivity extends Activity {
         previous.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));slower.setOnClickListener(v->rate(-0.1f));faster.setOnClickListener(v->rate(0.1f));books.setOnClickListener(v->selectBooks());chapters.setOnClickListener(v->locations(false));bookmarks.setOnClickListener(v->locations(true));
         remote=new RemotePanel(this,connection);refreshConnectionStatus();
         showTab(api==null?2:0);if(api!=null)restoreBook();render();
-        if(api==null)configure();
+        boolean openedNotes=releaseNotes.showOnUpgrade(api);if(api==null&&!openedNotes)configure();
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);showTab(api==null?2:0);}
     private void loadApi(){
@@ -126,11 +129,128 @@ public class PhonePlayerActivity extends Activity {
     }
     private void playbackActions(){
         ArrayList<String> labels=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
-        if(selectedReady&&!busy){labels.add("Use PC position");actions.add(()->selectPosition(pcOrdinal));if(phoneResume>=0){labels.add("Resume saved phone position");actions.add(()->selectPosition(phoneResume));}}
+        if(selectedReady&&!busy){labels.add("Change voice"+(voice.isEmpty()?"":" ("+voice+")"));actions.add(()->chooseVoice());labels.add("Use PC position");actions.add(()->selectPosition(pcOrdinal));if(phoneResume>=0){labels.add("Resume saved phone position");actions.add(()->selectPosition(phoneResume));}}
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
-        if(!s.doc.isEmpty()){if(s.interrupted){labels.add("Stay paused");actions.add(()->send(PhonePlaybackService.PAUSE));}labels.add("Stop phone playback");actions.add(()->send(PhonePlaybackService.STOP));}
+        if(!s.doc.isEmpty()&&!changingVoice){if(s.interrupted){labels.add("Stay paused");actions.add(()->send(PhonePlaybackService.PAUSE));}labels.add("Stop phone playback");actions.add(()->send(PhonePlaybackService.STOP));}
         if(labels.isEmpty()){Toast.makeText(this,"Choose a book first",Toast.LENGTH_SHORT).show();return;}
         new AlertDialog.Builder(this).setTitle("Playback actions").setItems(labels.toArray(new String[0]),(d,i)->actions.get(i).run()).setNegativeButton("Cancel",null).show();
+    }
+    private void openBridgeUpdates(){
+        if(api==null){Toast.makeText(this,"Set your PC connection first",Toast.LENGTH_SHORT).show();return;}
+        if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();
+        bridgeUpdateDialog=new BridgeUpdateDialog(this,api);bridgeUpdateDialog.show();
+    }
+    private void chooseVoice(){
+        if(api==null||doc.isEmpty()||!selectedReady||busy)return;
+        final String id=doc;final PhoneApi a=api;
+        task("Loading voices...",()->{
+            try{return a.voiceInfo(id);}catch(PhoneApi.HttpError e){if(e.status==404)throw new Exception("Install the new Windows bridge manager on the PC to change voices.");throw e;}
+        },j->{
+            if(api!=a||!doc.equals(id))return;
+            voice=voiceLabel(j);
+            if(j.optBoolean("needsAuthorization",false)){
+                new AlertDialog.Builder(this).setTitle("Authorize voice changes")
+                    .setMessage("Open the OpenReader Remote manager on your PC, choose Authorize and approve document write access in your browser. Existing pairing and reading positions stay the same.")
+                    .setPositiveButton("OK",null).show();return;
+            }
+            if(!"kokoro".equals(j.optString("provider"))||!j.optBoolean("editable",false)){
+                new AlertDialog.Builder(this).setTitle("Voice selection unavailable")
+                    .setMessage("Phone voice changes currently support an editable local Kokoro voice. Check OpenReader Desktop.")
+                    .setPositiveButton("OK",null).show();return;
+            }
+            JSONArray choices=j.optJSONArray("voices");
+            ArrayList<String> ids=new ArrayList<>(),labels=new ArrayList<>();
+            String current=j.optString("voice","");
+            if(choices!=null)for(int k=0;k<choices.length();k++){
+                JSONObject row=choices.optJSONObject(k);if(row==null)continue;
+                String choice=row.optString("id","");if(choice.isEmpty()||ids.contains(choice))continue;
+                String label=row.optString("name",choice);
+                ids.add(choice);labels.add(label+(choice.equals(current)?" (current)":""));
+            }
+            if(ids.isEmpty()){Toast.makeText(this,"No local voices returned",Toast.LENGTH_SHORT).show();return;}
+            final Object override=j.isNull("override")?JSONObject.NULL:j.opt("override");
+            new AlertDialog.Builder(this).setTitle("Voice for this book")
+                .setItems(labels.toArray(new String[0]),(d,n)->{
+                    String choice=ids.get(n);if(choice.equals(current))return;
+                    if(api!=a||!doc.equals(id)||busy)return;
+                    String label=labels.get(n);
+                    new AlertDialog.Builder(this).setTitle("Use "+label+"?")
+                        .setMessage("Changes this book's voice on your PC and phone, not your default voice. Playback restarts from the current sentence if it is playing.")
+                        .setPositiveButton("Change voice",(confirm,w)->changeVoice(a,id,choice,override))
+                        .setNegativeButton("Cancel",null).show();
+                }).setNegativeButton("Cancel",null).show();
+        });
+    }
+    private static String voiceLabel(JSONObject response){
+        String label=response.optString("voiceName","");return label.isEmpty()?response.optString("voice",""):label;
+    }
+    private void changeVoice(PhoneApi a,String id,String choice,Object expectedOverride){
+        if(busy||api!=a||!doc.equals(id)||!selectedReady)return;
+        PhonePlaybackService.Snapshot snapshot=PhonePlaybackService.snapshot;
+        final boolean hasSession=id.equals(snapshot.doc);
+        final int selected=hasSession?snapshot.ordinal:ordinal;
+        final int previousCount=count,previousPhoneResume=phoneResume;
+        final String request=java.util.UUID.randomUUID().toString();
+        // Selection is confirmed; only now may playback be closed.
+        changingVoice=true;busy=true;ordinal=selected;status.setText("Changing book voice...");render();
+        if(hasSession)try{
+            startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.RELEASE_VOICE)
+                .putExtra("request",request).putExtra("doc",id));
+        }catch(Exception e){changingVoice=false;busy=false;error(e);render();return;}
+        worker.submit(()->{
+            int target=selected;boolean resume=false,accepted=false;JSONObject prepared=null,changed=null;Exception failure=null;
+            try{
+                if(hasSession){
+                    long deadline=SystemClock.elapsedRealtime()+35000;
+                    while(true){
+                        PhonePlaybackService.VoiceRelease release=PhonePlaybackService.voiceRelease;
+                        if(release!=null&&request.equals(release.request)){target=release.ordinal;resume=release.wasActive;break;}
+                        if(SystemClock.elapsedRealtime()>=deadline)throw new Exception("The old audio session is still closing. Try again once it has stopped.");
+                        Thread.sleep(100);
+                    }
+                }
+                JSONObject body=PhoneApi.data("voice",choice,"expectedOverride",expectedOverride==null?JSONObject.NULL:expectedOverride);
+                // Only retry a rejection known to be an active old session;
+                // never replay an uncertain write or a stale override.
+                for(int attempt=0;;attempt++){
+                    try{changed=a.changeVoice(id,body);accepted=true;break;}
+                    catch(PhoneApi.HttpError e){
+                        if(!e.isSessionActive()||attempt>=4||!hasSession)throw e;
+                        Thread.sleep(650);
+                    }
+                }
+                prepared=a.post("/v1/phone/prepare",PhoneApi.data("documentId",id));
+                if(prepared.optInt("count",0)<=0)throw new Exception("The new reading plan is unavailable");
+            }catch(Exception e){failure=e;}
+            final int newPosition=target;final boolean restart=resume,applied=accepted;
+            final JSONObject result=prepared,voiceResult=changed;final Exception problem=failure;
+            runOnUiThread(()->{
+                if(isFinishing()||isDestroyed()||api!=a||!doc.equals(id))return;
+                changingVoice=false;busy=false;
+                if(result!=null&&result.optInt("count",0)>0){
+                    count=result.optInt("count",previousCount);pcOrdinal=result.optInt("ordinal",pcOrdinal);
+                    phoneResume=result.isNull("phoneResume")?previousPhoneResume:result.optInt("phoneResume",previousPhoneResume);
+                    if(phoneResume>=count)phoneResume=-1;
+                }
+                ordinal=Math.max(0,Math.min(Math.max(0,count-1),newPosition));
+                if(applied&&voiceResult!=null)voice=voiceLabel(voiceResult);
+                selectedReady=true;render();
+                if(problem!=null){
+                    String message=applied?"Voice saved but preparation failed. Press Play to retry.":problem instanceof PhoneApi.HttpError&&((PhoneApi.HttpError)problem).status==409
+                        ?"Voice change could not be completed. Reload the voice list and try again. Your sentence position is kept."
+                        :problem instanceof PhoneApi.HttpError&&"VOICE_AUTH_REQUIRED".equals(((PhoneApi.HttpError)problem).code)
+                        ?"Open the Windows manager and Authorize OpenReader again to grant document voice changes."
+                        :problem instanceof PhoneApi.HttpError&&((PhoneApi.HttpError)problem).status==404
+                        ?"Install the new Windows bridge manager on your PC."
+                        :"Voice change not confirmed. Your sentence position is kept. Reload voices before retrying.";
+                    new AlertDialog.Builder(this).setTitle("Voice change").setMessage(message).setPositiveButton("OK",null).show();
+                    return;
+                }
+                if(restart&&resumed){
+                    try{play();}catch(Exception e){Toast.makeText(this,"Voice saved. Press Play to resume.",Toast.LENGTH_LONG).show();}
+                }else Toast.makeText(this,"Voice saved for this book.",Toast.LENGTH_SHORT).show();
+            });
+        });
     }
     private void configure(){
         if(busy){Toast.makeText(this,"Wait for the current book request to finish.",Toast.LENGTH_SHORT).show();return;}
@@ -219,7 +339,7 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setBackground(box(primary?ACCENT:PANEL));b.setTextColor(primary?BG:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();worker.shutdownNow();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
@@ -232,9 +352,9 @@ public class PhonePlayerActivity extends Activity {
         speedLabel.setText(String.format(Locale.US,"%.1fx",speed));
         play.setText(active?"Pause":same?"Resume":"Play");play.setContentDescription(active?"Pause phone playback":same?"Resume phone playback":"Play on phone");
         boolean ready=api!=null&&!busy&&selectedReady;
-        play.setEnabled(ready||active);previous.setEnabled(ready&&ordinal>0);next.setEnabled(ready&&(count<=0||ordinal<count-1));
+        play.setEnabled(!changingVoice&&(ready||active));previous.setEnabled(ready&&ordinal>0);next.setEnabled(ready&&(count<=0||ordinal<count-1));
         books.setEnabled(api!=null&&!busy);chapters.setEnabled(ready);bookmarks.setEnabled(ready);readAlong.setEnabled(ready);addBookmark.setEnabled(ready);
-        slower.setEnabled(speed>0.51f);faster.setEnabled(speed<2.99f);connectionButton.setEnabled(!busy);
+        slower.setEnabled(!changingVoice&&speed>0.51f);faster.setEnabled(!changingVoice&&speed<2.99f);connectionButton.setEnabled(!busy);
         for(Button b:new Button[]{play,previous,next,books,chapters,bookmarks,slower,faster,readAlong,addBookmark})b.setAlpha(b.isEnabled()?1f:0.45f);
         if(reader!=null)reader.update();
     }

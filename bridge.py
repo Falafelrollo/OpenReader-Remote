@@ -4,7 +4,12 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
 PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-SCOPES = "reader:read reader:control documents:read audio:generate offline_access"
+BRIDGE_VERSION = "2.22"
+BRIDGE_VERSION_CODE = 26
+SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
+MAINTENANCE_LOCK = threading.RLock()
+MAINTENANCE_UNTIL = 0.0
+VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?\Z")
 ID = re.compile(r"[a-f0-9]{64}\Z")
 LOCK = threading.RLock()
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -25,12 +30,12 @@ def key():
         p=STATE/"pairing.json"
         if not p.exists(): save_json(p,{"key":secrets.token_urlsafe(32)})
         return read_json(p)["key"]
-def http_json(url, *, form=None, obj=None, bearer=None, timeout=70):
+def http_json(url, *, form=None, obj=None, bearer=None, timeout=70, method=None):
     h={"Accept":"application/json"}; data=None
     if form is not None: data=urllib.parse.urlencode(form).encode(); h["Content-Type"]="application/x-www-form-urlencoded"
     if obj is not None: data=json.dumps(obj).encode(); h["Content-Type"]="application/json"
     if bearer: h["Authorization"]="Bearer "+bearer
-    req=urllib.request.Request(url,data=data,headers=h)
+    req=urllib.request.Request(url,data=data,headers=h,method=method)
     try:
         with OPENER.open(req,timeout=timeout) as r:
             raw=r.read(8_000_001)
@@ -68,7 +73,7 @@ def authorize():
         time.sleep(interval)
         try:
             token=http_json(meta["token_endpoint"],form={"grant_type":"urn:ietf:params:oauth:grant-type:device_code","client_id":cid,"device_code":d["device_code"],"resource":resource})
-            store_token(base,cid,token)
+            store_token(base,cid,token,requested_scope=SCOPES)
             print("Authorized. You can close this window.",flush=True)
             return
         except APIError as e:
@@ -80,8 +85,11 @@ def authorize():
             print("Device flow ended: HTTP",e.status,"error code",err,"response keys",list(e.data) if isinstance(e.data,dict) else [],flush=True)
             raise RuntimeError("Authorization ended. Run setup again.") from None
     raise RuntimeError("Authorization expired. Run setup again.")
-def store_token(base,cid,token,old=None):
+def store_token(base,cid,token,old=None,requested_scope=None):
     data={"base":base,"client_id":cid,"access_token":token["access_token"],"expires_at":time.time()+token.get("expires_in",3600),"refresh_token":token.get("refresh_token") or (old or {}).get("refresh_token")}
+    # An omitted scope in an initial OAuth response means the requested scope.
+    # On a refresh, preserve the original grant; never silently expand it.
+    data["scope"]=token.get("scope") or (old or {}).get("scope") or requested_scope or ""
     save_json(STATE/"oauth.json",data)
     return data
 def token_for(base,resource,meta,force=False):
@@ -96,10 +104,10 @@ def token_for(base,resource,meta,force=False):
         except APIError as e:
             raise APIError(401,{"error":"OpenReader authorization must be renewed on the PC."}) from None
         return store_token(base,d["client_id"],t,d)["access_token"]
-def api(path,obj=None):
+def api(path,obj=None,method=None):
     base,resource,meta=discover()
     t=token_for(base,resource,meta)
-    return http_json(resource+path,obj=obj,bearer=t)
+    return http_json(resource+path,obj=obj,bearer=t,method=method)
 def doc_id(value):
     if not isinstance(value,str) or not ID.fullmatch(value): raise APIError(400,{"error":"Invalid document ID"})
     return value
@@ -127,11 +135,169 @@ from phone_stream import PhoneStream
 from update_channel import latest as latest_update, payload as update_payload, UpdateError
 PHONE=PhoneStream(api,APIError,doc_id,OPENER,read_json,save_json,STATE)
 
+def manager_dir():
+    return STATE/"bridge-manager"
+
+def manager_status():
+    # Only small, fixed, non-private values from the local manager are exposed.
+    now=time.time()
+    try:
+        raw=read_json(manager_dir()/"status.json")
+        stamp=raw.get("updated")
+        online=type(stamp) in (int,float) and -5<=now-stamp<=15
+        managed=raw.get("managed") is True and raw.get("version")==BRIDGE_VERSION
+        state=raw.get("state") if managed and online and raw.get("state") in ("idle","checking","available","waiting","installing","complete","error") else "idle"
+        available=raw.get("availableVersion")
+        if not managed or not online or not isinstance(available,str) or not VERSION.fullmatch(available):available=None
+        summary=raw.get("message") if managed and online else None
+    except (OSError,ValueError,TypeError,AttributeError):
+        online=managed=False;state="idle";available=None;summary=None
+    messages={
+        "idle":"PC bridge is ready.",
+        "checking":"The PC is checking GitHub Releases.",
+        "available":"A verified bridge update is available.",
+        "waiting":"Pause phone playback and wait for the connection to become idle.",
+        "installing":"The PC is installing and verifying the bridge update.",
+        "complete":"The bridge update completed.",
+        "error":"Bridge update failed or rolled back. Check the Windows manager."
+    }
+    message=messages[state] if managed else "Open the new Windows bridge manager on the PC. It must own the running bridge."
+    if managed and not online:message="The PC bridge manager is not running. Reopen it from Windows."
+    elif summary in ("Bridge is up to date.","Update failed; previous bridge restored.","Update failed; automatic rollback needs PC attention.","Could not verify the bridge release.","Bridge update failed. Check the PC manager."):message=summary
+    return {"managed":managed,"version":BRIDGE_VERSION,"managerOnline":online,"state":state,"availableVersion":available,"message":message}
+
+def manager_request(body):
+    if not isinstance(body,dict) or body.get("action") not in ("check","install"):
+        raise APIError(400,{"error":"Invalid bridge update request"})
+    action=body["action"]
+    if set(body)-{"action","version"} or (action=="check" and body.get("version") is not None):
+        raise APIError(400,{"error":"Invalid bridge update request"})
+    with LOCK:
+        status=manager_status()
+        if not status["managed"] or not status["managerOnline"]:raise APIError(409,{"error":"Install and run the Windows bridge manager first."})
+        if status["state"] in ("checking","waiting","installing"):
+            raise APIError(409,{"error":"A bridge update is already in progress."})
+        target=body.get("version")
+        if action=="install":
+            if status["state"]!="available" or target!=status["availableVersion"] or not isinstance(target,str) or not VERSION.fullmatch(target):
+                raise APIError(409,{"error":"Check for updates again before installing."})
+            if tuple(map(int,target.split(".")))<=tuple(map(int,BRIDGE_VERSION.split("."))):
+                raise APIError(400,{"error":"Bridge downgrade is not allowed."})
+        pending=manager_dir()/"request.json"
+        existing=read_json(pending)
+        # The manager records a consumed request ID before running the action.
+        try:handled=(manager_dir()/"last-request.txt").read_text(encoding="utf-8").strip()
+        except OSError:handled=""
+        if isinstance(existing,dict) and existing.get("id")!=handled and type(existing.get("created")) in (int,float) and -5<=time.time()-existing["created"]<=300:
+            raise APIError(409,{"error":"A bridge update request is waiting for the PC manager."})
+        save_json(pending,{"id":secrets.token_hex(16),"action":action,"version":target,"created":time.time()})
+        status["state"]="checking" if action=="check" else "waiting"
+        status["message"]="Bridge update request sent to the PC."
+        return status
+
+def phone_busy(ident=None):
+    with PHONE.lock:
+        session=PHONE.session
+        return bool(getattr(PHONE,"closing",0) or (session and (ident is None or session.get("doc")==ident)))
+
+def maintenance(body):
+    global MAINTENANCE_UNTIL
+    if not isinstance(body,dict) or set(body)!={"managerKey","action"} or body.get("action") not in ("lock","unlock"):
+        raise APIError(400,{"error":"Invalid maintenance request"})
+    try:local=read_json(manager_dir()/"manager.json").get("key")
+    except (OSError,ValueError,AttributeError):local=None
+    supplied=body.get("managerKey")
+    if not isinstance(local,str) or not isinstance(supplied,str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}",local) or not hmac.compare_digest(local,supplied):
+        raise APIError(403,{"error":"Only the local Windows manager may lock the bridge."})
+    with MAINTENANCE_LOCK:
+        if body["action"]=="unlock":
+            save_json(manager_dir()/"maintenance.json",{"until":0})
+            MAINTENANCE_UNTIL=0
+            return {"locked":False}
+        if phone_busy():raise APIError(409,{"error":{"code":"PHONE_SESSION_ACTIVE","message":"Phone playback is active. Pause and wait for the connection to close."}})
+        # Keep the maintenance gate across the actual bridge process restart.
+        # It expires if the manager crashes before it can unlock the new process.
+        save_json(manager_dir()/"maintenance.json",{"until":time.time()+60})
+        MAINTENANCE_UNTIL=time.monotonic()+60
+        return {"locked":True}
+
+def ensure_not_maintaining():
+    try:until=read_json(manager_dir()/"maintenance.json").get("until",0)
+    except (OSError,ValueError,TypeError,AttributeError):until=0
+    pending=type(until) in (int,float) and 0<until-time.time()<=65
+    if pending or time.monotonic()<MAINTENANCE_UNTIL:
+        raise APIError(503,{"error":"PC bridge maintenance is underway. Try again shortly."})
+
+def scope_allows_write():
+    try:scope=read_json(STATE/"oauth.json").get("scope","")
+    except (ValueError,OSError,AttributeError):return False
+    return isinstance(scope,str) and "documents:write" in scope.split()
+
+def voice_details(ident):
+    voice=api("/documents/"+ident+"/playback/voice")
+    provider,model=voice.get("provider"),voice.get("model")
+    if provider!="kokoro" or not isinstance(model,str) or not model or len(model)>512:
+        raise APIError(403,{"error":"Select local Kokoro in OpenReader. Other providers are not enabled for phone playback."})
+    catalog=api("/voices?"+urllib.parse.urlencode({"provider":provider,"model":model}))
+    if catalog.get("provider")!=provider or catalog.get("model")!=model or catalog.get("status") not in ("listed","defaults"):
+        raise APIError(503,{"error":"Local voice catalogue is unavailable. Try again shortly."})
+    voices=[]
+    for row in catalog.get("data",[])[:500]:
+        if not isinstance(row,dict):continue
+        value,label=row.get("id"),row.get("name")
+        if isinstance(value,str) and 0<len(value)<=512 and isinstance(label,str) and 0<len(label)<=200:
+            voices.append({"id":value,"name":label})
+    allowed=scope_allows_write()
+    return {"provider":provider,"model":model,"voice":voice.get("voice"),"voiceName":voice.get("voiceName"),
+            "editable":bool(voice.get("editable")) and allowed,"needsAuthorization":not allowed,
+            "voices":voices,"override":voice.get("override")}
+
+def change_voice(ident,body):
+    if not isinstance(body,dict) or set(body)!={"voice","expectedOverride"}:
+        raise APIError(400,{"error":"Invalid voice selection"})
+    chosen=body.get("voice")
+    if not isinstance(chosen,str) or not 0<len(chosen)<=512:
+        raise APIError(400,{"error":"Invalid voice selection"})
+    with MAINTENANCE_LOCK:
+        ensure_not_maintaining()
+        if phone_busy(ident):
+            raise APIError(409,{"error":{"code":"PHONE_SESSION_ACTIVE","message":"Phone playback session active. Stop it before changing voice."}})
+        current=voice_details(ident)
+        if current["needsAuthorization"]:
+            raise APIError(403,{"error":{"code":"VOICE_AUTH_REQUIRED","message":"Authorize OpenReader in the Windows manager to grant document voice changes."}})
+        if not current["editable"]:
+            raise APIError(403,{"error":"OpenReader does not allow editing this document voice."})
+        if body["expectedOverride"]!=current["override"]:
+            raise APIError(409,{"error":{"code":"VOICE_OVERRIDE_CHANGED","message":"Voice changed on the PC. Open the selector again."}})
+        if chosen not in {row["id"] for row in current["voices"]}:
+            raise APIError(400,{"error":"This voice is not in the local Kokoro catalogue."})
+        if chosen!=current["voice"]:
+            api("/documents/"+ident+"/playback/voice",{"selection":{"provider":"kokoro","model":current["model"],"voice":chosen},
+                "expectedOverride":current["override"]},method="PUT")
+            with PHONE.lock:PHONE.text_cache=None
+        return voice_details(ident)
+
 def dispatch(method,path,body=None):
     if method=="GET" and path=="/v1/update":
         try: return latest_update(STATE/"updates")
         except UpdateError: raise APIError(503,{"error":"Update is unavailable"}) from None
+    if method=="GET" and path=="/v1/bridge/health":
+        return {"ok":True,"version":BRIDGE_VERSION}
+    if path=="/v1/bridge/update":
+        if method=="GET":return manager_status()
+        if method=="POST":return manager_request(body)
+    if method=="POST" and path=="/v1/bridge/maintenance":
+        return maintenance(body)
+    match=re.fullmatch(r"/v1/voice/([a-f0-9]{64})",path)
+    if match:
+        ident=match.group(1)
+        if method=="GET":return voice_details(ident)
+        if method=="POST":return change_voice(ident,body)
     if path.startswith("/v1/phone/"):
+        if path in ("/v1/phone/start","/v1/phone/stop"):
+            with MAINTENANCE_LOCK:
+                if path.endswith("/start"):ensure_not_maintaining()
+                return PHONE.path(method,path,body)
         return PHONE.path(method,path,body)
     if method=="GET" and path=="/v1/status":
         base,resource,meta=discover()

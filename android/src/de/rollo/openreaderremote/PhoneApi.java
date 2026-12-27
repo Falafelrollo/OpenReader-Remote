@@ -6,20 +6,46 @@ import java.util.*;
 import org.json.*;
 final class PhoneApi {
     final String base,key;
+    static final class HttpError extends IOException {
+        final int status;final String code;
+        HttpError(int status,String code,String message){super(message);this.status=status;this.code=code;}
+        boolean isSessionActive(){return status==409&&"PHONE_SESSION_ACTIVE".equals(code);}
+    }
     PhoneApi(String base,String key)throws Exception {
         URI u=new URI(base);if(!"https".equals(u.getScheme())||u.getHost()==null||!u.getHost().toLowerCase(Locale.ROOT).endsWith(".ts.net")||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||(u.getPath()!=null&&!u.getPath().isEmpty()&&!u.getPath().equals("/"))||(u.getPort()!=-1&&u.getPort()!=443)||key==null||!key.matches("[A-Za-z0-9_-]{32,128}"))throw new IOException("Set your private connection first");
         this.base=base.replaceAll("/+$","");this.key=key;
     }
     JSONObject get(String path)throws Exception{return req(path,null);}
+    JSONObject voiceInfo(String documentId)throws Exception{return req("/v1/voice/"+voiceDocument(documentId),null,30000);}
+    JSONObject changeVoice(String documentId,JSONObject selection)throws Exception{return req("/v1/voice/"+voiceDocument(documentId),selection,75000);}
+    private static String voiceDocument(String documentId)throws IOException{
+        if(documentId==null||!documentId.matches("[a-f0-9]{64}"))throw new IOException("Choose a book first");
+        return documentId;
+    }
+    JSONObject bridgeUpdate(JSONObject command)throws Exception{return req("/v1/bridge/update",command,8000);}
+    JSONObject bridgeHealth()throws Exception{return req("/v1/bridge/health",null,4000,4000);}
     JSONObject updateInfo()throws Exception{return req("/v1/update",null,12000);}
     JSONObject post(String path,JSONObject body)throws Exception{return req(path,body);}
     JSONObject textWindow(String documentId,int ordinal)throws Exception{return req("/v1/phone/text",data("documentId",documentId,"ordinal",ordinal),5000);}
     JSONObject heartbeat(JSONObject body)throws Exception{return req("/v1/phone/segment-tick",body,12000);}
     JSONObject req(String path,JSONObject body)throws Exception{return req(path,body,75000);}
-    private JSONObject req(String path,JSONObject body,int timeout)throws Exception{
-        HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(timeout);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","application/json");
+    private JSONObject req(String path,JSONObject body,int timeout)throws Exception{return req(path,body,timeout,10000);}
+    private JSONObject req(String path,JSONObject body,int timeout,int connectTimeout)throws Exception{
+        HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(connectTimeout);c.setReadTimeout(timeout);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","application/json");
         if(body!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");byte[] b=body.toString().getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(b.length);try(OutputStream out=c.getOutputStream()){out.write(b);}}
-        try{int status=c.getResponseCode();InputStream input=status>=400?c.getErrorStream():c.getInputStream();if(input==null)throw new IOException("Server HTTP "+status);ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=input){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>8_000_000)throw new IOException("Response too large");}} JSONObject j=new JSONObject(out.toString("UTF-8"));if(status!=200){Object e=j.opt("error");throw new IOException(e instanceof JSONObject?((JSONObject)e).optString("message","Server HTTP "+status):j.optString("error","Server HTTP "+status));}return j;}finally{c.disconnect();}
+        try{
+            int status=c.getResponseCode();InputStream input=status>=400?c.getErrorStream():c.getInputStream();
+            if(input==null)throw new HttpError(status,"","Server HTTP "+status);
+            ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=input){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>8_000_000)throw new IOException("Response too large");}}
+            JSONObject j;
+            try{j=new JSONObject(out.toString("UTF-8"));}catch(JSONException bad){if(status!=200)throw new HttpError(status,"","Server HTTP "+status);throw new IOException("Unexpected PC response");}
+            if(status!=200){
+                Object e=j.opt("error");String code=e instanceof JSONObject?((JSONObject)e).optString("code",""):j.optString("code","");
+                String message=e instanceof JSONObject?((JSONObject)e).optString("message","Server HTTP "+status):j.optString("error","Server HTTP "+status);
+                throw new HttpError(status,code,message);
+            }
+            return j;
+        }finally{c.disconnect();}
     }
     byte[] segment(String token,int ordinal)throws Exception{
         if(!token.matches("[A-Za-z0-9_-]{32}")||ordinal<0)throw new IOException("Invalid segment");

@@ -35,9 +35,9 @@ def main():
     exe=BUILD/"OpenReader-Remote-Setup.exe"
     subprocess.run([str(csc),"/nologo","/optimize+","/target:winexe","/platform:x64",
         "/reference:System.Windows.Forms.dll","/reference:System.Drawing.dll","/reference:System.IO.Compression.dll","/reference:System.Web.Extensions.dll",
-        "/resource:"+str(archive)+",OpenReaderRemote.Payload","/out:"+str(exe),str(ROOT/"windows"/"SetupWizard.cs")],check=True)
+        "/resource:"+str(archive)+",OpenReaderRemote.Payload","/out:"+str(exe),*[str(ROOT/"windows"/name) for name in ("SetupWizard.cs","BridgeManager.cs","BridgeReleaseKey.cs")]],check=True)
     if args.self_test:
-        subprocess.run([str(exe),"--self-test"],check=True,timeout=60)
-        print("Isolated installer self-test passed")
+        subprocess.run([str(exe),"--self-test"],check=True,timeout=90)
+        print("Isolated installer + manager self-tests passed")
     print("SETUP_READY",exe,exe.stat().st_size,"SHA256",hashlib.sha256(exe.read_bytes()).hexdigest())
 if __name__=="__main__":main()

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -16,16 +16,16 @@ using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
 namespace OpenReaderRemote {
-static class Setup {
-    const string Version="1.0", BridgeVersion="2.18", ExeName="OpenReader-Remote-Setup.exe";
+static partial class Setup {
+    const string Version="2.0", BridgeVersion="2.22", ExeName="OpenReader-Remote-Setup.exe";
+    const int BridgeCode=26;
     static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
-    static string ProgramDir { get { return Path.Combine(Local,"OpenReaderRemote","setup","bridge-"+BridgeVersion); } }
+    static string ProgramDir { get { return CurrentProgramDir(); } }
     static string Python(string dir) { return Path.Combine(dir,"python","python.exe"); }
     static string Script(string dir) { return Path.Combine(dir,"bridge.py"); }
-    static string Installer(string dir) { return Path.Combine(dir,ExeName); }
+    static string Installer(string dir) { return StableExe; }
     static string Quote(string s) { return "\""+s.Replace("\"","\\\"")+"\""; }
-    static JavaScriptSerializer JSON=new JavaScriptSerializer();
-    static Dictionary<string,object> Dict(object o) {
+        static Dictionary<string,object> Dict(object o) {
         return o as Dictionary<string,object> ?? new Dictionary<string,object>();
     }
     static object Get(Dictionary<string,object> d,string name) {
@@ -35,7 +35,7 @@ static class Setup {
     static bool IsTrue(object o) { return o is bool && (bool)o; }
     static Dictionary<string,object> Parse(string s) {
         if(String.IsNullOrWhiteSpace(s)||s.Trim()=="null") return new Dictionary<string,object>();
-        var d=JSON.DeserializeObject(s) as Dictionary<string,object>;
+        var d=new JavaScriptSerializer().DeserializeObject(s) as Dictionary<string,object>;
         if(d==null) throw new InvalidDataException("Unexpected JSON response.");
         return d;
     }
@@ -84,19 +84,20 @@ static class Setup {
             }
         }
         File.WriteAllText(Path.Combine(dest,"installed.txt"),BridgeVersion);
+        File.WriteAllText(Path.Combine(dest,"version-code.txt"),BridgeCode.ToString());
     }
     static void Install() {
         string dir=ProgramDir;
         if(!Installed(dir)) {
-            if(Directory.Exists(dir)) throw new IOException("An incomplete installation exists. Close any running bridge, then remove only this incomplete folder and retry:\n"+dir);
+            if(Directory.Exists(dir)) throw new IOException("An incomplete installation exists. Use a fresh manager installation folder rather than replacing files.");
             Directory.CreateDirectory(Path.GetDirectoryName(dir));
             string stage=dir+"-staging-"+Guid.NewGuid().ToString("N");
             Extract(stage);
-            File.Copy(Assembly.GetExecutingAssembly().Location,Installer(stage),false);
             Directory.Move(stage,dir);
-        } else if(!File.Exists(Installer(dir))) {
-            File.Copy(Assembly.GetExecutingAssembly().Location,Installer(dir),false);
+            SelectVersion(dir);
         }
+        InstallStableManager();
+        EnsureManagerKey();
     }
     static bool PortOpen() {
         using(var c=new TcpClient()) {
@@ -116,55 +117,37 @@ static class Setup {
             }
         }
     }
-    static string PidFile {get{return Path.Combine(ProgramDir,"bridge-process.txt");}}
-    static Process OwnedBridge() {
-        try {
-            string[] info=File.ReadAllText(PidFile).Split('|');if(info.Length!=2)return null;
-            var p=Process.GetProcessById(Int32.Parse(info[0]));
-            if(!p.HasExited&&p.StartTime.ToUniversalTime().Ticks.ToString()==info[1]&&String.Equals(p.MainModule.FileName,Python(ProgramDir),StringComparison.OrdinalIgnoreCase))return p;
-            p.Dispose();
-        }catch{}return null;
-    }
-    static string StartBridge() {
-        if(!Installed(ProgramDir))throw new InvalidOperationException("Install the bridge files first.");
-        using(var mutex=new Mutex(false,@"Local\OpenReaderRemoteSetupStart")) {
-            if(!mutex.WaitOne(2500))throw new InvalidOperationException("Another setup is starting the bridge.");
-            try{
-                if(PortOpen()) {
-                    if(IsBridge())return "OpenReader Remote bridge is already running. Existing session left untouched.";
-                    throw new InvalidOperationException("Port 8770 is occupied by a different service. Stop that service yourself before trying again.");
-                }
-                var psi=new ProcessStartInfo(Python(ProgramDir),"-B -X utf8 "+Quote(Script(ProgramDir))+" serve"){WorkingDirectory=ProgramDir,UseShellExecute=false,CreateNoWindow=true};
-                using(var p=Process.Start(psi)){
-                    string info=p.Id+"|"+p.StartTime.ToUniversalTime().Ticks;
-                    for(int i=0;i<30;i++){
-                        if(p.HasExited)throw new InvalidOperationException("The bridge exited; check OpenReader and restart the wizard.");
-                        if(IsBridge()){File.WriteAllText(PidFile,info);return "Bridge running on loopback port 8770.";}
-                        Thread.Sleep(150);
-                    }
-                    throw new InvalidOperationException("Could not verify the bridge. Check port 8770.");
-                }
-            }finally{mutex.ReleaseMutex();}
-        }
-    }
+    static string StartBridge() { string dir=ProgramDir,result=StartOwned(dir);if(Managed(dir))TryUnlock();return result; }
     static string StopBridge() {
-        using(var p=OwnedBridge()){
-            if(p==null)return "No bridge started by this wizard was found. Other processes were left untouched.";
-            p.Kill();p.WaitForExit(5000);return "Wizard bridge stopped. Connection credentials preserved.";
-        }
+        string dir=ProgramDir;
+        if(!Managed(dir))return "No manager-owned running bridge was found. Other processes were left untouched.";
+        int pid;long started;
+        using(var p=OwnedBridge(dir)){if(p==null)return "Managed bridge stopped.";pid=p.Id;started=p.StartTime.ToUniversalTime().Ticks;}
+        if(!TryMaintenance("lock"))return "Pause phone playback, wait until the connection closes, and try again.";
+        bool stopped=false;
+        try {
+            if(!SameManaged(dir,pid,started))throw new InvalidOperationException("The listener changed; no process was stopped.");
+            StopOwned(dir);stopped=true;return "Manager bridge stopped. Connection credentials preserved.";
+        }finally { if(!stopped&&SameManaged(dir,pid,started))TryUnlock(); }
     }
     static string Startup(bool enable) {
         using(var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")) {
             const string name="OpenReaderRemoteBridge";
-            string command=Quote(Installer(ProgramDir))+" --start-bridge";
+            string command=Quote(StableExe)+" --manager";
+            string existing=key.GetValue(name) as string;
             if(enable){
-                if(!Installed(ProgramDir)||!File.Exists(Installer(ProgramDir)))throw new InvalidOperationException("Install the bridge first.");
+                if(!Installed(ProgramDir)||!File.Exists(StableExe))throw new InvalidOperationException("Install the bridge first.");
+                // Only replace an older OpenReader Remote wizard's own startup entry.
+                if(!String.IsNullOrEmpty(existing)&&!String.Equals(existing,command,StringComparison.OrdinalIgnoreCase)){
+                    string old=Quote(Path.Combine(InstallRoot,"bridge-2.18",ExeName))+" --start-bridge";
+                    if(!String.Equals(existing,old,StringComparison.OrdinalIgnoreCase))return "A different startup entry exists; it was not changed.";
+                }
                 key.SetValue(name,command,RegistryValueKind.String);
-                return "Bridge will start at your Windows sign-in. OpenReader itself must also be running.";
+                return "Manager will start the bridge at Windows sign-in. OpenReader itself must also be running.";
             }
-            if(String.Equals(key.GetValue(name) as string,command,StringComparison.OrdinalIgnoreCase))key.DeleteValue(name,false);
-            else if(key.GetValue(name)!=null)return "A different startup entry exists; it was not removed.";
-            return "Bridge startup disabled.";
+            if(String.Equals(existing,command,StringComparison.OrdinalIgnoreCase))key.DeleteValue(name,false);
+            else if(existing!=null)return "A different startup entry exists; it was not removed.";
+            return "Manager startup disabled.";
         }
     }
     static string TailscaleDns(string tail) {
@@ -222,22 +205,43 @@ static class Setup {
         readonly TextBox pairing=new TextBox{UseSystemPasswordChar=true,ReadOnly=true,Width=415};
         readonly Label status=new Label{AutoSize=true,Text="Ready. Start with step 1.",ForeColor=Color.FromArgb(22,108,93)};
         readonly List<Button> actions=new List<Button>();
-        public Wizard(){
-            Text="OpenReader Remote • Windows setup "+Version;ClientSize=new Size(780,680);MinimumSize=new Size(765,665);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(245,248,249);
-            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(17),RowCount=8,ColumnCount=1,AutoScroll=true};
+        readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Application,Text="OpenReader Remote",Visible=true};
+        readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=2000};
+        readonly Label managerStatus=new Label{Dock=DockStyle.Fill,AutoEllipsis=true,ForeColor=Color.FromArgb(22,108,93)};
+        bool busy,exiting; string lastRequest="";
+        public Wizard(bool autostart){
+            Text="OpenReader Remote - PC manager "+Version;ClientSize=new Size(780,785);MinimumSize=new Size(765,730);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(245,248,249);
+            var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(17),RowCount=10,ColumnCount=1,AutoScroll=true};
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,62));for(int i=0;i<5;i++)root.RowStyles.Add(new RowStyle(SizeType.Absolute,67));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,40));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            var title=new Label{Text="OpenReader Remote\nPC bridge setup • private Tailscale connection",Font=new Font("Segoe UI",16,FontStyle.Bold),AutoSize=true};
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,40));root.RowStyles.Add(new RowStyle(SizeType.Absolute,76));root.RowStyles.Add(new RowStyle(SizeType.Absolute,36));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            var title=new Label{Text="OpenReader Remote\nPC bridge manager - private Tailscale connection",Font=new Font("Segoe UI",16,FontStyle.Bold),AutoSize=true};
             root.Controls.Add(title,0,0);
             root.Controls.Add(Row("1  Install bridge files", "Includes Python. No system Python or admin install.", Make("Install / check",()=>{Install();Append("Bridge files installed. Existing credentials and playback were not changed.");Check();}),ButtonUrl("OpenReader", "https://github.com/richardr1126/openreader/releases/latest"),ButtonUrl("Tailscale", "https://tailscale.com/download/windows")),0,1);
-            root.Controls.Add(Row("2  Authorize OpenReader", "Open Desktop, select Kokoro, then approve in your browser.",Make("Authorize",()=>{Require();var existing=Bridge(ProgramDir,"check",10);if(existing.Code==0&&IsTrue(Get(Parse(existing.Out),"paired"))){bool renew=false;Invoke((Action)(()=>renew=MessageBox.Show(this,"An existing authorization was found. Renew it only if the PC connection is no longer working. This will replace the existing OpenReader authorization. Renew now?","Renew authorization",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes));if(!renew){Append("Existing authorization was preserved.");return;}}Append("Approve the connected app in OpenReader.");var r=Bridge(ProgramDir,"authorize",650,Append);if(r.Code!=0)throw new InvalidOperationException("Authorization did not complete. Retry after opening OpenReader.");Append("Authorization completed.");})),0,2);
-            root.Controls.Add(Row("3  Start the bridge", "Runs in the background. Existing bridges are not replaced.",Make("Start bridge",()=>Append(StartBridge())),Make("Stop wizard bridge",()=>Append(StopBridge()))),0,3);
+            root.Controls.Add(Row("2  Authorize OpenReader", "Open Desktop, select Kokoro, then approve in your browser.",Make("Authorize",()=>{Require();var existing=Bridge(ProgramDir,"check",10);if(existing.Code==0&&IsTrue(Get(Parse(existing.Out),"paired"))){bool renew=false;Invoke((Action)(()=>renew=MessageBox.Show(this,"An existing authorization was found. Renew only to enable new permissions (such as per-book voices) or repair authorization. OpenReader will ask you to approve the replacement. Renew now?","Renew authorization",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes));if(!renew){Append("Existing authorization was preserved.");return;}}Append("Approve the connected app in OpenReader.");var r=Bridge(ProgramDir,"authorize",650,Append);if(r.Code!=0)throw new InvalidOperationException("Authorization did not complete. Retry after opening OpenReader.");Append("Authorization completed.");})),0,2);
+            root.Controls.Add(Row("3  Start the bridge", "Runs in the background. Existing bridges are not replaced.",Make("Start bridge",()=>Append(StartBridge())),Make("Stop managed bridge",()=>Append(StopBridge()))),0,3);
             root.Controls.Add(Row("4  Enable private connection", "Uses only Tailscale Serve. Administrator approval may appear.",Make("Private connection",()=>{if(!IsBridge())throw new InvalidOperationException("Start the bridge first.");var psi=new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--private-serve"){UseShellExecute=true,Verb="runas"};using(var p=Process.Start(psi)){p.WaitForExit();if(p.ExitCode!=0)throw new InvalidOperationException("Private connection was not completed. Retry after the issue is resolved.");}Append("Private address verified in the setup dialog.");})),0,4);
             var copy=Make("Copy key",()=>{Require();var r=Bridge(ProgramDir,"pair",10);var match=Regex.Match(r.Out,@"Pairing key \(keep private\): ([A-Za-z0-9_-]{32,128})");if(r.Code!=0||!match.Success)throw new InvalidOperationException("Could not create or read the pairing key.");Ui(()=>{pairing.Text=match.Groups[1].Value;Clipboard.SetText(pairing.Text);status.Text="Pairing key copied. Keep it private.";});});
             var reveal=new Button{Text="Show / hide",Width=96,Height=30};reveal.Click+=(s,e)=>pairing.UseSystemPasswordChar=!pairing.UseSystemPasswordChar;
             var pairFlow=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};pairFlow.Controls.Add(pairing);pairFlow.Controls.Add(copy);pairFlow.Controls.Add(reveal);
             var pairGroup=new Panel{Dock=DockStyle.Fill};pairGroup.Controls.Add(pairFlow);var cap=new Label{Text="5  Copy pairing key into the Android app (never share publicly).",Dock=DockStyle.Top,Height=23};pairGroup.Controls.Add(cap);root.Controls.Add(pairGroup,0,5);
-            var startRow=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};startRow.Controls.Add(Make("Start at sign-in",()=>Append(Startup(true))));startRow.Controls.Add(Make("Disable startup",()=>Append(Startup(false))));startRow.Controls.Add(status);root.Controls.Add(startRow,0,6);root.Controls.Add(log,0,7);Controls.Add(root);
+            var startRow=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};startRow.Controls.Add(Make("Start at sign-in",()=>Append(Startup(true))));startRow.Controls.Add(Make("Disable startup",()=>Append(Startup(false))));startRow.Controls.Add(status);root.Controls.Add(startRow,0,6);
+            root.Controls.Add(Row("Bridge updates","Signed GitHub packages. Playback must be paused before the bridge can restart.",
+                Make("Check for bridge update",()=>CheckUpdate()),
+                Make("Install checked version",()=>LocalUpdate())),0,7);
+            root.Controls.Add(managerStatus,0,8);root.Controls.Add(log,0,9);Controls.Add(root);
+            var menu=new ContextMenuStrip();
+            menu.Items.Add("Open manager",null,(a,b)=>RestoreWindow());
+            menu.Items.Add("Start bridge",null,(a,b)=>RunAction(()=>Append(StartBridge())));
+            menu.Items.Add("Stop managed bridge",null,(a,b)=>RunAction(()=>Append(StopBridge())));
+            menu.Items.Add("Check for bridge update",null,(a,b)=>RunAction(()=>CheckUpdate()));
+            menu.Items.Add("Install checked version",null,(a,b)=>RunAction(()=>LocalUpdate()));
+            menu.Items.Add("Exit manager",null,(a,b)=>ExitManager());
+            tray.ContextMenuStrip=menu;tray.DoubleClick+=(a,b)=>RestoreWindow();
+            FormClosing+=(a,b)=>{if(!exiting&&b.CloseReason==CloseReason.UserClosing){b.Cancel=true;Hide();tray.ShowBalloonTip(2000,"OpenReader Remote","Manager remains active in the system tray.",ToolTipIcon.Info);}};
+            FormClosed+=(a,b)=>{timer.Stop();tray.Visible=false;tray.Dispose();ExpireManagerStatus();};
+            timer.Tick+=(a,b)=>TickManager();timer.Start();
+            Shown+=(a,b)=>{TickManager();if(autostart){Hide();RunAction(()=>{Require();EnsureManagerKey();Append(StartBridge());});}};
+
         }
         void Ui(Action a){if(IsDisposed)return; if(InvokeRequired)BeginInvoke(a);else a();}
         void Append(string s){Ui(()=>{log.AppendText(s+Environment.NewLine);});}
@@ -247,7 +251,54 @@ static class Setup {
         }
         Button ButtonUrl(string name,string url){var b=new Button{Text=name,AutoSize=true,Height=28};b.Click+=(s,e)=>{try{LaunchUrl(url);}catch{Append("Open this address manually: "+url);}};return b;}
         Panel Row(string name,string detail,params Control[] buttons){var p=new Panel{Dock=DockStyle.Fill};var flow=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=35,WrapContents=false};flow.Controls.AddRange(buttons);p.Controls.Add(flow);p.Controls.Add(new Label{Text=name+" — "+detail,Dock=DockStyle.Top,Height=28,AutoEllipsis=true});return p;}
-        Button Make(string name,Action action){var b=new Button{Text=name,AutoSize=true,Height=30};actions.Add(b);b.Click+=(s,e)=>{foreach(var x in actions)x.Enabled=false;status.Text="Working...";Task.Run(()=>{try{action();Ui(()=>{if(status.Text=="Working...")status.Text="Step complete.";});}catch(Exception ex){Append("Error: "+ex.Message);Ui(()=>status.Text="Step needs attention.");}finally{Ui(()=>{foreach(var x in actions)x.Enabled=true;});}});};return b;}
+        Button Make(string name,Action action){var b=new Button{Text=name,AutoSize=true,Height=30};actions.Add(b);b.Click+=(s,e)=>RunAction(action);return b;}
+        void RestoreWindow(){Show();WindowState=FormWindowState.Normal;Activate();}
+        void ExitManager(){
+            RestoreWindow();
+            if(busy){MessageBox.Show(this,"An operation is in progress. Wait for it to finish.","OpenReader Remote");return;}
+            if(MessageBox.Show(this,"Exit the manager? The bridge will keep running, but phone-initiated bridge updates will be unavailable.","OpenReader Remote",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+            exiting=true;Close();
+        }
+        void RunAction(Action action){
+            if(busy)return;
+            busy=true;foreach(var x in actions)x.Enabled=false;status.Text="Working...";
+            Task.Run(()=>{try{action();Ui(()=>{if(status.Text=="Working...")status.Text="Step complete.";});}
+            catch(Exception ex){Append("Error: "+ex.Message);Ui(()=>status.Text="Step needs attention.");}
+            finally{Ui(()=>{busy=false;foreach(var x in actions)x.Enabled=true;TickManager();});}});
+        }
+        void CheckUpdate(){
+            SetManagerState("checking",null,"Checking signed bridge release.");
+            try{
+                var release=FetchRelease();
+                if(IsNewer(release,ProgramDir)){
+                    SetManagerState("available",release.Version,"Bridge update "+release.Version+" available.");
+                    Append("Verified signed bridge release "+release.Version+".");
+                }else{SetManagerState("idle",null,"Bridge is up to date.");Append("Bridge is up to date.");}
+            }catch{SetManagerState("error",null,"Could not verify the bridge release.");throw;}
+        }
+        void LocalUpdate(){
+            string target=AvailableVersion;
+            if(String.IsNullOrEmpty(target))throw new InvalidOperationException("Check for a newer signed bridge version first.");
+            bool agreed=false;Invoke((Action)(()=>agreed=MessageBox.Show(this,"Install bridge "+target+" when phone playback is paused? OpenReader itself will stay running.","Bridge update",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes));
+            if(agreed)DoUpdate(target);
+        }
+        void DoUpdate(string target){
+            try{UpdateOwnedBridge(target);Append("Bridge "+target+" installed and verified.");}
+            catch{lock(StateLock){if(ManagerState!="error")SetManagerState("error",null,"Bridge update failed. Check the PC manager.");}throw;}
+        }
+        void TickManager(){
+            try{
+                if(Installed(ProgramDir))EnsureManagerKey();
+                bool managed=PublishManagerStatus();
+                managerStatus.Text="Bridge "+CurrentVersion(ProgramDir)+" | "+(managed?"Managed bridge running":PortOpen()?"Existing listener (not managed)":"Bridge stopped")+" | "+ManagerMessage;
+                tray.Text=managed?"OpenReader Remote - bridge running":"OpenReader Remote - manager";
+                if(busy||!managed)return;
+                var request=ReadRequest(ref lastRequest);
+                if(request==null)return;
+                if(request.Action=="check")RunAction(()=>CheckUpdate());
+                else if(request.Action=="install")RunAction(()=>DoUpdate(request.Version));
+            }catch{managerStatus.Text="Manager status unavailable. Check the installation.";}
+        }
     }
     static int SelfTest() {
         string temp=Path.Combine(Path.GetTempPath(),"OpenReaderRemote-SetupTest-"+Guid.NewGuid().ToString("N"));
@@ -265,17 +316,24 @@ static class Setup {
             if(RouteState(Parse("{\"AllowFunnel\":{\"test.tail.ts.net:443\":true}}"),"test.tail.ts.net")!=-1)return 8;
             if(RouteState(Parse(good),"other.tail.ts.net")!=-1)return 9;
             if(RouteState(Parse("{\"TCP\":{\"443\":{\"HTTPS\":false}}}"),"test.tail.ts.net")!=-1)return 10;
+            if(!ManagerSelfTest(full))return 12;
             return 0;
         }catch{return 11;}
         finally{try{if(Directory.Exists(full))Directory.Delete(full,true);}catch{}}
     }
     [STAThread] static int Main(string[] args){
         if(args.Length==1&&args[0]=="--self-test")return SelfTest();
-        if(args.Length==1&&args[0]=="--start-bridge"){try{StartBridge();return 0;}catch{return 1;}}
-        Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+                Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         if(args.Length==1&&args[0]=="--private-serve"){try{EnablePrivate();return 0;}catch(Exception e){MessageBox.Show(e.Message,"Tailscale setup",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}}
-        if(args.Length!=0)return 2;
-        Application.Run(new Wizard());return 0;
+        bool autostart=args.Length==1&&(args[0]=="--manager"||args[0]=="--start-bridge");
+        if(args.Length!=0&&!autostart)return 2;
+        using(var gate=new Mutex(false,@"Local\OpenReaderRemoteManager")) {
+            bool held=false;
+            try{try{held=gate.WaitOne(0);}catch(AbandonedMutexException){held=true;}
+                if(!held){if(!autostart)MessageBox.Show("The manager is already running. Open it from the system tray.","OpenReader Remote");return 0;}
+                Application.Run(new Wizard(autostart));return 0;
+            }finally{if(held)gate.ReleaseMutex();}
+        }
     }
 }
 }

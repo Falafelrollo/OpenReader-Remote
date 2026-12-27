@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.22 (development preview)
+- In-app changelog under Options, with release notes and PC bridge requirements shown after an app update.
+- Windows setup now includes a persistent tray bridge manager, preserving private connection credentials and existing reading positions. New managed installations can use phone-initiated signed GitHub bridge updates, with idle-only maintenance and rollback.
+- Select a local Kokoro narration voice per book on the phone. The official document voice endpoint requires an explicitly renewed documents:write grant; existing playback authorization still works.
+- Existing installations need a one-time migration to the manager before PC bridge updates are available. APK updates remain independent of the PC.
+
 ## 2.21 (development preview)
 - Consistent dark rounded dialogs with mint actions throughout the app, while preserving native accessible dialog controls.
 - Long-press read-along text to confirm an editable, literal sentence-start auto-skip rule, such as TL note: or Editor:.
