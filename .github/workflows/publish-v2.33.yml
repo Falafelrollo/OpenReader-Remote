@@ -1,0 +1,21 @@
+name: Publish signed Android v2.33
+on:
+  push:
+    branches:
+      - release/v2.33
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/3d987a788419bc7e9fdd57098146698430d3f6d0" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '628aeb272927e76048deb62342c11b6225fcd27a00eed45273d03a51e4ab2c54  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==37 and m["versionName"]=="2.33" and m["commit"]=="5c7d92580a111a7d8c24f05dfdedc3162e2e300d" and m["sha256"]=="628aeb272927e76048deb62342c11b6225fcd27a00eed45273d03a51e4ab2c54" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.33 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "5c7d92580a111a7d8c24f05dfdedc3162e2e300d" --title "OpenReader Remote v2.33 (development preview)" --notes "Continuous read-along text loading near both scrolling edges replaces Earlier text/Later text buttons. New pages preserve the visible sentence and offset, with a bounded 400-sentence cache. No PC bridge update needed." --latest
