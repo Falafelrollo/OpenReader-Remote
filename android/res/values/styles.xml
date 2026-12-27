@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Keep native dialogs usable with TalkBack, large text, keyboards and scrolling lists. -->
+    <!-- Paired activity and dialog themes; preserve native accessibility. -->
     <style name="OpenReaderTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">#46DBB3</item>
-        <item name="android:colorBackground">#0C1318</item>
-        <item name="android:windowBackground">#0C1318</item>
         <item name="android:colorBackgroundFloating">#1A272F</item>
         <item name="android:textColorPrimary">#ECF5F3</item>
         <item name="android:textColorSecondary">#98B0B2</item>
@@ -12,26 +10,45 @@
         <item name="android:colorControlNormal">#98B0B2</item>
         <item name="android:colorControlActivated">#46DBB3</item>
         <item name="android:colorControlHighlight">#2246DBB3</item>
+        <item name="orDialogBorder">#30444C</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#0C1318</item>
+        <item name="android:windowBackground">#0C1318</item>
         <item name="android:statusBarColor">#0C1318</item>
         <item name="android:navigationBarColor">#0C1318</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:alertDialogTheme">@style/OpenReaderDialog</item>
+    </style>
+    <style name="OpenReaderThemeCompact" parent="@style/OpenReaderTheme">
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogCompact</item>
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
     </style>
     <style name="OpenReaderDialog" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">#46DBB3</item>
-        <item name="android:colorBackground">#1A272F</item>
         <item name="android:colorBackgroundFloating">#1A272F</item>
-        <item name="android:windowBackground">@drawable/dialog_panel</item>
-        <item name="android:backgroundDimAmount">0.60</item>
         <item name="android:textColorPrimary">#ECF5F3</item>
         <item name="android:textColorSecondary">#98B0B2</item>
         <item name="android:textColorHint">#98B0B2</item>
         <item name="android:colorControlNormal">#98B0B2</item>
         <item name="android:colorControlActivated">#46DBB3</item>
         <item name="android:colorControlHighlight">#2246DBB3</item>
+        <item name="orDialogBorder">#30444C</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#1A272F</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:backgroundDimAmount">0.60</item>
         <item name="android:buttonBarButtonStyle">@style/OpenReaderDialogAction</item>
         <item name="android:buttonBarPositiveButtonStyle">@style/OpenReaderDialogPrimary</item>
         <item name="android:buttonBarNegativeButtonStyle">@style/OpenReaderDialogAction</item>
         <item name="android:buttonBarNeutralButtonStyle">@style/OpenReaderDialogAction</item>
+    </style>
+    <style name="OpenReaderDialogCompact" parent="@style/OpenReaderDialog">
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
     </style>
     <style name="OpenReaderDialogAction" parent="@android:style/Widget.Material.Button.Borderless">
         <item name="android:textAllCaps">false</item>
@@ -42,6 +59,250 @@
     <style name="OpenReaderDialogPrimary" parent="@style/OpenReaderDialogAction">
         <item name="android:background">@drawable/dialog_primary</item>
         <item name="android:textColor">#0C1318</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+    </style>
+    <style name="OpenReaderThemeBlue" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#85B9FF</item>
+        <item name="android:colorBackgroundFloating">#1C2A40</item>
+        <item name="android:textColorPrimary">#EEF4FF</item>
+        <item name="android:textColorSecondary">#A5B8D3</item>
+        <item name="android:textColorHint">#A5B8D3</item>
+        <item name="android:colorControlNormal">#A5B8D3</item>
+        <item name="android:colorControlActivated">#85B9FF</item>
+        <item name="android:colorControlHighlight">#2285B9FF</item>
+        <item name="orDialogBorder">#3D5270</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#101827</item>
+        <item name="android:windowBackground">#101827</item>
+        <item name="android:statusBarColor">#101827</item>
+        <item name="android:navigationBarColor">#101827</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogBlue</item>
+    </style>
+    <style name="OpenReaderThemeBlueCompact" parent="@style/OpenReaderThemeBlue">
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogBlueCompact</item>
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogBlue" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#85B9FF</item>
+        <item name="android:colorBackgroundFloating">#1C2A40</item>
+        <item name="android:textColorPrimary">#EEF4FF</item>
+        <item name="android:textColorSecondary">#A5B8D3</item>
+        <item name="android:textColorHint">#A5B8D3</item>
+        <item name="android:colorControlNormal">#A5B8D3</item>
+        <item name="android:colorControlActivated">#85B9FF</item>
+        <item name="android:colorControlHighlight">#2285B9FF</item>
+        <item name="orDialogBorder">#3D5270</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#1C2A40</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:backgroundDimAmount">0.60</item>
+        <item name="android:buttonBarButtonStyle">@style/OpenReaderDialogBlueAction</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/OpenReaderDialogBluePrimary</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/OpenReaderDialogBlueAction</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/OpenReaderDialogBlueAction</item>
+    </style>
+    <style name="OpenReaderDialogBlueCompact" parent="@style/OpenReaderDialogBlue">
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogBlueAction" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#85B9FF</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+    <style name="OpenReaderDialogBluePrimary" parent="@style/OpenReaderDialogBlueAction">
+        <item name="android:background">@drawable/dialog_primary</item>
+        <item name="android:textColor">#101827</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+    </style>
+    <style name="OpenReaderThemeViolet" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#DBB0FF</item>
+        <item name="android:colorBackgroundFloating">#2B2038</item>
+        <item name="android:textColorPrimary">#F8F0FF</item>
+        <item name="android:textColorSecondary">#C0AED1</item>
+        <item name="android:textColorHint">#C0AED1</item>
+        <item name="android:colorControlNormal">#C0AED1</item>
+        <item name="android:colorControlActivated">#DBB0FF</item>
+        <item name="android:colorControlHighlight">#22DBB0FF</item>
+        <item name="orDialogBorder">#534069</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#18121E</item>
+        <item name="android:windowBackground">#18121E</item>
+        <item name="android:statusBarColor">#18121E</item>
+        <item name="android:navigationBarColor">#18121E</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogViolet</item>
+    </style>
+    <style name="OpenReaderThemeVioletCompact" parent="@style/OpenReaderThemeViolet">
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogVioletCompact</item>
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogViolet" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#DBB0FF</item>
+        <item name="android:colorBackgroundFloating">#2B2038</item>
+        <item name="android:textColorPrimary">#F8F0FF</item>
+        <item name="android:textColorSecondary">#C0AED1</item>
+        <item name="android:textColorHint">#C0AED1</item>
+        <item name="android:colorControlNormal">#C0AED1</item>
+        <item name="android:colorControlActivated">#DBB0FF</item>
+        <item name="android:colorControlHighlight">#22DBB0FF</item>
+        <item name="orDialogBorder">#534069</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#2B2038</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:backgroundDimAmount">0.60</item>
+        <item name="android:buttonBarButtonStyle">@style/OpenReaderDialogVioletAction</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/OpenReaderDialogVioletPrimary</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/OpenReaderDialogVioletAction</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/OpenReaderDialogVioletAction</item>
+    </style>
+    <style name="OpenReaderDialogVioletCompact" parent="@style/OpenReaderDialogViolet">
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogVioletAction" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#DBB0FF</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+    <style name="OpenReaderDialogVioletPrimary" parent="@style/OpenReaderDialogVioletAction">
+        <item name="android:background">@drawable/dialog_primary</item>
+        <item name="android:textColor">#18121E</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+    </style>
+    <style name="OpenReaderThemePaper" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#785020</item>
+        <item name="android:colorBackgroundFloating">#FFF9EE</item>
+        <item name="android:textColorPrimary">#30291F</item>
+        <item name="android:textColorSecondary">#645745</item>
+        <item name="android:textColorHint">#645745</item>
+        <item name="android:colorControlNormal">#645745</item>
+        <item name="android:colorControlActivated">#785020</item>
+        <item name="android:colorControlHighlight">#22785020</item>
+        <item name="orDialogBorder">#CDBB9E</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#F5EFE4</item>
+        <item name="android:windowBackground">#F5EFE4</item>
+        <item name="android:statusBarColor">#F5EFE4</item>
+        <item name="android:navigationBarColor">#F5EFE4</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogPaper</item>
+    </style>
+    <style name="OpenReaderThemePaperCompact" parent="@style/OpenReaderThemePaper">
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogPaperCompact</item>
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogPaper" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">#785020</item>
+        <item name="android:colorBackgroundFloating">#FFF9EE</item>
+        <item name="android:textColorPrimary">#30291F</item>
+        <item name="android:textColorSecondary">#645745</item>
+        <item name="android:textColorHint">#645745</item>
+        <item name="android:colorControlNormal">#645745</item>
+        <item name="android:colorControlActivated">#785020</item>
+        <item name="android:colorControlHighlight">#22785020</item>
+        <item name="orDialogBorder">#CDBB9E</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#FFF9EE</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:backgroundDimAmount">0.60</item>
+        <item name="android:buttonBarButtonStyle">@style/OpenReaderDialogPaperAction</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/OpenReaderDialogPaperPrimary</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/OpenReaderDialogPaperAction</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/OpenReaderDialogPaperAction</item>
+    </style>
+    <style name="OpenReaderDialogPaperCompact" parent="@style/OpenReaderDialogPaper">
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogPaperAction" parent="@android:style/Widget.Material.Light.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#785020</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+    <style name="OpenReaderDialogPaperPrimary" parent="@style/OpenReaderDialogPaperAction">
+        <item name="android:background">@drawable/dialog_primary</item>
+        <item name="android:textColor">#FFF9EE</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+    </style>
+    <style name="OpenReaderThemeBlack" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#F0C674</item>
+        <item name="android:colorBackgroundFloating">#171717</item>
+        <item name="android:textColorPrimary">#F3F3F3</item>
+        <item name="android:textColorSecondary">#B8B8B8</item>
+        <item name="android:textColorHint">#B8B8B8</item>
+        <item name="android:colorControlNormal">#B8B8B8</item>
+        <item name="android:colorControlActivated">#F0C674</item>
+        <item name="android:colorControlHighlight">#22F0C674</item>
+        <item name="orDialogBorder">#373737</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#000000</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogBlack</item>
+    </style>
+    <style name="OpenReaderThemeBlackCompact" parent="@style/OpenReaderThemeBlack">
+        <item name="android:alertDialogTheme">@style/OpenReaderDialogBlackCompact</item>
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogBlack" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#F0C674</item>
+        <item name="android:colorBackgroundFloating">#171717</item>
+        <item name="android:textColorPrimary">#F3F3F3</item>
+        <item name="android:textColorSecondary">#B8B8B8</item>
+        <item name="android:textColorHint">#B8B8B8</item>
+        <item name="android:colorControlNormal">#B8B8B8</item>
+        <item name="android:colorControlActivated">#F0C674</item>
+        <item name="android:colorControlHighlight">#22F0C674</item>
+        <item name="orDialogBorder">#373737</item>
+        <item name="orDialogCorner">20dp</item>
+        <item name="orDialogActionCorner">12dp</item>
+        <item name="android:colorBackground">#171717</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
+        <item name="android:backgroundDimAmount">0.60</item>
+        <item name="android:buttonBarButtonStyle">@style/OpenReaderDialogBlackAction</item>
+        <item name="android:buttonBarPositiveButtonStyle">@style/OpenReaderDialogBlackPrimary</item>
+        <item name="android:buttonBarNegativeButtonStyle">@style/OpenReaderDialogBlackAction</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/OpenReaderDialogBlackAction</item>
+    </style>
+    <style name="OpenReaderDialogBlackCompact" parent="@style/OpenReaderDialogBlack">
+        <item name="orDialogCorner">5dp</item>
+        <item name="orDialogActionCorner">5dp</item>
+    </style>
+    <style name="OpenReaderDialogBlackAction" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#F0C674</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minHeight">48dp</item>
+    </style>
+    <style name="OpenReaderDialogBlackPrimary" parent="@style/OpenReaderDialogBlackAction">
+        <item name="android:background">@drawable/dialog_primary</item>
+        <item name="android:textColor">#171717</item>
         <item name="android:paddingLeft">16dp</item>
         <item name="android:paddingRight">16dp</item>
     </style>

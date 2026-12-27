@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.29 (development preview)
+- Options > Appearance: five coordinated themes (original mint, midnight blue, dusk violet, warm paper and OLED charcoal), rounded or subtle corners, and adjustable read-along text size with a live preview and default reset. Themes include native dialogs, player, remote and reader. Appearance changes preserve the current book without restarting audio playback.
+- Remove the full filename header from Read along in portrait and landscape to maximize reading space. The sentence position remains visible.
+
 ## 2.28 (development preview)
 - Launch the phone player directly from the existing launcher component and media notification instead of forwarding through a temporary activity. Intended to fix Android installer Open after updating; existing player preferences are preserved.
 

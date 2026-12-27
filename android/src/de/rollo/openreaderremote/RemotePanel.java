@@ -17,7 +17,7 @@ final class RemotePanel {
     private final Activity host;
     final ScrollView view;
     private boolean closed;
-    private static final int BG=Color.rgb(12,19,24), PANEL=Color.rgb(26,39,47), FG=Color.rgb(236,245,243), MUTED=Color.rgb(152,176,178), ACCENT=Color.rgb(70,219,179);
+    private final AppearanceSettings appearance;private final int BG,PANEL,FG,MUTED,ACCENT,ON_ACCENT;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Handler timer=new Handler(Looper.getMainLooper());
     private TextView status,title,detail,footer;
@@ -27,13 +27,13 @@ final class RemotePanel {
     private boolean busy,resumed,pickerOpen,polling;
     private final Runnable tick=new Runnable(){ public void run(){if(resumed && !busy && !polling && !pickerOpen && !base.isEmpty()) update(false); if(resumed) timer.postDelayed(this,8000);}};
     private int dp(float x){return (int)(host.getResources().getDisplayMetrics().density*x+0.5f);}
-    private GradientDrawable box(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    private GradientDrawable box(int color,int radius){return appearance.box(host,color,radius);}
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(host);t.setText(s);t.setTextColor(color);t.setTextSize(size);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private void pad(LinearLayout v,int n){v.setPadding(dp(n),dp(n),dp(n),dp(n));}
     private void add(LinearLayout root,View view,int height,int space){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(space);root.addView(view,lp);}
-    private Button button(String label, boolean primary){Button b=new Button(host);b.setText(label);b.setAllCaps(false);b.setTextSize(17);b.setTextColor(primary?BG:FG);b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(primary?0x330c1318:0x2646dbb3),box(primary?ACCENT:PANEL,14),null));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return b;}
+    private Button button(String label, boolean primary){Button b=new Button(host);b.setText(label);b.setAllCaps(false);b.setTextSize(17);b.setTextColor(primary?ON_ACCENT:FG);b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(appearance.ripple(primary)),box(primary?ACCENT:PANEL,14),null));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return b;}
     RemotePanel(Activity host,ConnectionStore connection){
-        this.host=host;this.base=connection.base;this.pairKey=connection.pairKey;
+        this.host=host;appearance=AppearanceSettings.load(host);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;this.base=connection.base;this.pairKey=connection.pairKey;
         ScrollView scroll=new ScrollView(host);view=scroll;scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         LinearLayout root=new LinearLayout(host);root.setOrientation(1);pad(root,18);scroll.addView(root);
 

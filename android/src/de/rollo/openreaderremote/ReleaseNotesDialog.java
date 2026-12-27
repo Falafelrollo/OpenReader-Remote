@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 /** Offline release notes plus a read-only, independent bridge compatibility check. */
 final class ReleaseNotesDialog {
-    private static final int FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
+    private final int FG,MUTED,ACCENT,WARNING;
     private final Activity host;
     private final SharedPreferences prefs;
     private final ReleaseNotesHistory history;
@@ -32,7 +32,7 @@ final class ReleaseNotesDialog {
     private String versionName="";
     private long firstInstall,lastUpdate;
     ReleaseNotesDialog(Activity host){
-        this.host=host;prefs=host.getSharedPreferences("release_notes",Context.MODE_PRIVATE);
+        this.host=host;AppearancePalette palette=AppearanceSettings.load(host).palette;FG=palette.fg;MUTED=palette.muted;ACCENT=palette.accent;WARNING=palette.warning;prefs=host.getSharedPreferences("release_notes",Context.MODE_PRIVATE);
         history=new ReleaseNotesHistory(loadNotes());
         try{
             PackageInfo p=host.getPackageManager().getPackageInfo(host.getPackageName(),0);
@@ -103,7 +103,7 @@ final class ReleaseNotesDialog {
         host.runOnUiThread(()->{
             if(!closed&&!host.isFinishing()&&!host.isDestroyed()&&request==generation&&dialog==current&&current.isShowing()){
                 compatibility.setText(text);
-                compatibility.setTextColor(warning?Color.rgb(255,211,140):MUTED);
+                compatibility.setTextColor(warning?WARNING:MUTED);
             }
         });
     }

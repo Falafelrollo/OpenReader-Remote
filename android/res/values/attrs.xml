@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="orDialogCorner" format="dimension"/>
+    <attr name="orDialogActionCorner" format="dimension"/>
+    <attr name="orDialogBorder" format="color"/>
+</resources>

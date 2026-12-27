@@ -16,13 +16,13 @@ import org.json.*;
 public class PhonePlayerActivity extends Activity {
     // Keep the original activity preference file independent of the launcher class.
     private SharedPreferences playerPreferences(){return getSharedPreferences("PhonePlayerActivity",MODE_PRIVATE);}
-    private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),INSET_CONTROL=Color.rgb(42,57,67),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
+    private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private LinearLayout listeningCard;private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
-    @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
+    @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=playerPreferences().getFloat("speed",1f);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
         content=new FrameLayout(this);shell.addView(content,new LinearLayout.LayoutParams(-1,0,1));
@@ -64,6 +64,8 @@ public class PhonePlayerActivity extends Activity {
         optionsView=new ScrollView(this);optionsView.setFillViewport(true);
         settingsRoot=new LinearLayout(this);settingsRoot.setOrientation(1);settingsRoot.setPadding(dp(18),dp(16),dp(18),dp(14));optionsView.addView(settingsRoot);
         add(settingsRoot,text("Options",27,FG,true),-2,16);
+        add(settingsRoot,text("APPEARANCE",12,ACCENT,true),-2,8);
+        Button appearanceButton=button("Appearance: "+appearance.palette.label,false);add(settingsRoot,appearanceButton,50,16);appearanceButton.setOnClickListener(v->showAppearance());
         add(settingsRoot,text("CONNECTION",12,ACCENT,true),-2,8);
         connectionStatus=text("",14,MUTED,false);add(settingsRoot,connectionStatus,-2,8);
         connectionButton=button("Connection settings",false);add(settingsRoot,connectionButton,50,16);connectionButton.setOnClickListener(v->configure());
@@ -104,8 +106,22 @@ public class PhonePlayerActivity extends Activity {
         play.setOnClickListener(v->{if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
         previous.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));slower.setOnClickListener(v->rate(-0.1f));faster.setOnClickListener(v->rate(0.1f));books.setOnClickListener(v->selectBooks());chapters.setOnClickListener(v->locations(false));bookmarks.setOnClickListener(v->locations(true));
         remote=new RemotePanel(this,connection);refreshConnectionStatus();
-        showTab(api==null?2:0);if(api!=null)restoreBook();render();
-        boolean openedNotes=releaseNotes.showOnUpgrade(api);if(api==null&&!openedNotes)configure();
+        boolean refreshed=state!=null&&state.getBoolean("appearance_refresh",false);
+        if(refreshed&&state.getBoolean("appearance_ready",false)&&api!=null){doc=state.getString("appearance_doc","");name=state.getString("appearance_name","");voice=state.getString("appearance_voice","");ordinal=state.getInt("appearance_ordinal");count=state.getInt("appearance_count");pcOrdinal=state.getInt("appearance_pc");phoneResume=state.getInt("appearance_resume",-1);selectedReady=!doc.isEmpty();}
+        showTab(refreshed?2:api==null?2:0);if(api!=null&&!selectedReady)restoreBook();render();
+        boolean openedNotes=releaseNotes.showOnUpgrade(api);if(api==null&&!openedNotes&&!refreshed)configure();
+    }
+    private void showAppearance(){
+        if(busy||changingVoice){Toast.makeText(this,"Wait for the current book operation to finish.",Toast.LENGTH_SHORT).show();return;}
+        new AppearanceDialog(this,appearance,next->{
+            if(next.same(appearance))return;
+            if(busy||changingVoice){Toast.makeText(this,"Wait for the current book operation to finish.",Toast.LENGTH_SHORT).show();return;}
+            next.save(this);appearanceRefresh=true;recreate();
+        }).show();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        if(appearanceRefresh){state.putBoolean("appearance_refresh",true);state.putBoolean("appearance_ready",selectedReady);state.putString("appearance_doc",doc);state.putString("appearance_name",name);state.putString("appearance_voice",voice);state.putInt("appearance_ordinal",currentOrdinal());state.putInt("appearance_count",count);state.putInt("appearance_pc",pcOrdinal);state.putInt("appearance_resume",phoneResume);}
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);showTab(api==null?2:0);}
     private void loadApi(){
@@ -126,7 +142,7 @@ public class PhonePlayerActivity extends Activity {
                     if(isFinishing()||isDestroyed()||api!=a||request!=authorizationGeneration)return;
                     String summary="Private Tailscale connection configured";
                     if(notice.actionRequired()){
-                        connectionStatus.setTextColor(Color.rgb(255,211,140));
+                        connectionStatus.setTextColor(WARNING);
                         summary+="\n\n"+notice.warning();
                     }else if("ready".equals(notice.status))summary+="\nOpenReader authorization ready.";
                     connectionStatus.setText(summary);
@@ -139,7 +155,7 @@ public class PhonePlayerActivity extends Activity {
         View page=tab==0?playerView:tab==1?remote.view:optionsView;
         content.addView(page,new FrameLayout.LayoutParams(-1,-1));
         for(int i=0;i<tabs.length;i++){
-            boolean active=i==tab;tintButton(tabs[i],active?ACCENT:INSET_CONTROL);tabs[i].setTextColor(active?BG:FG);tabs[i].setSelected(active);
+            boolean active=i==tab;tintButton(tabs[i],active?ACCENT:INSET_CONTROL);tabs[i].setTextColor(active?ON_ACCENT:FG);tabs[i].setSelected(active);
         }
         if(remote!=null)remote.setVisible(resumed&&tab==1);if(tab==2)refreshConnectionStatus();
     }
@@ -361,16 +377,16 @@ public class PhonePlayerActivity extends Activity {
                 }
             }).setNegativeButton("Cancel",null).show();
     }
-    private int dp(float v){return (int)(getResources().getDisplayMetrics().density*v+0.5f);}private GradientDrawable box(int c){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(14));return d;}
+    private int dp(float v){return (int)(getResources().getDisplayMetrics().density*v+0.5f);}private GradientDrawable box(int c){return appearance.box(this,c,14);}
     private TextView text(String s,int size,int c,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(c);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     // Flat rounded controls retain tactile ripple feedback without framework
     // elevation casting dark outlines on the surrounding dark cards.
     private void tintButton(View b,int color){
         b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);
-        int ripple=color==ACCENT?0x330c1318:0x2646dbb3;
+        int ripple=appearance.ripple(color==ACCENT);
         b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),box(color),null));
     }
-    private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?BG:FG);return b;}
+    private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
     @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();super.onDestroy();}
@@ -493,7 +509,7 @@ public class PhonePlayerActivity extends Activity {
                 TextView item=convertView instanceof TextView?(TextView)convertView:text("",16,FG,false);
                 boolean current=position==selected;
                 item.setText(labels[position]+(current?"  \u2022  Current":""));
-                item.setTextColor(current?BG:FG);item.setTypeface(Typeface.DEFAULT,current?Typeface.BOLD:Typeface.NORMAL);
+                item.setTextColor(current?ON_ACCENT:FG);item.setTypeface(Typeface.DEFAULT,current?Typeface.BOLD:Typeface.NORMAL);
                 item.setPadding(dp(18),dp(13),dp(18),dp(13));item.setMinHeight(dp(52));item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setBackground(current?box(ACCENT):null);
                 item.setContentDescription(current?"Current chapter: "+labels[position]:labels[position]);
@@ -508,13 +524,12 @@ public class PhonePlayerActivity extends Activity {
     }
     private void openReader(){if(api==null||busy||!selectedReady||reader!=null)return;reader=new ReaderPanel();reader.show();}
     private final class ReaderPanel {
-        final Dialog dialog=new Dialog(PhonePlayerActivity.this,getApplicationInfo().theme);
+        final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
-        ListView list;TextView caption,heading;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
+        ListView list;TextView caption;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false;int current=-1,highlight=-1,loadGeneration;long retryAfter=0;
         void show(){
-            heading=text(name,20,FG,true);heading.setMaxLines(2);
             caption=text("Loading text...",14,MUTED,false);
             done=button("Back to player",false);follow=button("Following audio",true);done.setOnClickListener(v->close());follow.setOnClickListener(v->{following=!following;follow.setText(following?"Following audio":"Browse text");if(following){current=-1;retryAfter=0;update();}});
             list=new ListView(PhonePlayerActivity.this);list.setDivider(null);list.setDividerHeight(dp(4));list.setCacheColorHint(Color.TRANSPARENT);adapter=new SentenceAdapter();list.setAdapter(adapter);
@@ -527,12 +542,12 @@ public class PhonePlayerActivity extends Activity {
             playPause=button("Play",true);prev=button("Previous",false);next=button("Next",false);
             prev.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));playPause.setOnClickListener(v->{if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
             chapterNav=button("Chapters",false);marks=button("Bookmarks",false);chapterNav.setOnClickListener(v->locations(false));marks.setOnClickListener(v->showBookmarks());
-            layoutReader();dialog.setOnDismissListener(d->close());dialog.show();dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);update();
+            layoutReader();dialog.setOnDismissListener(d->close());dialog.show();dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());update();
         }
         void layoutReader(){
             if(closed||list==null)return;
             int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
-            for(View v:new View[]{heading,caption,list,done,follow,backText,nextText,prev,playPause,next,chapterNav,marks}){
+            for(View v:new View[]{caption,list,done,follow,backText,nextText,prev,playPause,next,chapterNav,marks}){
                 if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
             }
             boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
@@ -540,17 +555,17 @@ public class PhonePlayerActivity extends Activity {
             if(wide){
                 LinearLayout reading=new LinearLayout(PhonePlayerActivity.this);reading.setOrientation(1);
                 LinearLayout.LayoutParams readingParams=new LinearLayout.LayoutParams(0,-1,1);readingParams.rightMargin=dp(12);panel.addView(reading,readingParams);
-                heading.setMaxLines(1);add(reading,heading,-2,3);add(reading,caption,-2,5);reading.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+                add(reading,caption,-2,5);reading.addView(list,new LinearLayout.LayoutParams(-1,0,1));
                 ScrollView scroll=new ScrollView(PhonePlayerActivity.this);scroll.setFillViewport(false);panel.addView(scroll,new LinearLayout.LayoutParams(dp(214),-1));
                 LinearLayout rail=new LinearLayout(PhonePlayerActivity.this);rail.setOrientation(1);scroll.addView(rail);
                 add(rail,playPause,48,6);row(rail,prev,next);add(rail,follow,48,6);row(rail,backText,nextText);row(rail,chapterNav,marks);add(rail,done,48,4);
             }else{
-                heading.setMaxLines(2);add(panel,heading,-2,4);add(panel,caption,-2,8);row(panel,done,follow);
+                add(panel,caption,-2,8);row(panel,done,follow);
                 panel.addView(list,new LinearLayout.LayoutParams(-1,0,1));row(panel,backText,nextText);
                 LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next})controls.addView(b,new LinearLayout.LayoutParams(0,dp(52),1));add(panel,controls,-2,8);row(panel,chapterNav,marks);
             }
             dialog.setContentView(panel);
-            if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);dialog.getWindow().setStatusBarColor(BG);dialog.getWindow().setNavigationBarColor(BG);}
+            if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());}
             list.post(()->{if(closed)return;int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,dp(wide?24:72));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
         }
         void close(){if(closed)return;closed=true;loader.shutdownNow();if(reader==this)reader=null;if(dialog.isShowing())dialog.dismiss();}
@@ -577,8 +592,8 @@ public class PhonePlayerActivity extends Activity {
             @Override public Object getItem(int i){return contents.get(i);}
             @Override public long getItemId(int i){return indices.get(i);}
             @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
-                TextView t=recycled instanceof TextView?(TextView)recycled:text("",19,FG,false);
-                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setText(contents.get(i));t.setTextColor(hot?BG:skipped?MUTED:FG);t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(box(hot?ACCENT:PANEL));
+                TextView t=recycled instanceof TextView?(TextView)recycled:text("",appearance.readingSize,FG,false);
+                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setText(contents.get(i));t.setTextColor(hot?ON_ACCENT:skipped?MUTED:FG);t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(box(hot?ACCENT:PANEL));
                 t.setPadding(dp(12),dp(9),dp(12),dp(9));t.setLineSpacing(dp(2),1.16f);return t;
             }
         }

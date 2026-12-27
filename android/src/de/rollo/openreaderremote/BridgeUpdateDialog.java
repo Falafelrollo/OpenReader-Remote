@@ -36,9 +36,9 @@ final class BridgeUpdateDialog {
     private int dp(float v){return (int)(host.getResources().getDisplayMetrics().density*v+0.5f);}
     void show(){
         if(closed)return;
-        LinearLayout form=new LinearLayout(host);form.setOrientation(1);form.setPadding(dp(20),dp(10),dp(20),dp(10));
-        heading=new TextView(host);heading.setTextColor(Color.rgb(236,245,243));heading.setTextSize(17);heading.setText("Reading PC bridge status...");
-        description=new TextView(host);description.setTextSize(14);description.setTextColor(Color.rgb(152,176,178));description.setPadding(0,dp(9),0,dp(10));
+        AppearancePalette p=AppearanceSettings.load(host).palette;LinearLayout form=new LinearLayout(host);form.setOrientation(1);form.setPadding(dp(20),dp(10),dp(20),dp(10));
+        heading=new TextView(host);heading.setTextColor(p.fg);heading.setTextSize(17);heading.setText("Reading PC bridge status...");
+        description=new TextView(host);description.setTextSize(14);description.setTextColor(p.muted);description.setPadding(0,dp(9),0,dp(10));
         progress=new ProgressBar(host);progress.setIndeterminate(true);
         form.addView(heading);form.addView(description);form.addView(progress,new LinearLayout.LayoutParams(dp(32),dp(32)));
         dialog=new AlertDialog.Builder(host).setTitle("PC bridge updates").setView(form)

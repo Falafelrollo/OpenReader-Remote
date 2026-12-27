@@ -1,0 +1,22 @@
+package de.rollo.openreaderremote;
+public class AppearancePaletteTest {
+    private static int n;
+    private static void yes(boolean condition,String message){if(!condition)throw new AssertionError(message);n++;}
+    private static double channel(int c){double v=c/255.0;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
+    private static double luminance(int color){return 0.2126*channel((color>>16)&255)+0.7152*channel((color>>8)&255)+0.0722*channel(color&255);}
+    private static void contrast(int a,int b,String label){double x=luminance(a),y=luminance(b);yes((Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)>=4.5,label);}
+    public static void main(String[] args){
+        yes(AppearancePalette.find(null)==AppearancePalette.ALL[0],"missing theme defaults");
+        yes(AppearancePalette.find("unknown")==AppearancePalette.ALL[0],"invalid theme defaults");
+        yes(AppearancePalette.ALL[0].bg==0xFF0C1318&&AppearancePalette.ALL[0].accent==0xFF46DBB3,"original colors retained");
+        for(AppearancePalette p:AppearancePalette.ALL){
+            yes(AppearancePalette.find(p.key)==p&&AppearancePalette.ALL[AppearancePalette.index(p.key)]==p,"theme lookup");
+            contrast(p.fg,p.bg,p.key+" main text");contrast(p.fg,p.panel,p.key+" card text");contrast(p.fg,p.inset,p.key+" inset text");
+            contrast(p.muted,p.bg,p.key+" muted background");contrast(p.muted,p.panel,p.key+" muted card");
+            contrast(p.accent,p.bg,p.key+" accent background");contrast(p.accent,p.panel,p.key+" accent panel");contrast(p.onAccent,p.accent,p.key+" active text");contrast(p.warning,p.panel,p.key+" warning");
+        }
+        yes(AppearancePalette.readingSize(0)==16&&AppearancePalette.readingSize(99)==28&&AppearancePalette.readingSize(19)==19,"font clamp");
+        yes(AppearancePalette.radius(false,14)==14&&AppearancePalette.radius(true,14)==5,"corner radius");
+        System.out.println(n+" appearance palette and contrast checks passed");
+    }
+}
