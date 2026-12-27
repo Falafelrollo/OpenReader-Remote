@@ -1,0 +1,32 @@
+name: Build and attach Windows setup v1.0
+on:
+  push:
+    branches:
+      - release/windows-setup-v1.0
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: windows-2022
+    steps:
+      - name: Fetch exact audited source, build and test setup
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $source='19a01f4e0a766d11dd0cd7be782b6d2b343c5489'
+          foreach ($file in @('build_windows_setup.py','windows/SetupWizard.cs','bridge.py','phone_stream.py','update_channel.py')) {
+            $base64=gh api "repos/$env:GITHUB_REPOSITORY/contents/${file}?ref=$source" --jq .content
+            if ($LASTEXITCODE -ne 0) { throw "GitHub source download failed" }
+            $path=Join-Path (Get-Location).Path $file
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+            [IO.File]::WriteAllBytes($path,[Convert]::FromBase64String(($base64 -join '')))
+          }
+          python build_windows_setup.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Setup build or test failed" }
+          $exe='android/build/windows-setup/OpenReader-Remote-Setup.exe'
+          $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  OpenReader-Remote-Setup.exe" | Set-Content -Encoding ascii "$exe.sha256"
+          gh release upload v2.18 $exe "$exe.sha256" --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { throw "Release upload failed" }
