@@ -28,13 +28,19 @@ jobs:
         run: |
           set -euo pipefail
           adb="$ANDROID_HOME/platform-tools/adb"
-          "$ANDROID_HOME/emulator/emulator" -avd openreader-16 -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect -memory 2048 -camera-back none -camera-front none > emulator.log 2>&1 &
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -version
+          "$emulator" -accel-check
+          "$adb" start-server
+          export ANDROID_SERIAL=emulator-5554
+          "$emulator" -avd openreader-16 -port 5554 -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -memory 3072 -camera-back none -camera-front none -accel on > emulator.log 2>&1 &
           emupid=$!
-          trap 'kill "$emupid" 2>/dev/null || true' EXIT
-          timeout 300 "$adb" wait-for-device
-          for i in $(seq 1 120); do
-            if [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then break; fi
-            sleep 2
+          trap 'status=$?; echo "Emulator exit/test status: $status"; tail -n 120 emulator.log; "$adb" devices -l || true; kill "$emupid" 2>/dev/null || true; exit "$status"' EXIT
+          for i in $(seq 1 140); do
+            if ! kill -0 "$emupid" 2>/dev/null; then echo 'Emulator exited before boot'; exit 1; fi
+            if [ "$(timeout 5 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
+            if [ "$((i % 15))" = 0 ]; then "$adb" devices -l; tail -n 5 emulator.log; fi
+            sleep 3
           done
           test "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1
           test "$("$adb" shell getprop ro.build.version.sdk | tr -d '\r')" = 36
