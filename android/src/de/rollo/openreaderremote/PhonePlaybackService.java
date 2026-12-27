@@ -14,7 +14,7 @@ import java.util.TreeMap;
 import org.json.*;
 
 public class PhonePlaybackService extends Service {
-    static final String START="start",PLAY="play",PAUSE="pause",STOP="stop",RELEASE_VOICE="release-voice",NEXT="next",PREVIOUS="previous",SEEK="seek",SPEED="speed",BOOST="boost";
+    static final String START="start",PLAY="play",PAUSE="pause",STOP="stop",RELEASE_VOICE="release-voice",PREPARE_UPDATE="prepare-update",NEXT="next",PREVIOUS="previous",SEEK="seek",SPEED="speed",BOOST="boost";
     static final String AUDIO_PREFS="phone_audio",BOOST_DB="boost_db";static final int DEFAULT_BOOST_DB=12, MAX_BOOST_DB=18;
     static final String CHANNEL="openreader_phone_audio";static final int NOTIFY=731;
     static volatile Snapshot snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);
@@ -147,6 +147,7 @@ public class PhonePlaybackService extends Service {
     @Override public void onCreate(){super.onCreate();skipStore=new SkipRuleStore(this);skipRules=skipStore.active();skipStore.prefs.registerOnSharedPreferenceChangeListener(skipChanged);diagnostic("Playback service created");audio=(AudioManager)getSystemService(AUDIO_SERVICE);focusRequest=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(focus,main).build();NotificationManager n=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);n.createNotificationChannel(new NotificationChannel(CHANNEL,"OpenReader phone playback",NotificationManager.IMPORTANCE_LOW));registerReceiver(noisy,new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));session=new MediaSession(this,"OpenReader phone");session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS|MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);session.setCallback(new MediaSession.Callback(){public void onPlay(){resumeSession();}public void onPause(){pauseSession();}public void onSkipToNext(){skip(1);}public void onSkipToPrevious(){skip(-1);}public void onStop(){stopAll();}});session.setActive(true);main.post(tick);}
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){if(i==null)return START_NOT_STICKY;String action=i.getAction();
+        if(PREPARE_UPDATE.equals(action)){prepareForUpdate(i.getLongExtra("targetVersion",0),i.getParcelableExtra("result"));return START_NOT_STICKY;}
         if(RELEASE_VOICE.equals(action)){releaseForVoice(i.getStringExtra("request"),i.getStringExtra("doc"));return START_NOT_STICKY;}
         if(releasingVoice)return START_NOT_STICKY;
         if(START.equals(action)){
@@ -176,7 +177,7 @@ public class PhonePlaybackService extends Service {
     private void begin(int target){if(api==null||doc.isEmpty())return;resumeGate.cancel();diagnostic("Start playback session");nextLoadAt=0;watchedPlayer=null;main.removeCallbacks(expirePause);pausedPlayer=false;savingPause=false;resumeWhenSaved=false;final int generation=++run;final PhoneApi a=api;final String id=doc;final String old=token;token="";releasePlayer();audioSessionId=audio.generateAudioSessionId();active=true;ticking=false;reconnecting=true;retryConnectAt=0;ordinal=Math.max(0,Math.min(count>0?count-1:Integer.MAX_VALUE,target));status="Preparing PC audio...";publish();ensureForeground();
         if(requestFocus()!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){fail(generation,"Could not obtain audio focus");return;}
         final int start=ordinal;
-        network.submit(()->{try{if(!old.isEmpty())safeStop(a,old);JSONObject r=a.post("/v1/phone/start",PhoneApi.data("documentId",id,"ordinal",start));String t=r.getString("token");if(!t.matches("[A-Za-z0-9_-]{32}"))throw new Exception("Invalid phone session");int o=r.getInt("ordinal"),c=r.getInt("count");main.post(()->{if(generation!=run||!active){network.submit(()->safeStop(a,t));return;}reconnecting=false;token=t;ordinal=o;count=c;lastTick=0;pumpAudio(SystemClock.elapsedRealtime());});}catch(Exception e){main.post(()->fail(generation,message(e)));}});
+        network.submit(()->{try{if(!old.isEmpty())safeStop(a,old);JSONObject r=a.post("/v1/phone/start",PhoneApi.data("documentId",id,"ordinal",start));String t=r.getString("token");if(!t.matches("[A-Za-z0-9_-]{32}"))throw new Exception("Invalid phone session");int o=r.getInt("ordinal"),c=r.getInt("count");main.post(()->{if(generation!=run||!active){network.submit(()->safeStop(a,t));return;}reconnecting=false;token=t;ordinal=o;count=c;lastTick=0;UpdateCheckpointStore.clearMatching(this,a.base,id);pumpAudio(SystemClock.elapsedRealtime());});}catch(Exception e){main.post(()->fail(generation,message(e)));}});
     }
     // Auto-skip is decided on the service thread before the decoder starts,
     // independently of whether the reader UI is open. Missing text is fail-open.
@@ -341,6 +342,16 @@ public class PhonePlaybackService extends Service {
     private void fail(int g,String why){if(g!=run)return;resumeGate.cancel();diagnostic("Playback failed; player="+(player!=null)+" loading="+(loading>=0));if(pausedPlayer){saveAndClose();return;}main.removeCallbacks(expirePause);pausedPlayer=false;savingPause=false;resumeWhenSaved=false;reconnecting=false;String t=token;PhoneApi a=api;final int n=ordinal;++run;token="";active=false;ticking=false;releasePlayer();abandonFocus();status=why;publish();if(a!=null&&!t.isEmpty())network.submit(()->{saveSegment(a,t,n);safeStop(a,t);});}
     private void saveSegment(PhoneApi a,String t,int n){try{a.post("/v1/phone/segment-tick",PhoneApi.data("token",t,"ordinal",n));}catch(Exception ignored){}}
     private void safeStop(PhoneApi a,String t){try{a.post("/v1/phone/stop",PhoneApi.data("token",t));}catch(Exception ignored){}}
+    private void prepareForUpdate(long target,ResultReceiver result){
+        if(result==null)return;
+        if(target<1||target>2100000000||releasingVoice){result.send(0,null);return;}
+        if(doc.isEmpty()){result.send(1,null);return;}
+        // Persist locally before stopping so even an offline PC or immediate APK
+        // replacement cannot lose the audible sentence. Server closure is best effort.
+        if(api==null||!UpdateCheckpointStore.save(this,target,api.base,doc,ordinal)){result.send(0,null);return;}
+        if(active||pausedPlayer||!token.isEmpty())saveAndClose();else pauseSession();
+        diagnostic("Playback paused for verified app update");result.send(1,null);
+    }
     private void pauseSession(){pauseSession(false);}
     private void pauseSession(boolean keepFocus){
         if(!keepFocus){boolean waiting=resumeGate.cancel();resumeWhenSaved=false;if(waiting&&!active){abandonFocus();status="Paused";publish();}}
@@ -411,6 +422,7 @@ public class PhonePlaybackService extends Service {
     }
     private void seek(int target){
         if(releasingVoice)return;
+        if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);
         if(count>0)target=Math.max(0,Math.min(count-1,target));
         if(active){
             if(lookahead.canSeekForward(ordinal,target,readyOrdinal,loading,preparingOrdinal,count)){
@@ -423,7 +435,7 @@ public class PhonePlaybackService extends Service {
         ++run;savingPause=false;resumeWhenSaved=false;ordinal=target;status="Paused";publish();
     }
     private void skip(int direction){if(!doc.isEmpty())seek(ordinal+direction);}
-    private void stopAll(){if(releasingVoice)return;resetSkipWindow();if(active||pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();++run;savingPause=false;resumeWhenSaved=false;doc="";title="";status="Idle";active=false;playing=false;publish();stopForeground(true);foreground=false;stopSelf();}
+    private void stopAll(){if(releasingVoice)return;if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);resetSkipWindow();if(active||pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();++run;savingPause=false;resumeWhenSaved=false;doc="";title="";status="Idle";active=false;playing=false;publish();stopForeground(true);foreground=false;stopSelf();}
     /**
      * Release playback before a confirmed per-document voice edit. Old decoded
      * audio is dropped, the exact sentence is saved, and the activity waits

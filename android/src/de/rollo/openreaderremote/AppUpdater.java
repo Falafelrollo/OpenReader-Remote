@@ -5,6 +5,10 @@ import android.content.*;
 import android.content.pm.*;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ResultReceiver;
 import android.provider.Settings;
 import android.widget.Button;
 import android.widget.Toast;
@@ -22,7 +26,7 @@ final class AppUpdater {
     private final Activity host;
     private final Button button;
     private Release latest,verified;
-    private boolean running;
+    private boolean running;private int installGeneration;
     private static final class Release {
         final long code,size;final String name,digest,commit;
         Release(JSONObject j)throws Exception{
@@ -52,7 +56,7 @@ final class AppUpdater {
     private void click(){if(running)return;if(verified!=null){install(verified);return;}if(latest!=null){promptDownload(latest);return;}check(true);}
     private void promptDownload(Release r){
         if(!alive())return;
-        new AlertDialog.Builder(host).setTitle("Update to "+r.name).setMessage("Download the signed update from GitHub Releases? Installing will close the player; your connection settings and bookmarks stay.")
+        new AlertDialog.Builder(host).setTitle("Update to "+r.name).setMessage("Download the signed update from GitHub Releases? Playback continues during the download, then pauses and saves your sentence before installation. Your connection settings and bookmarks stay.")
             .setPositiveButton("Download",(d,w)->download(r)).setNegativeButton("Cancel",null).show();
     }
     private void download(Release r){
@@ -90,9 +94,26 @@ final class AppUpdater {
             new AlertDialog.Builder(host).setTitle("Allow app updates").setMessage("Android requires permission for OpenReader Remote to install a downloaded update. Enable Allow from this source, return, then tap Install update.")
                 .setPositiveButton("Open settings",(d,w)->{try{host.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+host.getPackageName())));}catch(Exception e){toast("Open Android settings and allow installs from this app.");}}).setNegativeButton("Cancel",null).show();return;
         }
-        if(PhonePlaybackService.snapshot.active){
-            new AlertDialog.Builder(host).setTitle("Pause playback first").setMessage("Pause your audiobook, then tap Install update. This prevents losing your current sentence.").setPositiveButton("OK",null).show();return;
-        }
+        try{
+            File f=UpdateFileProvider.file(host,r.digest);verify(f,r);
+            if(PhonePlaybackService.snapshot.doc.isEmpty()){launchInstaller(r);return;}
+            // The service saves the actual audible sentence before acknowledging.
+            // Never interrupt playback for a failed or unverified download.
+            final int operation=++installGeneration;running=true;button.setEnabled(false);button.setText("Saving listening position...");
+            Handler ui=new Handler(Looper.getMainLooper());
+            ResultReceiver receiver=new ResultReceiver(ui){@Override protected void onReceiveResult(int result,Bundle data){
+                if(operation!=installGeneration)return;++installGeneration;running=false;label();
+                if(!alive())return;
+                if(result!=1||PhonePlaybackService.snapshot.active||PhonePlaybackService.snapshot.interrupted){toast("Could not save listening position. Tap Install update to retry.");return;}
+                launchInstaller(r);
+            }};
+            Intent pause=new Intent(host,PhonePlaybackService.class).setAction(PhonePlaybackService.PREPARE_UPDATE).putExtra("targetVersion",r.code).putExtra("result",receiver);
+            host.startService(pause);
+            ui.postDelayed(()->{if(operation==installGeneration){++installGeneration;running=false;label();toast("Playback is still preparing for the update. Tap Install update to retry.");}},10000);
+        }catch(Exception e){++installGeneration;running=false;label();toast("Update could not be opened by Android installer.");}
+    }
+    private void launchInstaller(Release r){
+        if(!alive())return;
         try{
             File f=UpdateFileProvider.file(host,r.digest);verify(f,r);
             Intent i=new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateFileProvider.uri(r.digest),UpdateFileProvider.MIME).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

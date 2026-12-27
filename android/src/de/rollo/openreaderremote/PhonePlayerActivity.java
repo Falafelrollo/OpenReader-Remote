@@ -116,7 +116,7 @@ public class PhonePlayerActivity extends Activity {
         new AppearanceDialog(this,appearance,next->{
             if(next.same(appearance))return;
             if(busy||changingVoice){Toast.makeText(this,"Wait for the current book operation to finish.",Toast.LENGTH_SHORT).show();return;}
-            next.save(this);appearanceRefresh=true;recreate();
+            next.save(this);if(next.sameVisual(appearance)){appearance=next;appearance.brightness(getWindow());return;}appearanceRefresh=true;recreate();
         }).show();
     }
     @Override protected void onSaveInstanceState(Bundle state){
@@ -414,6 +414,7 @@ public class PhonePlayerActivity extends Activity {
     private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;task("Preparing book...",()->{
         JSONObject r=api.post("/v1/phone/prepare",PhoneApi.data("documentId",id));
         int size=r.getInt("count"),pc=r.optInt("ordinal",0),saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
+        int updateResume=UpdateCheckpointStore.position(this,api.base,id,size);if(updateResume>=0){saved=updateResume;r.put("phoneResume",saved);}
         ArrayList<ChapterStart.Entry> starts=new ArrayList<>();
         if(!ChapterStart.valid(saved,size)){
             try{
@@ -427,7 +428,7 @@ public class PhonePlayerActivity extends Activity {
     },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
     private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed);startForegroundService(i);status.setText("Connecting to PC audio...");}
-    private void selectPosition(int n){ordinal=Math.max(0,Math.min(count-1,n));if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
+    private void selectPosition(int n){if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);ordinal=Math.max(0,Math.min(count-1,n));if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
     private void skip(int n){if(same())send(n<0?PhonePlaybackService.PREVIOUS:PhonePlaybackService.NEXT);else selectPosition(ordinal+n);}
     private static String boostText(int db){return db==0?"Volume boost: off":"Volume boost: +"+db+" dB";}
     private void rate(float d){speed=Math.max(0.5f,Math.min(3f,Math.round((speed+d)*10f)/10f));playerPreferences().edit().putFloat("speed",speed).apply();if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SPEED).putExtra("speed",speed));else render();}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.30 (development preview)
+- Options > Appearance now includes an app-only brightness slider (1–100%) with live preview and System default. Brightness applies to the app and Read along without changing Android system brightness or restarting playback.
+- Keep playing while an app update downloads. After verification, save the actual listening sentence locally, pause playback and open the installer automatically. The checkpoint is scoped to the updated app version, paired PC and book.
+
 ## 2.29 (development preview)
 - Options > Appearance: five coordinated themes (original mint, midnight blue, dusk violet, warm paper and OLED charcoal), rounded or subtle corners, and adjustable read-along text size with a live preview and default reset. Themes include native dialogs, player, remote and reader. Appearance changes preserve the current book without restarting audio playback.
 - Remove the full filename header from Read along in portrait and landscape to maximize reading space. The sentence position remains visible.
