@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 namespace OpenReaderRemote {
 static partial class Setup {
-    const string Version="2.1", BridgeVersion="2.23", ExeName="OpenReader-Remote-Setup.exe";
+    const string Version="2.2", BridgeVersion="2.23", ExeName="OpenReader-Remote-Setup.exe";
     const int BridgeCode=27, MinimumBridgeCode=26;
     static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
     static string ProgramDir { get { return CurrentProgramDir(); } }
@@ -218,7 +218,7 @@ static partial class Setup {
             root.Controls.Add(title,0,0);
             root.Controls.Add(Row("1  Install bridge files", "Includes Python. No system Python or admin install.", Make("Install / check",()=>{Install();Append("Bridge files installed. Existing credentials and playback were not changed.");Check();RequestAuthorizationCheck();}),ButtonUrl("OpenReader", "https://github.com/richardr1126/openreader/releases/latest"),ButtonUrl("Tailscale", "https://tailscale.com/download/windows")),0,1);
             root.Controls.Add(Row("2  Authorize OpenReader", "Open Desktop, select Kokoro, then approve in your browser.",Make("Authorize",()=>AuthorizeBridge(false))),0,2);
-            root.Controls.Add(Row("3  Start the bridge", "Runs in the background. Existing bridges are not replaced.",Make("Start bridge",()=>{Append(StartBridge());RequestAuthorizationCheck();}),Make("Stop managed bridge",()=>Append(StopBridge()))),0,3);
+            root.Controls.Add(Row("3  Start the bridge", "Runs in the background. An older wizard bridge can be migrated safely.",Make("Start bridge",()=>StartOrMigrate()),Make("Stop managed bridge",()=>Append(StopBridge()))),0,3);
             root.Controls.Add(Row("4  Enable private connection", "Uses only Tailscale Serve. Administrator approval may appear.",Make("Private connection",()=>{if(!IsBridge())throw new InvalidOperationException("Start the bridge first.");var psi=new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--private-serve"){UseShellExecute=true,Verb="runas"};using(var p=Process.Start(psi)){p.WaitForExit();if(p.ExitCode!=0)throw new InvalidOperationException("Private connection was not completed. Retry after the issue is resolved.");}Append("Private address verified in the setup dialog.");})),0,4);
             var copy=Make("Copy key",()=>{Require();var r=Bridge(ProgramDir,"pair",10);var match=Regex.Match(r.Out,@"Pairing key \(keep private\): ([A-Za-z0-9_-]{32,128})");if(r.Code!=0||!match.Success)throw new InvalidOperationException("Could not create or read the pairing key.");Ui(()=>{pairing.Text=match.Groups[1].Value;Clipboard.SetText(pairing.Text);status.Text="Pairing key copied. Keep it private.";});});
             var reveal=new Button{Text="Show / hide",Width=96,Height=30};reveal.Click+=(s,e)=>pairing.UseSystemPasswordChar=!pairing.UseSystemPasswordChar;
@@ -231,7 +231,7 @@ static partial class Setup {
             root.Controls.Add(managerStatus,0,8);root.Controls.Add(log,0,9);Controls.Add(root);
             var menu=new ContextMenuStrip();
             menu.Items.Add("Open manager",null,(a,b)=>RestoreWindow());
-            menu.Items.Add("Start bridge",null,(a,b)=>RunAction(()=>{Append(StartBridge());RequestAuthorizationCheck();}));
+            menu.Items.Add("Start bridge",null,(a,b)=>RunAction(()=>StartOrMigrate()));
             menu.Items.Add("Stop managed bridge",null,(a,b)=>RunAction(()=>Append(StopBridge())));
             menu.Items.Add("Check for bridge update",null,(a,b)=>RunAction(()=>CheckUpdate()));
             menu.Items.Add("Install checked version",null,(a,b)=>RunAction(()=>LocalUpdate()));
@@ -249,6 +249,27 @@ static partial class Setup {
         void Ui(Action a){if(IsDisposed)return; if(InvokeRequired)BeginInvoke(a);else a();}
         void Append(string s){Ui(()=>{log.AppendText(s+Environment.NewLine);});}
         void Require(){if(!Installed(ProgramDir))throw new InvalidOperationException("Complete step 1 first.");}
+        void StartOrMigrate(){
+            Require();
+            int pid;long started;
+            if(!Managed(ProgramDir)&&TryLegacyIdentity(out pid,out started)){
+                bool agreed=false;
+                Invoke((Action)(()=>agreed=ShowLegacyMigrationPrompt()));
+                if(!agreed){Append("Migration cancelled; the older bridge is still running.");return;}
+                Append("Waiting for the previous bridge's phone playback checkpoint to become idle...");
+                Append(MigrateLegacyBridge(pid,started));
+            }else Append(StartBridge());
+            RequestAuthorizationCheck();
+        }
+        bool ShowLegacyMigrationPrompt(){
+            using(var dialog=new Form{Text="Migrate previous OpenReader Remote bridge",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(570,244),Font=new Font("Segoe UI",10),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=!Visible}){
+                var text=new Label{Text="The older setup wizard's verified bridge is already running.\n\nPause playback on your phone before continuing. The manager will wait for saved playback activity to become idle, stop only that older bridge and start the new version. Your pairing key, Tailscale address, authorization and reading positions stay the same.",Left=18,Top=15,Width=534,Height=138};
+                var confirm=new Button{Text="Migrate now (I paused)",Left=210,Top=186,Width=198,Height=38,DialogResult=DialogResult.Yes};
+                var cancel=new Button{Text="Cancel",Left=426,Top=186,Width=126,Height=38,DialogResult=DialogResult.No};
+                dialog.Controls.AddRange(new Control[]{text,confirm,cancel});dialog.AcceptButton=cancel;dialog.CancelButton=cancel;
+                return (Visible?dialog.ShowDialog(this):dialog.ShowDialog())==DialogResult.Yes;
+            }
+        }
         void RequestAuthorizationCheck(){Ui(()=>authorizationCheckPending=true);}
         void AuthorizeBridge(bool alreadyAgreed){
             Require();

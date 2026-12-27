@@ -20,11 +20,11 @@ A native Android companion for OpenReader Desktop on Windows. Listen on your pho
 
 ## Getting started
 
-Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.23/OpenReader-Remote-Setup.exe). It bundles Python, guides authorization and private Tailscale Serve, and stays available in the Windows system tray for managing the PC bridge. The unsigned installer may prompt Windows SmartScreen; verify its source and checksum. Manual source setup remains available below.
+Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/windows-manager-v2.2/OpenReader-Remote-Setup.exe). It bundles Python, guides authorization and private Tailscale Serve, and stays available in the Windows system tray for managing the PC bridge. Manager 2.2 can migrate a verified older wizard installation after you confirm and pause playback. The unsigned installer may prompt Windows SmartScreen; verify its source and checksum. Manual source setup remains available below.
 
 1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
 2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
-3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.23/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
+3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/windows-manager-v2.2/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
 4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and open the **Player** tab.
 
 See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.

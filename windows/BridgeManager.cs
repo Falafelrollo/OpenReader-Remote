@@ -221,6 +221,130 @@ static partial class Setup {
             }finally{if(held)mutex.ReleaseMutex();}
         }
     }
+    // Legacy migration is available only for the known v2.18 wizard installation.
+    // The old wizard wrote its exact pid and start time to this directory. Do not
+    // adopt arbitrary Python processes, other ports or a manually started bridge.
+    static string LegacyDir{get{return Path.Combine(InstallRoot,"bridge-2.18");}}
+    static bool LegacyInstalled(string dir){
+        return Installed(dir)&&File.ReadAllText(Path.Combine(dir,"installed.txt")).Trim()=="2.18";
+    }
+    static bool LegacyOwnedListener(string dir,int listener,out int pid,out long started){
+        pid=0;started=0;
+        if(!LegacyInstalled(dir)||listener<=0)return false;
+        using(var p=OwnedBridge(dir)){
+            if(p==null||p.Id!=listener)return false;
+            pid=p.Id;started=p.StartTime.ToUniversalTime().Ticks;return true;
+        }
+    }
+    static bool LegacyAuthenticated(){
+        try{
+            if(!IsBridge())return false;
+            // The old wizard exposes this authenticated, upstream-independent endpoint.
+            var result=BridgeRequest("/v1/update",null);
+            return result.ContainsKey("available")&&Get(result,"available") is bool;
+        }catch{return false;}
+    }
+    static bool TryLegacyIdentity(out int pid,out long started){
+        pid=0;started=0;
+        try{
+            if(!LegacyOwnedListener(LegacyDir,ListenerPid(),out pid,out started))return false;
+            return LegacyAuthenticated()&&SameManaged(LegacyDir,pid,started);
+        }catch{return false;}
+    }
+    static bool SameLegacy(int pid,long started){
+        int found;long stamp;
+        return TryLegacyIdentity(out found,out stamp)&&found==pid&&stamp==started;
+    }
+    static bool LegacyCheckpointIdle(Dictionary<string,object> records,double now){
+        // Only consider checkpoint timestamps, never display titles or document IDs.
+        // Old bridges cannot expose a maintenance lock, so the confirm-and-wait
+        // flow is conservative and does not claim to prove remote phone inactivity.
+        double latest=0;
+        foreach(var entry in records){
+            var record=entry.Value as Dictionary<string,object>;
+            if(record==null)return false;
+            object updated=Get(record,"updated");
+            if(!(updated is int)&&!(updated is long)&&!(updated is decimal)&&!(updated is double))return false;
+            double stamp=Convert.ToDouble(updated,System.Globalization.CultureInfo.InvariantCulture);
+            if(Double.IsNaN(stamp)||Double.IsInfinity(stamp)||stamp>now+5||stamp<0)return false;
+            latest=Math.Max(latest,stamp);
+        }
+        return now-latest>=25;
+    }
+    static bool LegacyPlaybackIdle(){
+        string file=Path.Combine(Local,"OpenReaderRemote","phone_positions.json");
+        try{return !File.Exists(file)||LegacyCheckpointIdle(ReadObject(file,8*1024*1024),Now());}
+        catch{return false;}
+    }
+    static void RestoreLegacyBridge(string dir){
+        if(!LegacyInstalled(dir)||PortOpen()||ListenerPid()!=0)throw new InvalidOperationException("The legacy bridge could not be restored safely.");
+        var psi=new ProcessStartInfo(Python(dir),"-B -X utf8 "+Quote(Script(dir))+" serve"){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true};
+        using(var p=Process.Start(psi)){
+            bool verified=false;
+            try{
+                var deadline=DateTime.UtcNow.AddSeconds(15);
+                while(DateTime.UtcNow<deadline&&!p.HasExited){
+                    if(ListenerPid()==p.Id&&LegacyAuthenticated()){
+                        AtomicWrite(PidFile(dir),p.Id+"|"+p.StartTime.ToUniversalTime().Ticks);verified=true;return;
+                    }
+                    Thread.Sleep(150);
+                }
+                throw new InvalidOperationException("The previous bridge did not restart.");
+            }finally{if(!verified)try{if(!p.HasExited){p.Kill();p.WaitForExit(5000);}}catch{}}
+        }
+    }
+    static bool LegacyStartupEnabled(){
+        try{
+            using(var registry=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")){
+                return registry!=null&&String.Equals(registry.GetValue("OpenReaderRemoteBridge") as string,Quote(Path.Combine(LegacyDir,ExeName))+" --start-bridge",StringComparison.OrdinalIgnoreCase);
+            }
+        }catch{return false;}
+    }
+    static string MigrateLegacyBridge(int pid,long started){
+        string target=ProgramDir,old=LegacyDir;
+        if(!Installed(target)||!SameLegacy(pid,started))throw new InvalidOperationException("The older verified bridge is no longer present. Nothing was stopped.");
+        // Wait at least 22s from the confirmation so the phone can park its
+        // paused stream, then check the last saved heartbeat is older than 25s.
+        // If playback remains active, cancel rather than force the transition.
+        DateTime earliest=DateTime.UtcNow.AddSeconds(22),deadline=DateTime.UtcNow.AddSeconds(90);
+        for(;;){
+            if(!SameLegacy(pid,started))throw new InvalidOperationException("The previous bridge changed. Nothing was stopped.");
+            if(DateTime.UtcNow>=earliest&&LegacyPlaybackIdle())break;
+            if(DateTime.UtcNow>=deadline)return "Migration cancelled: recent phone playback activity was still detected. Pause or stop phone playback and retry.";
+            Thread.Sleep(1500);
+        }
+        using(var mutex=new Mutex(false,@"Local\OpenReaderRemoteSetupStart")){
+            bool held=false,stopped=false,startedNew=false;
+            try{
+                try{held=mutex.WaitOne(2500);}catch(AbandonedMutexException){held=true;}
+                if(!held)throw new InvalidOperationException("Another setup is starting a bridge; retry.");
+                if(!SameLegacy(pid,started)||!LegacyPlaybackIdle())throw new InvalidOperationException("Previous bridge or playback activity changed; no process was stopped.");
+                bool oldStartup=LegacyStartupEnabled();
+                // Recheck identity immediately before stopping, while the shared
+                // legacy-wizard start mutex prevents another wizard starting over it.
+                using(var p=OwnedBridge(old)){
+                    if(p==null||p.Id!=pid||p.StartTime.ToUniversalTime().Ticks!=started||ListenerPid()!=pid)throw new InvalidOperationException("The previous bridge changed. Nothing was stopped.");
+                    p.Kill();
+                    if(!p.WaitForExit(5000))throw new InvalidOperationException("The previous bridge did not stop.");
+                }
+                stopped=true;
+                var result=StartOwned(target);
+                if(!Managed(target)||!Health(target))throw new InvalidOperationException("The new manager bridge did not become healthy.");
+                startedNew=true;TryUnlock();
+                // Preserve an existing legacy startup preference, but never enable
+                // new startup behavior or replace unrelated registry entries.
+                if(oldStartup)try{Startup(true);}catch{}
+                return "Migration complete. "+result+" Pairing and reading positions preserved.";
+            }catch{
+                if(stopped&&!startedNew&&!PortOpen()&&ListenerPid()==0){
+                    try{RestoreLegacyBridge(old);}
+                    catch{throw new InvalidOperationException("Migration failed and the previous bridge needs to be started from its old wizard.");}
+                    throw new InvalidOperationException("New bridge failed to start; the previous wizard bridge was restored.");
+                }
+                throw;
+            }finally{if(held)mutex.ReleaseMutex();}
+        }
+    }
     static void StopOwned(string dir){
         using(var p=OwnedBridge(dir)){
             if(p==null||ListenerPid()!=p.Id)throw new InvalidOperationException("The managed listener changed; no process was stopped.");
@@ -570,6 +694,18 @@ static partial class Setup {
             if(legacy.Status!="upgrade_required"||!legacy.PlaybackAuthorized||AuthorizationSignature(legacy)!=AuthorizationSignature(voiceAuth))return false;
             File.WriteAllText(grant,EncodeJSON(new{access_token="fixture",scope=String.Join(" ",RequiredScopes)}));
             if(LegacyAuthorization(grant).Status!="ready")return false;
+            var idleRecords=Parse("{\"doc\":{\"updated\":100}}");
+            if(!LegacyCheckpointIdle(idleRecords,125)||LegacyCheckpointIdle(idleRecords,106)||LegacyCheckpointIdle(Parse("{\"doc\":{\"updated\":\"invalid\"}}"),125))return false;
+            if(!LegacyCheckpointIdle(Parse("{}"),125))return false;
+            string legacyFixture=Path.Combine(root,"legacy-fixture");
+            Directory.CreateDirectory(Path.Combine(legacyFixture,"python"));
+            File.WriteAllText(Python(legacyFixture),"fixture");
+            foreach(string module in ModuleNames)File.WriteAllText(Path.Combine(legacyFixture,module),"# fixture");
+            File.WriteAllText(Path.Combine(legacyFixture,"installed.txt"),"2.18");
+            int legacyPid;long legacyStamp;
+            if(LegacyOwnedListener(legacyFixture,0,out legacyPid,out legacyStamp)||LegacyOwnedListener(legacyFixture,Process.GetCurrentProcess().Id,out legacyPid,out legacyStamp))return false;
+            File.WriteAllText(PidFile(legacyFixture),Process.GetCurrentProcess().Id+"|"+Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks);
+            if(LegacyOwnedListener(legacyFixture,Process.GetCurrentProcess().Id,out legacyPid,out legacyStamp))return false; // wrong executable even with matching PID and timestamp
             if(ReleaseKey().Modulus.Length<256)return false;
             var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);
             listener.Start();

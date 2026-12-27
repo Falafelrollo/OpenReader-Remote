@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.23 (development preview)
+- Windows manager 2.2 (separate manager-only release): Start bridge offers a confirmed migration from the verified old v2.18 wizard after phone playback becomes idle, rather than asking users to stop it manually. Unrecognized listeners are never stopped.
 - Fix a possible playback stall: the PC bridge now reads exactly the audio frames of the requested sentence rather than waiting for bytes from the next sentence. Validated with synthetic boundary tests and newly generated local Kokoro audio.
 - The Windows manager offers a permission-aware authorization popup on startup and after bridge updates only when a required grant is missing. Authorize now opens the explicit OpenReader consent page; Later preserves existing playback and suppresses repeated prompts for the same missing permissions.
 - Android What's New, Changelog and Options show authorization warnings when needed. The manager upgrade itself leaves the running bridge untouched.
