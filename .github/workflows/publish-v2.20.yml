@@ -1,0 +1,21 @@
+name: Publish signed Android v2.20
+on:
+  push:
+    branches:
+      - release/v2.20
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/a35f538cddfef6d9c984f205d9e6c16fd97cd39d" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '325ed93bee909b37d208717ee1f4373403f6a2a7e90f1348dc4ca682e00ba573  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==24 and m["versionName"]=="2.20" and m["commit"]=="c1802ce6161b68f1494d2b03da5577e618868694" and m["sha256"]=="325ed93bee909b37d208717ee1f4373403f6a2a7e90f1348dc4ca682e00ba573" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.20 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "c1802ce6161b68f1494d2b03da5577e618868694" --title "OpenReader Remote v2.20 (development preview)" --notes "Phone-first Player, Desktop Remote and Options tabs. Compact playback controls, separate settings, diagnostics and updates. Existing pairing and bookmarks retained. Build and regression tests passed; layout and playback require device testing." --latest
