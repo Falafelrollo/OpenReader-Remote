@@ -1,0 +1,21 @@
+name: Publish signed Android v2.28
+on:
+  push:
+    branches:
+      - release/v2.28
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/a01c74c5a77755e83031cf98de04c4645b00e0a2" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '05e1ac6ce363b9cf767e048057e70526b8c0e541f48f4397472f4a0e92e2b774  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==32 and m["versionName"]=="2.28" and m["commit"]=="bc80393388976d423b3e8fb224756449dc039bf1" and m["sha256"]=="05e1ac6ce363b9cf767e048057e70526b8c0e541f48f4397472f4a0e92e2b774" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.28 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "bc80393388976d423b3e8fb224756449dc039bf1" --title "OpenReader Remote v2.28 (development preview)" --notes "The existing launcher opens the player directly instead of forwarding through a temporary activity. Intended to address the installer Open button after updates. Existing settings remain; no PC update required." --latest
