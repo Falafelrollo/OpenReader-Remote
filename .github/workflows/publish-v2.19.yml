@@ -1,0 +1,21 @@
+name: Publish signed Android v2.19
+on:
+  push:
+    branches:
+      - release/v2.19
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/4625a87a62a9b1a516dcd00b598bf742f05de388" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'edbc1b0eb0867a848940923c51d73e08c6c3dc7e62d652d1430abe3190e16e6b  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==23 and m["versionName"]=="2.19" and m["commit"]=="b53cf5cb703ffd09f99ab9a72b9fc3f8a31b00d3" and m["sha256"]=="edbc1b0eb0867a848940923c51d73e08c6c3dc7e62d652d1430abe3190e16e6b" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.19 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "b53cf5cb703ffd09f99ab9a72b9fc3f8a31b00d3" --title "OpenReader Remote v2.19 (development preview)" --notes "New books start at their first actual chapter instead of intro or volume-cover pages. Existing phone positions and later PC reading positions are kept. The Windows setup EXE remains available on the v2.18 release; no bridge update or restart is required." --latest
