@@ -14,6 +14,8 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public class PhonePlayerActivity extends Activity {
+    // Keep the original activity preference file independent of the launcher alias.
+    private SharedPreferences playerPreferences(){return getSharedPreferences("PhonePlayerActivity",MODE_PRIVATE);}
     private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),INSET_CONTROL=Color.rgb(42,57,67),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
@@ -21,7 +23,7 @@ public class PhonePlayerActivity extends Activity {
     private LinearLayout listeningCard;private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
     @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
-        speed=getPreferences(MODE_PRIVATE).getFloat("speed",1f);
+        speed=playerPreferences().getFloat("speed",1f);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
         content=new FrameLayout(this);shell.addView(content,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);nav.setPadding(dp(8),dp(8),dp(8),dp(8));nav.setBackgroundColor(PANEL);
@@ -144,7 +146,7 @@ public class PhonePlayerActivity extends Activity {
     private void restoreBook(){
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
         if(!s.doc.isEmpty()){doc=s.doc;name=s.title;ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;pcOrdinal=ordinal;return;}
-        SharedPreferences p=getPreferences(MODE_PRIVATE);
+        SharedPreferences p=playerPreferences();
         String saved=base.equals(p.getString("last_base",""))?p.getString("last_doc",""):"";
         if(saved.matches("[a-f0-9]{64}")){prepare(saved,p.getString("last_title","Current book"));return;}
         task("Connecting to PC...",()->api.get("/v1/reader"),j->{
@@ -290,7 +292,7 @@ public class PhonePlayerActivity extends Activity {
             Runnable apply=()->{try{
                 boolean wasPlaying=!PhonePlaybackService.snapshot.doc.isEmpty();
                 connection.save(b,k);loadApi();if(wasPlaying)send(PhonePlaybackService.STOP);
-                getPreferences(MODE_PRIVATE).edit().remove("last_base").remove("last_doc").remove("last_title").apply();
+                playerPreferences().edit().remove("last_base").remove("last_doc").remove("last_title").apply();
                 doc="";name="";count=0;ordinal=0;phoneResume=-1;voice="";selectedReady=false;
                 remote.close();remote=new RemotePanel(this,connection);refreshConnectionStatus();dialog.dismiss();showTab(0);render();
                 if(!wasPlaying)restoreBook();
@@ -406,13 +408,13 @@ public class PhonePlayerActivity extends Activity {
             }catch(Exception ignored){/* A book with no usable chapter metadata still opens normally. */}
         }
         r.put("preferredOrdinal",ChapterStart.choose(pc,saved,size,starts));return r;
-    },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;getPreferences(MODE_PRIVATE).edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
+    },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
     private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed);startForegroundService(i);status.setText("Connecting to PC audio...");}
     private void selectPosition(int n){ordinal=Math.max(0,Math.min(count-1,n));if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
     private void skip(int n){if(same())send(n<0?PhonePlaybackService.PREVIOUS:PhonePlaybackService.NEXT);else selectPosition(ordinal+n);}
     private static String boostText(int db){return db==0?"Volume boost: off":"Volume boost: +"+db+" dB";}
-    private void rate(float d){speed=Math.max(0.5f,Math.min(3f,Math.round((speed+d)*10f)/10f));getPreferences(MODE_PRIVATE).edit().putFloat("speed",speed).apply();if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SPEED).putExtra("speed",speed));else render();}
+    private void rate(float d){speed=Math.max(0.5f,Math.min(3f,Math.round((speed+d)*10f)/10f));playerPreferences().edit().putFloat("speed",speed).apply();if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SPEED).putExtra("speed",speed));else render();}
     private void selectBooks(){task("Loading library...",()->api.get("/v1/books"),j->{JSONArray a=j.optJSONArray("data");if(a==null||a.length()==0)throw new Exception("No books");String[] names=new String[a.length()];for(int i=0;i<names.length;i++)names[i]=a.getJSONObject(i).optString("name","Untitled");new AlertDialog.Builder(this).setTitle("Choose a book").setItems(names,(d,i)->{String id=a.optJSONObject(i).optString("id");if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);prepare(id,names[i]);}).setNegativeButton("Cancel",null).show();});}
     private int currentOrdinal(){return same()?PhonePlaybackService.snapshot.ordinal:ordinal;}
     private JSONArray localBookmarks(String id){try{return new JSONArray(getSharedPreferences("phone_bookmarks",MODE_PRIVATE).getString(id,"[]"));}catch(Exception e){return new JSONArray();}}

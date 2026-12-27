@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.28 (development preview)
+- Launch the phone player directly from the existing launcher component and media notification instead of forwarding through a temporary activity. Intended to fix Android installer Open after updating; existing player preferences are preserved.
+
 ## 2.27 (development preview)
 - Tap the Now listening book card to open Read along at the current position. The existing Read along button remains available.
 
