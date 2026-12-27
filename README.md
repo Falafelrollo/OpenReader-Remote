@@ -19,7 +19,7 @@ Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github
 
 1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
 2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
-3. Run the Windows setup wizard, or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
+3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.18/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
 4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and select **Listen on phone**.
 
 See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.
