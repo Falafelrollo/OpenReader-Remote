@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.33 (development preview)
+- Continuous read-along scrolling loads earlier and later text automatically near the edges, with a bounded 400-sentence cache and deduplicated pages. Keep the visible sentence and scroll offset as new text arrives; the Earlier/Later buttons are removed. Following audio still jumps to the actual audible sentence, and manual browsing never moves playback until a sentence is tapped.
+
 ## 2.32 (development preview)
 - Give the reading area a small gap above its navigation buttons and a subtle theme-matched bottom fade only when text continues below the viewport. The fade does not intercept scrolling or text taps.
 - Replace Previous, Play/Pause and Next labels with theme-colored media-control icons in Player, Read along and Remote. Accessible descriptions and long-press tooltips identify each action.

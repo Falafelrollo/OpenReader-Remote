@@ -10,6 +10,7 @@ import android.view.*;
 import android.widget.*;
 import java.util.Locale;
 import java.util.ArrayList;
+import java.util.TreeMap;
 import java.util.concurrent.*;
 import org.json.*;
 
@@ -529,8 +530,8 @@ public class PhonePlayerActivity extends Activity {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
-        ListView list;FrameLayout textViewport;View followSpacer,textFade;TextView caption;TransportButton playPause,prev,next;Button follow,backText,nextText,done,chapterNav,marks;SentenceAdapter adapter;
-        boolean following=true,loading=false,closed=false,jumpOnUpdate=false;int current=-1,highlight=-1,loadGeneration;long retryAfter=0;
+        ListView list;FrameLayout textViewport;View followSpacer,textFade;TextView caption;TransportButton playPause,prev,next;Button follow,done,chapterNav,marks;SentenceAdapter adapter;
+        boolean following=true,loading=false,closed=false,jumpOnUpdate=false,applyingPage=false;int current=-1,highlight=-1,loadGeneration,browseFirst=-1,browseDirection=0;long retryAfter=0;
         void show(){
             caption=text("Loading text...",14,MUTED,false);
             done=button("Back to player",false);follow=button("Following audio",true);done.setOnClickListener(v->close());follow.setOnClickListener(v->{setFollowing(!following);if(following){current=-1;retryAfter=0;update();}});follow.setOnLongClickListener(v->{chooseFollowMode();return true;});
@@ -539,12 +540,9 @@ public class PhonePlayerActivity extends Activity {
             // Fade only overflowing text into the current theme background. The overlay never accepts input.
             textFade=new View(PhonePlayerActivity.this);textFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{BG&0x00ffffff,BG}));textFade.setClickable(false);textFade.setFocusable(false);textFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);textFade.setVisibility(View.INVISIBLE);textViewport.addView(textFade,new FrameLayout.LayoutParams(-1,dp(16),Gravity.BOTTOM));
             list.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot){syncFollowSpacer();if(pinned())list.post(()->{if(!closed&&pinned())alignCurrentAtTop();});}});
-            list.setOnItemClickListener((parent,v,i,ignored)->{if(i>=indices.size())return;int n=indices.get(i);setFollowing(true);current=-1;jumpOnUpdate=true;selectPosition(n);});
-            list.setOnItemLongClickListener((parent,v,i,ignored)->{if(i<0||i>=contents.size())return false;addSkipRule(contents.get(i),indices.get(i),false);return true;});
-            list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){updateTextFade();}public void onScrollStateChanged(AbsListView v,int state){if(state==SCROLL_STATE_TOUCH_SCROLL)setFollowing(false);}});
-            backText=button("Earlier text",false);nextText=button("Later text",false);
-            backText.setOnClickListener(v->{browse(Math.max(0,indices.isEmpty()?currentOrdinal()-80:indices.get(0)-60));});
-            nextText.setOnClickListener(v->{browse(Math.min(count-1,indices.isEmpty()?currentOrdinal()+80:indices.get(indices.size()-1)+1));});
+            list.setOnItemClickListener((parent,v,i,rowId)->{int at=indices.indexOf((int)rowId);if(at<0)return;int n=indices.get(at);setFollowing(true);current=-1;jumpOnUpdate=true;selectPosition(n);});
+            list.setOnItemLongClickListener((parent,v,i,rowId)->{int at=indices.indexOf((int)rowId);if(at<0)return false;addSkipRule(contents.get(at),indices.get(at),false);return true;});
+            list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){updateTextFade();if(!following&&!applyingPage)browseScroll(first,visible);}public void onScrollStateChanged(AbsListView v,int state){if(state==SCROLL_STATE_TOUCH_SCROLL)setFollowing(false);}});
             playPause=transportButton(TransportButton.Icon.PLAY,"Play on phone",true,29);prev=transportButton(TransportButton.Icon.PREVIOUS,"Previous sentence",false,26);next=transportButton(TransportButton.Icon.NEXT,"Next sentence",false,26);
             prev.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));playPause.setOnClickListener(v->{if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
             chapterNav=button("Chapters",false);marks=button("Bookmarks",false);chapterNav.setOnClickListener(v->locations(false));marks.setOnClickListener(v->showBookmarks());
@@ -553,7 +551,7 @@ public class PhonePlayerActivity extends Activity {
         void layoutReader(){
             if(closed||list==null)return;
             int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
-            for(View v:new View[]{caption,textViewport,done,follow,backText,nextText,prev,playPause,next,chapterNav,marks}){
+            for(View v:new View[]{caption,textViewport,done,follow,prev,playPause,next,chapterNav,marks}){
                 if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
             }
             boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
@@ -564,10 +562,10 @@ public class PhonePlayerActivity extends Activity {
                 add(reading,caption,-2,5);reading.addView(textViewport,new LinearLayout.LayoutParams(-1,0,1));
                 ScrollView scroll=new ScrollView(PhonePlayerActivity.this);scroll.setFillViewport(false);panel.addView(scroll,new LinearLayout.LayoutParams(dp(214),-1));
                 LinearLayout rail=new LinearLayout(PhonePlayerActivity.this);rail.setOrientation(1);scroll.addView(rail);
-                add(rail,playPause,48,6);row(rail,prev,next);add(rail,follow,48,6);row(rail,backText,nextText);row(rail,chapterNav,marks);add(rail,done,48,4);
+                add(rail,playPause,48,6);row(rail,prev,next);add(rail,follow,48,6);row(rail,chapterNav,marks);add(rail,done,48,4);
             }else{
                 add(panel,caption,-2,8);row(panel,done,follow);
-                LinearLayout.LayoutParams textArea=new LinearLayout.LayoutParams(-1,0,1);textArea.bottomMargin=dp(8);panel.addView(textViewport,textArea);row(panel,backText,nextText);
+                LinearLayout.LayoutParams textArea=new LinearLayout.LayoutParams(-1,0,1);textArea.bottomMargin=dp(8);panel.addView(textViewport,textArea);
                 LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),1);if(b!=prev)lp.leftMargin=dp(6);controls.addView(b,lp);}add(panel,controls,-2,8);row(panel,chapterNav,marks);
             }
             dialog.setContentView(panel);
@@ -575,7 +573,7 @@ public class PhonePlayerActivity extends Activity {
             list.post(()->{if(closed)return;syncFollowSpacer();updateTextFade();int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,ReaderFollowMode.offset(following,appearance.followTop,dp(wide?24:72)));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
         }
         void close(){if(closed)return;closed=true;loader.shutdownNow();if(reader==this)reader=null;if(dialog.isShowing())dialog.dismiss();}
-        void updateTextFade(){if(textFade!=null&&!closed)textFade.setVisibility(!contents.isEmpty()&&list.canScrollVertically(1)?View.VISIBLE:View.INVISIBLE);}
+        void updateTextFade(){if(textFade!=null&&!closed)textFade.setVisibility(!contents.isEmpty()&&(list.canScrollVertically(1)||indices.get(indices.size()-1)<count-1)?View.VISIBLE:View.INVISIBLE);}
         boolean pinned(){return ReaderFollowMode.pinned(following,appearance.followTop);}
         void syncFollowSpacer(){
             if(list==null||followSpacer==null)return;
@@ -584,6 +582,7 @@ public class PhonePlayerActivity extends Activity {
         }
         void alignCurrentAtTop(){int i=indices.indexOf(currentOrdinal());if(i>=0)list.setSelectionFromTop(i,0);}
         void setFollowing(boolean value){
+            if(following&&!value){browseFirst=visibleOrdinal();browseDirection=0;}
             following=value;follow.setText(value?(appearance.followTop?"Following audio (top)":"Following audio"):"Browse text");
             follow.setContentDescription(follow.getText()+". Hold to choose follow position.");syncFollowSpacer();
         }
@@ -592,28 +591,102 @@ public class PhonePlayerActivity extends Activity {
                 appearance=appearance.withFollowTop(i==1);appearance.save(PhonePlayerActivity.this);d.dismiss();setFollowing(following);if(following){current=-1;jumpOnUpdate=true;retryAfter=0;update();}
             }).setNegativeButton("Cancel",null).show();
         }
-        void browse(int n){setFollowing(false);retryAfter=0;load(n);}
+        int visibleOrdinal(){
+            if(indices.isEmpty())return currentOrdinal();
+            return indices.get(Math.max(0,Math.min(indices.size()-1,list.getFirstVisiblePosition())));
+        }
+        void showCaption(int n){
+            if(n>=0){String label="Sentence "+(n+1)+" / "+count+"  \u2022  Tap to seek / Hold for skip rule";if(!android.text.TextUtils.equals(caption.getText(),label))caption.setText(label);}
+        }
+        void browseScroll(int first,int visible){
+            if(indices.isEmpty())return;
+            int at=visibleOrdinal();if(browseFirst>=0&&at!=browseFirst)browseDirection=Integer.compare(at,browseFirst);
+            browseFirst=at;if(!loading&&SystemClock.elapsedRealtime()>=retryAfter)showCaption(at);
+            maybeBrowseLoad(first,visible);
+        }
+        void maybeBrowseLoad(int first,int visible){
+            if(closed||following||loading||applyingPage||SystemClock.elapsedRealtime()<retryAfter)return;
+            if(indices.isEmpty()){loadPage(currentOrdinal(),ReaderTextWindow.REPLACE,currentOrdinal());return;}
+            int direction=ReaderTextWindow.edge(first,visible,indices.size(),indices.get(0),indices.get(indices.size()-1),count,browseDirection);
+            if(direction!=ReaderTextWindow.REPLACE)loadAdjacent(direction);
+        }
+        void loadAdjacent(int direction){
+            if(indices.isEmpty())return;
+            int edge=direction==ReaderTextWindow.EARLIER?indices.get(0):indices.get(indices.size()-1);
+            int n=ReaderTextWindow.request(direction,edge,count);if(n>=0)loadPage(n,direction,edge);
+        }
         void update(){
             if(closed||list==null)return;
             int n=currentOrdinal();boolean active=same()&&PhonePlaybackService.snapshot.active;playPause.setIcon(active?TransportButton.Icon.PAUSE:TransportButton.Icon.PLAY,active?"Pause phone playback":"Resume phone playback");
-            if(n!=highlight){highlight=n;adapter.notifyDataSetChanged();}
-            if(!following)return;
-            if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){caption.setText("Sentence "+(n+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");if(ReaderFollowMode.shouldAlign(following,appearance.followTop,jumpOnUpdate,i,list.getFirstVisiblePosition(),Math.min(indices.size()-1,list.getLastVisiblePosition())))list.setSelectionFromTop(i,ReaderFollowMode.offset(following,appearance.followTop,dp(72)));jumpOnUpdate=false;}}
+            if(n!=highlight){
+                int first=list.getFirstVisiblePosition(),visible=list.getChildCount(),old=indices.indexOf(highlight),next=indices.indexOf(n);highlight=n;
+                if(following||ReaderTextWindow.visible(old,first,visible)||ReaderTextWindow.visible(next,first,visible))adapter.notifyDataSetChanged();
+            }
+            if(!following){maybeBrowseLoad(list.getFirstVisiblePosition(),list.getChildCount());return;}
+            if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){showCaption(n);if(ReaderFollowMode.shouldAlign(following,appearance.followTop,jumpOnUpdate,i,list.getFirstVisiblePosition(),Math.min(indices.size()-1,list.getLastVisiblePosition())))list.setSelectionFromTop(i,ReaderFollowMode.offset(following,appearance.followTop,dp(72)));jumpOnUpdate=false;}}
+            if(loading||SystemClock.elapsedRealtime()<retryAfter)return;
             int i=indices.indexOf(n);
-            if(!loading&&SystemClock.elapsedRealtime()>=retryAfter&&(i<0||(i>=indices.size()-8&&!indices.isEmpty()&&indices.get(indices.size()-1)<count-1)))load(n);
+            if(i<0)loadPage(n,ReaderTextWindow.REPLACE,n);
+            else if(i>=indices.size()-ReaderTextWindow.EDGE&&indices.get(indices.size()-1)<count-1)loadAdjacent(ReaderTextWindow.LATER);
         }
-        void load(int n){
-            if(closed||loading||n<0)return;loading=true;final int g=++loadGeneration;caption.setText("Loading text...");
+        TreeMap<Integer,String> requestText(PhoneApi a,int n,int total)throws Exception{
+            JSONObject response=a.post("/v1/phone/text",PhoneApi.data("documentId",id,"ordinal",n));
+            if(!id.equals(response.optString("documentId"))||response.optInt("count",-1)!=total)throw new Exception("Reading plan changed. Reopen the book.");
+            JSONArray data=response.getJSONArray("segments");TreeMap<Integer,String> rows=new TreeMap<>();
+            for(int k=0;k<data.length();k++){JSONObject x=data.getJSONObject(k);int ordinal=x.getInt("ordinal");if(ordinal>=0&&ordinal<total)rows.put(ordinal,x.getString("text"));}
+            if(rows.isEmpty())throw new Exception("No text returned.");
+            return rows;
+        }
+        boolean connectedPage(TreeMap<Integer,String> rows,int direction,int edge){
+            return ReaderTextWindow.extendsEdge(rows,direction,edge)
+                &&(direction==ReaderTextWindow.REPLACE||direction==ReaderTextWindow.EARLIER&&rows.lastKey()>=edge-1||direction==ReaderTextWindow.LATER&&rows.firstKey()<=edge+1);
+        }
+        void loadPage(int n,int direction,int edge){
+            if(closed||loading||n<0||n>=count)return;loading=true;final int g=++loadGeneration,total=count;final PhoneApi a=api;
+            if(indices.isEmpty())caption.setText("Loading text...");
             loader.submit(()->{try{
-                JSONObject response=api.post("/v1/phone/text",PhoneApi.data("documentId",id,"ordinal",n));JSONArray data=response.getJSONArray("segments");
-                ArrayList<Integer> ii=new ArrayList<>();ArrayList<String> tt=new ArrayList<>();for(int k=0;k<data.length();k++){JSONObject x=data.getJSONObject(k);ii.add(x.getInt("ordinal"));tt.add(x.getString("text"));}
-                runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;indices.clear();indices.addAll(ii);contents.clear();contents.addAll(tt);adapter.notifyDataSetChanged();int target=following?currentOrdinal():n;int at=indices.indexOf(target);syncFollowSpacer();if(at>=0)list.setSelectionFromTop(at,ReaderFollowMode.offset(following,appearance.followTop,dp(72)));caption.setText("Sentence "+(target+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");backText.setEnabled(!indices.isEmpty()&&indices.get(0)>0);nextText.setEnabled(!indices.isEmpty()&&indices.get(indices.size()-1)<count-1);});
-            }catch(Exception e){runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;retryAfter=SystemClock.elapsedRealtime()+8000;caption.setText(e.getMessage()==null?"Text unavailable. Retrying...":e.getMessage());});}});
+                TreeMap<Integer,String> incoming;
+                try{incoming=requestText(a,n,total);}
+                catch(PhoneApi.HttpError e){if(direction==ReaderTextWindow.REPLACE||n==edge||e.status!=400)throw e;incoming=requestText(a,edge,total);}
+                if(direction!=ReaderTextWindow.REPLACE&&!connectedPage(incoming,direction,edge)&&n!=edge)incoming=requestText(a,edge,total);
+                if(direction!=ReaderTextWindow.REPLACE&&!connectedPage(incoming,direction,edge))throw new Exception("More text unavailable.");
+                if(direction==ReaderTextWindow.REPLACE&&!incoming.containsKey(n))throw new Exception("Current sentence unavailable.");
+                final TreeMap<Integer,String> page=incoming;
+                runOnUiThread(()->applyPage(g,page,direction));
+            }catch(Exception e){runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;retryAfter=SystemClock.elapsedRealtime()+8000;caption.setText("Text unavailable. Retrying...");});}});
+        }
+        void applyPage(int g,TreeMap<Integer,String> incoming,int direction){
+            if(closed||g!=loadGeneration)return;
+            loading=false;retryAfter=0;
+            int anchor=visibleOrdinal(),firstIndex=Math.max(0,Math.min(indices.size()-1,list.getFirstVisiblePosition()));
+            int lastIndex=Math.max(firstIndex,Math.min(indices.size()-1,list.getLastVisiblePosition()));
+            int lastVisible=indices.isEmpty()?anchor:indices.get(lastIndex);
+            int top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
+            int audible=currentOrdinal();
+            // The user may have started browsing while a follow-seek was still loading.
+            if(direction==ReaderTextWindow.REPLACE&&!following&&!indices.isEmpty()&&!incoming.containsKey(anchor))return;
+            TreeMap<Integer,String> old=new TreeMap<>();for(int i=0;i<indices.size();i++)old.put(indices.get(i),contents.get(i));
+            int protectedFirst=following?Math.min(anchor,audible):anchor,protectedLast=following?Math.max(lastVisible,audible):lastVisible;
+            TreeMap<Integer,String> merged=ReaderTextWindow.merge(old,incoming,direction,protectedFirst,protectedLast);
+            applyingPage=true;
+            try{
+                indices.clear();contents.clear();
+                for(java.util.Map.Entry<Integer,String> row:merged.entrySet()){indices.add(row.getKey());contents.add(row.getValue());}
+                adapter.notifyDataSetChanged();syncFollowSpacer();
+                int target=following?audible:anchor,at=indices.indexOf(target);
+                if(following&&(pinned()||direction==ReaderTextWindow.REPLACE||jumpOnUpdate)){
+                    if(at>=0)list.setSelectionFromTop(at,ReaderFollowMode.offset(true,appearance.followTop,dp(72)));
+                }else{int restore=indices.indexOf(anchor);if(restore>=0)list.setSelectionFromTop(restore,top);else if(at>=0)list.setSelectionFromTop(at,dp(72));}
+                if(following){current=-1;showCaption(audible);}else{browseFirst=anchor;showCaption(anchor);}
+            }finally{applyingPage=false;}
+            if(direction!=ReaderTextWindow.REPLACE&&old.equals(merged))retryAfter=SystemClock.elapsedRealtime()+1500;
+            list.post(()->{if(!closed)updateTextFade();});
         }
         final class SentenceAdapter extends BaseAdapter {
             @Override public int getCount(){return indices.size();}
             @Override public Object getItem(int i){return contents.get(i);}
             @Override public long getItemId(int i){return indices.get(i);}
+            @Override public boolean hasStableIds(){return true;}
             @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
                 TextView t=recycled instanceof TextView?(TextView)recycled:text("",appearance.readingSize,FG,false);
                 boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setText(contents.get(i));t.setTextColor(hot?ON_ACCENT:skipped?MUTED:FG);t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(box(hot?ACCENT:PANEL));
