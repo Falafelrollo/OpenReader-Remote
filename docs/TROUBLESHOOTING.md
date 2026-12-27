@@ -5,8 +5,8 @@
 | Cannot connect | OpenReader and the bridge are running, Tailscale is connected on both devices, and the URL is the private HTTPS Serve address ending in .ts.net. |
 | Invalid pairing key | Open Show Pairing Key.cmd on the PC; re-enter it on the phone. Never include the key in screenshots. |
 | Authorization expired | Run Setup OpenReader Remote.cmd again and approve the connected app. |
-| No audio | Select a supported local Kokoro voice in OpenReader and use Listen on phone. Desktop remote playback is a separate mode. |
-| Playback stalls when locked | Check background battery usage for both the companion and Tailscale. Use Allow background playback to open Android battery exemption settings; also allow Tailscale. The player attempts automatic recovery; open Playback diagnostics at the bottom of the phone player and copy the log if the issue persists. |
+| No audio | Select a supported local Kokoro voice in OpenReader and use the Player tab. Desktop remote playback is a separate mode. |
+| Playback stalls when locked | Check background battery usage for both the companion and Tailscale. Use Allow background playback to open Android battery exemption settings; also allow Tailscale. The player attempts automatic recovery; open Playback diagnostics in Options and copy the log if the issue persists. |
 | Update will not install | Verify identical package name and signing certificate. Do not uninstall before considering that saved settings/bookmarks may be lost. |
 | PC is unavailable after restart | Keep the PC awake and reopen OpenReader and the bridge; automatic unattended boot is not yet implemented. |
 

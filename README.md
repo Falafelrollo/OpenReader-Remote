@@ -2,9 +2,10 @@
 
 A native Android companion for OpenReader Desktop on Windows. Listen on your phone to locally generated Kokoro narration from your PC, even away from home, using a private Tailscale connection.
 
-**Status:** public development preview, v2.19. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
+**Status:** public development preview, v2.20. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
 
 ## Features
+- A phone-first Player tab, separate Desktop Remote and Options tabs. Play/pause, skip, speed and book navigation stay together.
 - Browse your OpenReader library, select a book and navigate reading segments.
 - Control playback on the PC or stream PC-generated audio directly to Android.
 - Background media service, play/pause, automatic resume after temporary audio interruption, skip, narration speed, and app-only volume boost (0 to +18 dB, default +12 dB).
@@ -21,7 +22,7 @@ Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github
 1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
 2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
 3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.18/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
-4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and select **Listen on phone**.
+4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and open the **Player** tab.
 
 See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.
 

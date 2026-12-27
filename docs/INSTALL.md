@@ -32,10 +32,10 @@ Double-click **Show Pairing Key.cmd**, or run `python bridge.py pair` to view yo
 ## 3. Install and connect the Android app
 Download OpenReader-Remote.apk from [GitHub Releases](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), or build your own APK using the [build guide](BUILD.md). Transfer the signed APK to your phone and allow installation from the trusted file source if Android asks. Do not uninstall a compatible earlier build when updating: the package and signing certificate must match for an in-place update.
 
-Open the app and enter the private HTTPS address and pairing key in Connection settings. Connect Tailscale on the phone and test the connection. In the app, choose **Listen on phone**, choose a book, then **Play on phone**. The narration is generated on the PC and plays on the phone. For app updates, tap **Check for app updates**. Downloads come directly from GitHub, without requiring the PC or Tailscale. Android asks before installing.
+Open the app and enter the private HTTPS address and pairing key in Connection settings. Connect Tailscale on the phone and test the connection. In the default **Player** tab, choose a book, then tap **Play**. The **Remote** tab controls desktop playback separately. The narration is generated on the PC and plays on the phone. For app updates, open **Options** and tap **Check for app updates**. Downloads come directly from GitHub, without requiring the PC or Tailscale. Android asks before installing.
 
 ## 4. Screen lock and remote use
-Allow background battery usage for both OpenReader Remote and Tailscale. On Samsung, add them to Never sleeping apps in battery/background usage settings. Use Allow background playback in the phone player to check Android battery optimization exemption. Lock the screen and verify continued playback; lock-screen reliability is still under active development. Verify mobile data works with Wi-Fi off and Tailscale connected.
+Allow background battery usage for both OpenReader Remote and Tailscale. On Samsung, add them to Never sleeping apps in battery/background usage settings. Use Allow background playback in **Options** to check Android battery optimization exemption. Lock the screen and verify continued playback; lock-screen reliability is still under active development. Verify mobile data works with Wi-Fi off and Tailscale connected.
 
 The PC must remain awake. Monitor power-off alone is fine, but sleep, shutdown, or a reboot stops the current setup. Fully unattended startup/recovery is not yet implemented.
 

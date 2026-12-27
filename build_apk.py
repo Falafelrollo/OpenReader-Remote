@@ -10,6 +10,9 @@ work=src/"build"
 work.mkdir(exist_ok=True)
 classes=work/"classes";classes.mkdir(exist_ok=True)
 dex=work/"dex";dex.mkdir(exist_ok=True)
+# Remove stale generated classes/dex when source classes are renamed or removed.
+for f in list(classes.rglob("*.class"))+list(dex.glob("classes*.dex")):
+    if f.resolve().is_relative_to(work.resolve()): f.unlink()
 def run(*a,secret=False):
     a=[str(x) for x in a]
     print("Running",Path(a[0]).name,flush=True)

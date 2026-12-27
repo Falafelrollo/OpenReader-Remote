@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.20 (development preview)
+- Phone-first navigation: Player, Remote and Options tabs, with one play/pause button and compact speed controls.
+- Move connection, narration volume, background playback, updates and diagnostics to Options. Keep secondary resume/stop actions in a playback menu.
+- Remember the last phone-selected book across launches; switching tabs leaves playback running.
+
 ## 2.19 (development preview)
 - Start new books at their first actual chapter instead of introductory pages or volume covers, while retaining saved phone positions and later desktop positions.
 
