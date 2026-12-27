@@ -2,13 +2,58 @@ import unittest,tempfile,urllib.parse
 from pathlib import Path
 from unittest.mock import Mock
 import bridge
-from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment
+from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment,read_mp3_segment
 class PhoneTests(unittest.TestCase):
  def test_whole_frame_cut(self):
   frames=[bytes.fromhex("fffb90c4")+b"x"*413,bytes.fromhex("fffb92c4")+b"y"*414]*6
   data=b"".join(frames)
   self.assertEqual(exact_mp3_segment(data,round(10*1152000/44100)),b"".join(frames[:10]))
   with self.assertRaises(ValueError):exact_mp3_segment(data[:100],260)
+ def test_bounded_segment_read_does_not_wait_for_pending_next(self):
+  frames=[bytes.fromhex("fffb90c4")+b"x"*413,bytes.fromhex("fffb92c4")+b"y"*414]*5
+  current=b"".join(frames);duration=round(10*1152000/44100);requested=round(duration*16)+2048
+  self.assertGreater(requested,len(current))
+  class DelayedTail:
+   status=206
+   def __init__(self,end):
+    self.headers={"Content-Type":"audio/mpeg","Content-Range":f"bytes 0-{end}/100000"}
+    self.pos=0;self.blocked=False;self.closed=False;self.reads=[]
+   def __enter__(self):return self
+   def __exit__(self,*args):self.closed=True
+   def read(self,n):
+    self.reads.append(n)
+    if self.pos+n>len(current):
+     self.blocked=True;raise TimeoutError("Next segment still generating")
+    # Real transports may deliver shorter reads. Never consume the next frame.
+    chunk=current[self.pos:self.pos+min(n,97)];self.pos+=len(chunk);return chunk
+  for end in (requested-1,len(current)-1):
+   response=DelayedTail(end)
+   opener=Mock();opener.open.return_value=response
+   api=Mock(side_effect=lambda path,obj=None:{"segments":[{"ordinal":0,"generated":True,"durationMs":duration}]} if "timeline" in path else {})
+   phone=PhoneStream(api,bridge.APIError,bridge.doc_id,opener,Mock(),Mock(),Path("."))
+   token="a"*32
+   phone.session={"token":token,"keys":{0:"one",1:"two"},"start":0,"ordinal":0,"path":"/fake","instance":"test","url":"http://127.0.0.1:1234/audio?token=abc","sid":"test","last":0}
+   self.assertEqual(phone.segment_audio(token,0),current)
+   self.assertEqual(response.pos,len(current));self.assertFalse(response.blocked);self.assertTrue(response.closed)
+   self.assertLess(max(response.reads),requested)
+  invalid=DelayedTail(requested-1);invalid.headers["Content-Range"]="bytes 10-100/100000";opener.open.return_value=invalid
+  with self.assertRaises(bridge.APIError) as err:phone.segment_audio(token,0)
+  self.assertEqual(err.exception.status,502);self.assertEqual(invalid.pos,0)
+ def test_frame_rates_rounding_and_short_reads(self):
+  for index,rate in enumerate((44100,48000,32000)):
+   for n in (1,2,10,57,123,500):
+    with self.subTest(rate=rate,frames=n):
+     frames=[]
+     for i in range(n):
+      h=0xfffb90c4 | (index<<10) | ((i%2)<<9)
+      frames.append(h.to_bytes(4,"big")+b"z"*(144000*128//rate+i%2-4))
+     data=b"".join(frames);ms=round(n*1152000/rate/10)*10
+     self.assertEqual(exact_mp3_segment(data+b"pending next sentence",ms),data)
+     with self.assertRaises(ValueError):exact_mp3_segment(data[:-1],ms)
+  for bad in (b"\x00"*10,bytes.fromhex("fffb80c4")+b"x"*500,bytes.fromhex("fffb9cc4")+b"x"*500):
+   with self.assertRaises(ValueError):exact_mp3_segment(bad,26)
+  for invalid in (False,0,float("nan"),180001):
+   with self.assertRaises(ValueError):exact_mp3_segment(b"",invalid)
  def test_worker_url(self):
   u=signed_audio_url('http://127.0.0.1:1234/v1/tts-playback/sessions/test/audio?token=abc','test',23)
   self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(u).query),{'token':['abc'],'fromOrdinal':['23']})

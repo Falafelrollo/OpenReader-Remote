@@ -80,17 +80,31 @@ final class ReleaseNotesDialog {
         AlertDialog current=new AlertDialog.Builder(host).setTitle(upgrade?"What's new in v"+versionName:"Changelog (v"+versionName+")").setView(scroll).setPositiveButton("Done",null).create();
         dialog=current;current.setOnDismissListener(d->{if(dialog==current){dialog=null;++generation;}});current.show();
         if(api!=null)worker.submit(()->{
-            String message;
+            String message;boolean compatible=false;
             try{
                 JSONObject response=api.bridgeHealth();
                 String actual=response.optString("version","");
                 if(!response.optBoolean("ok")||!ReleaseNotesHistory.validVersion(actual))message="Could not confirm the PC bridge version. "+minimum();
                 else if(history.bridgeNeedsUpdate(actual))message="PC bridge v"+actual+" needs an update for the new features. "+migration();
-                else message="PC bridge v"+actual+" is compatible. No bridge version update is required for these features.";
+                else {message="PC bridge v"+actual+" is compatible. No bridge version update is required for these features.";compatible=true;}
             }catch(PhoneApi.HttpError e){message=e.status==404?"An older PC bridge was detected. "+migration():"Could not check the PC bridge. "+minimum();}
             catch(Exception e){message="Could not check the PC bridge. "+minimum();}
             final String result=message;
-            host.runOnUiThread(()->{if(!closed&&!host.isFinishing()&&!host.isDestroyed()&&request==generation&&dialog==current&&current.isShowing())compatibility.setText(result);});
+            postCompatibility(request,current,compatibility,result,false);
+            if(compatible){
+                try{
+                    AuthorizationNotice notice=PhoneApi.authorizationNotice(api.authorizationStatus());
+                    if(notice.actionRequired())postCompatibility(request,current,compatibility,result+"\n\n"+notice.warning(),true);
+                }catch(Exception ignored){/* Older endpoints or an offline manager are not proof of missing authorization. */}
+            }
+        });
+    }
+    private void postCompatibility(int request,AlertDialog current,TextView compatibility,String text,boolean warning){
+        host.runOnUiThread(()->{
+            if(!closed&&!host.isFinishing()&&!host.isDestroyed()&&request==generation&&dialog==current&&current.isShowing()){
+                compatibility.setText(text);
+                compatibility.setTextColor(warning?Color.rgb(255,211,140):MUTED);
+            }
         });
     }
     void close(){closed=true;++generation;worker.shutdownNow();if(dialog!=null&&dialog.isShowing())dialog.dismiss();}

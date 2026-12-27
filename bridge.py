@@ -4,8 +4,8 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
 PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-BRIDGE_VERSION = "2.22"
-BRIDGE_VERSION_CODE = 26
+BRIDGE_VERSION = "2.23"
+BRIDGE_VERSION_CODE = 27
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -22,9 +22,12 @@ def read_json(path, default=None):
     return json.loads(path.read_text(encoding="utf-8"))
 def save_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp=path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data),encoding="utf-8")
-    tmp.replace(path)
+    tmp=path.with_name(path.name+"."+secrets.token_hex(8)+".tmp")
+    try:
+        tmp.write_text(json.dumps(data),encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        if tmp.exists():tmp.unlink()
 def key():
     with LOCK:
         p=STATE/"pairing.json"
@@ -103,6 +106,11 @@ def token_for(base,resource,meta,force=False):
             t=http_json(meta["token_endpoint"],form={"grant_type":"refresh_token","client_id":d["client_id"],"refresh_token":d["refresh_token"],"resource":resource})
         except APIError as e:
             raise APIError(401,{"error":"OpenReader authorization must be renewed on the PC."}) from None
+        # A separate authorization process may have just installed a new grant.
+        # Do not overwrite that grant with a refresh of the old OAuth client.
+        latest=read_json(STATE/"oauth.json")
+        if latest.get("client_id")!=d.get("client_id") and latest.get("base")==base and latest.get("access_token"):
+            return latest["access_token"]
         return store_token(base,d["client_id"],t,d)["access_token"]
 def api(path,obj=None,method=None):
     base,resource,meta=discover()
@@ -228,6 +236,33 @@ def ensure_not_maintaining():
     if pending or time.monotonic()<MAINTENANCE_UNTIL:
         raise APIError(503,{"error":"PC bridge maintenance is underway. Try again shortly."})
 
+def authorization_status():
+    """Report only the stored grant's scope/availability, never token or account data.
+
+    Do not refresh or call the upstream account just to display a warning.
+    A legacy grant from before scope metadata was stored supported regular
+    playback but did not grant document-write permission.
+    """
+    required=SCOPES.split()
+    playback={"reader:read","reader:control","documents:read","audio:generate","offline_access"}
+    try:
+        grant=read_json(STATE/"oauth.json")
+        if not isinstance(grant,dict):
+            raise ValueError("Invalid grant")
+        usable=bool(grant.get("access_token") and (grant.get("refresh_token") or grant.get("expires_at",0)>time.time()))
+        if not usable:
+            return {"status":"missing","missingScopes":required,"playbackAuthorized":False,"message":"Authorize OpenReader in the Windows manager first."}
+        saved=grant.get("scope")
+        scopes=set(saved.split()) if isinstance(saved,str) and saved.strip() else playback
+        missing=[s for s in required if s not in scopes]
+        if not missing:
+            return {"status":"ready","missingScopes":[],"playbackAuthorized":True,"message":"The stored OpenReader authorization covers the required permissions."}
+        ok=playback.issubset(scopes)
+        return {"status":"upgrade_required","missingScopes":missing,"playbackAuthorized":ok,
+                "message":"OpenReader needs renewed authorization for missing permissions. Approve using the Windows manager."}
+    except (OSError,ValueError,TypeError):
+        return {"status":"unknown","missingScopes":[],"playbackAuthorized":False,"message":"Could not check the stored OpenReader authorization."}
+
 def scope_allows_write():
     try:scope=read_json(STATE/"oauth.json").get("scope","")
     except (ValueError,OSError,AttributeError):return False
@@ -283,6 +318,8 @@ def dispatch(method,path,body=None):
         except UpdateError: raise APIError(503,{"error":"Update is unavailable"}) from None
     if method=="GET" and path=="/v1/bridge/health":
         return {"ok":True,"version":BRIDGE_VERSION}
+    if method=="GET" and path=="/v1/bridge/authorization":
+        return authorization_status()
     if path=="/v1/bridge/update":
         if method=="GET":return manager_status()
         if method=="POST":return manager_request(body)
@@ -369,7 +406,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     do_POST=run
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("command",choices=["serve","authorize","pair","rotate","check"])
+    p.add_argument("command",choices=["serve","authorize","pair","rotate","check","auth-status"])
     args=p.parse_args()
     if args.command=="authorize": authorize()
     elif args.command=="pair":
@@ -378,6 +415,8 @@ def main():
         save_json(STATE/"pairing.json",{"key":secrets.token_urlsafe(32)});print("Pairing key rotated. Reopen pairing on PC.")
     elif args.command=="check":
         print(json.dumps(dispatch("GET","/v1/status")))
+    elif args.command=="auth-status":
+        print(json.dumps(authorization_status()))
     else:
         key()
         print("OpenReader Remote bridge: http://127.0.0.1:8770 (loopback only)")

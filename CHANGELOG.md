@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.23 (development preview)
+- Fix a possible playback stall: the PC bridge now reads exactly the audio frames of the requested sentence rather than waiting for bytes from the next sentence. Validated with synthetic boundary tests and newly generated local Kokoro audio.
+- The Windows manager offers a permission-aware authorization popup on startup and after bridge updates only when a required grant is missing. Authorize now opens the explicit OpenReader consent page; Later preserves existing playback and suppresses repeated prompts for the same missing permissions.
+- Android What's New, Changelog and Options show authorization warnings when needed. The manager upgrade itself leaves the running bridge untouched.
+
 ## 2.22 (development preview)
 - In-app changelog under Options, with release notes and PC bridge requirements shown after an app update.
 - Windows setup now includes a persistent tray bridge manager, preserving private connection credentials and existing reading positions. New managed installations can use phone-initiated signed GitHub bridge updates, with idle-only maintenance and rollback.

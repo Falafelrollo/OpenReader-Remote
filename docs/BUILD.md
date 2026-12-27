@@ -14,7 +14,7 @@ The toolchain preparation script downloads JDK/Android SDK packages from the ven
 
 The first build creates a local signing key and password under %LOCALAPPDATA%/OpenReaderRemote/signing. Keep that folder secure and back it up separately if you intend to install future updates over the same package. It must never be published. Different machines generating new signing keys cannot update one another's builds without re-signing with the same key.
 
-The Python tests exercise authorization/dispatch and numbered MP3 segmentation with synthetic data. They do not prove compatibility with a physical phone, Windows power transitions or every network condition. For physical testing, use a small authorized text file: playback, pause/resume, previous/next, speed, volume, read-along, bookmarks, screen rotation, screen lock and Wi-Fi-to-mobile-data transitions.
+The Python tests exercise authorization/dispatch and numbered MP3 segmentation with synthetic delayed-tail, short-read, malformed-header, final-range and frame-rounding tests. They do not prove compatibility with a physical phone, Windows power transitions or every network condition. For physical testing, use a small authorized text file: playback, pause/resume, previous/next, speed, volume, read-along, bookmarks, screen rotation, screen lock and Wi-Fi-to-mobile-data transitions.
 
 The SDK/JDK, compiled classes, installer downloads, signing material, APKs and test media are not checked in.
 

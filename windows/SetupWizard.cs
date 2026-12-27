@@ -17,8 +17,8 @@ using Microsoft.Win32;
 
 namespace OpenReaderRemote {
 static partial class Setup {
-    const string Version="2.0", BridgeVersion="2.22", ExeName="OpenReader-Remote-Setup.exe";
-    const int BridgeCode=26;
+    const string Version="2.1", BridgeVersion="2.23", ExeName="OpenReader-Remote-Setup.exe";
+    const int BridgeCode=27, MinimumBridgeCode=26;
     static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
     static string ProgramDir { get { return CurrentProgramDir(); } }
     static string Python(string dir) { return Path.Combine(dir,"python","python.exe"); }
@@ -208,7 +208,7 @@ static partial class Setup {
         readonly NotifyIcon tray=new NotifyIcon{Icon=SystemIcons.Application,Text="OpenReader Remote",Visible=true};
         readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=2000};
         readonly Label managerStatus=new Label{Dock=DockStyle.Fill,AutoEllipsis=true,ForeColor=Color.FromArgb(22,108,93)};
-        bool busy,exiting; string lastRequest="";
+        bool busy,exiting,authorizationCheckPending; string lastRequest="";
         public Wizard(bool autostart){
             Text="OpenReader Remote - PC manager "+Version;ClientSize=new Size(780,785);MinimumSize=new Size(765,730);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Segoe UI",10);BackColor=Color.FromArgb(245,248,249);
             var root=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(17),RowCount=10,ColumnCount=1,AutoScroll=true};
@@ -216,9 +216,9 @@ static partial class Setup {
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,40));root.RowStyles.Add(new RowStyle(SizeType.Absolute,76));root.RowStyles.Add(new RowStyle(SizeType.Absolute,36));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             var title=new Label{Text="OpenReader Remote\nPC bridge manager - private Tailscale connection",Font=new Font("Segoe UI",16,FontStyle.Bold),AutoSize=true};
             root.Controls.Add(title,0,0);
-            root.Controls.Add(Row("1  Install bridge files", "Includes Python. No system Python or admin install.", Make("Install / check",()=>{Install();Append("Bridge files installed. Existing credentials and playback were not changed.");Check();}),ButtonUrl("OpenReader", "https://github.com/richardr1126/openreader/releases/latest"),ButtonUrl("Tailscale", "https://tailscale.com/download/windows")),0,1);
-            root.Controls.Add(Row("2  Authorize OpenReader", "Open Desktop, select Kokoro, then approve in your browser.",Make("Authorize",()=>{Require();var existing=Bridge(ProgramDir,"check",10);if(existing.Code==0&&IsTrue(Get(Parse(existing.Out),"paired"))){bool renew=false;Invoke((Action)(()=>renew=MessageBox.Show(this,"An existing authorization was found. Renew only to enable new permissions (such as per-book voices) or repair authorization. OpenReader will ask you to approve the replacement. Renew now?","Renew authorization",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes));if(!renew){Append("Existing authorization was preserved.");return;}}Append("Approve the connected app in OpenReader.");var r=Bridge(ProgramDir,"authorize",650,Append);if(r.Code!=0)throw new InvalidOperationException("Authorization did not complete. Retry after opening OpenReader.");Append("Authorization completed.");})),0,2);
-            root.Controls.Add(Row("3  Start the bridge", "Runs in the background. Existing bridges are not replaced.",Make("Start bridge",()=>Append(StartBridge())),Make("Stop managed bridge",()=>Append(StopBridge()))),0,3);
+            root.Controls.Add(Row("1  Install bridge files", "Includes Python. No system Python or admin install.", Make("Install / check",()=>{Install();Append("Bridge files installed. Existing credentials and playback were not changed.");Check();RequestAuthorizationCheck();}),ButtonUrl("OpenReader", "https://github.com/richardr1126/openreader/releases/latest"),ButtonUrl("Tailscale", "https://tailscale.com/download/windows")),0,1);
+            root.Controls.Add(Row("2  Authorize OpenReader", "Open Desktop, select Kokoro, then approve in your browser.",Make("Authorize",()=>AuthorizeBridge(false))),0,2);
+            root.Controls.Add(Row("3  Start the bridge", "Runs in the background. Existing bridges are not replaced.",Make("Start bridge",()=>{Append(StartBridge());RequestAuthorizationCheck();}),Make("Stop managed bridge",()=>Append(StopBridge()))),0,3);
             root.Controls.Add(Row("4  Enable private connection", "Uses only Tailscale Serve. Administrator approval may appear.",Make("Private connection",()=>{if(!IsBridge())throw new InvalidOperationException("Start the bridge first.");var psi=new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,"--private-serve"){UseShellExecute=true,Verb="runas"};using(var p=Process.Start(psi)){p.WaitForExit();if(p.ExitCode!=0)throw new InvalidOperationException("Private connection was not completed. Retry after the issue is resolved.");}Append("Private address verified in the setup dialog.");})),0,4);
             var copy=Make("Copy key",()=>{Require();var r=Bridge(ProgramDir,"pair",10);var match=Regex.Match(r.Out,@"Pairing key \(keep private\): ([A-Za-z0-9_-]{32,128})");if(r.Code!=0||!match.Success)throw new InvalidOperationException("Could not create or read the pairing key.");Ui(()=>{pairing.Text=match.Groups[1].Value;Clipboard.SetText(pairing.Text);status.Text="Pairing key copied. Keep it private.";});});
             var reveal=new Button{Text="Show / hide",Width=96,Height=30};reveal.Click+=(s,e)=>pairing.UseSystemPasswordChar=!pairing.UseSystemPasswordChar;
@@ -231,7 +231,7 @@ static partial class Setup {
             root.Controls.Add(managerStatus,0,8);root.Controls.Add(log,0,9);Controls.Add(root);
             var menu=new ContextMenuStrip();
             menu.Items.Add("Open manager",null,(a,b)=>RestoreWindow());
-            menu.Items.Add("Start bridge",null,(a,b)=>RunAction(()=>Append(StartBridge())));
+            menu.Items.Add("Start bridge",null,(a,b)=>RunAction(()=>{Append(StartBridge());RequestAuthorizationCheck();}));
             menu.Items.Add("Stop managed bridge",null,(a,b)=>RunAction(()=>Append(StopBridge())));
             menu.Items.Add("Check for bridge update",null,(a,b)=>RunAction(()=>CheckUpdate()));
             menu.Items.Add("Install checked version",null,(a,b)=>RunAction(()=>LocalUpdate()));
@@ -240,12 +240,63 @@ static partial class Setup {
             FormClosing+=(a,b)=>{if(!exiting&&b.CloseReason==CloseReason.UserClosing){b.Cancel=true;Hide();tray.ShowBalloonTip(2000,"OpenReader Remote","Manager remains active in the system tray.",ToolTipIcon.Info);}};
             FormClosed+=(a,b)=>{timer.Stop();tray.Visible=false;tray.Dispose();ExpireManagerStatus();};
             timer.Tick+=(a,b)=>TickManager();timer.Start();
-            Shown+=(a,b)=>{TickManager();if(autostart){Hide();RunAction(()=>{Require();EnsureManagerKey();Append(StartBridge());});}};
+            Shown+=(a,b)=>{
+                if(autostart){Hide();RunAction(()=>{Require();EnsureManagerKey();Append(StartBridge());RequestAuthorizationCheck();});}
+                else{authorizationCheckPending=true;TickManager();}
+            };
 
         }
         void Ui(Action a){if(IsDisposed)return; if(InvokeRequired)BeginInvoke(a);else a();}
         void Append(string s){Ui(()=>{log.AppendText(s+Environment.NewLine);});}
         void Require(){if(!Installed(ProgramDir))throw new InvalidOperationException("Complete step 1 first.");}
+        void RequestAuthorizationCheck(){Ui(()=>authorizationCheckPending=true);}
+        void AuthorizeBridge(bool alreadyAgreed){
+            Require();
+            if(!alreadyAgreed){
+                var existing=Bridge(ProgramDir,"check",10);
+                if(existing.Code==0&&IsTrue(Get(Parse(existing.Out),"paired"))){
+                    bool renew=false;
+                    Invoke((Action)(()=>renew=MessageBox.Show(this,"An existing authorization was found. Renew only to enable new permissions (such as per-book voices) or repair authorization. OpenReader will ask you to approve the replacement. Renew now?","Renew authorization",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes));
+                    if(!renew){Append("Existing authorization was preserved.");return;}
+                }
+            }
+            Append("Approve the connected app in OpenReader.");
+            var r=Bridge(ProgramDir,"authorize",650,Append);
+            if(r.Code!=0)throw new InvalidOperationException("Authorization did not complete. Retry after opening OpenReader.");
+            Append("Authorization completed.");RequestAuthorizationCheck();
+        }
+        void CheckAuthorizationPopup(){
+            var info=ReadAuthorization(ProgramDir);
+            string promptFile=Path.Combine(ManagerRoot,"authorization-prompt.txt");
+            if(info.Status=="ready"){
+                if(File.Exists(promptFile))AtomicWrite(promptFile,"");
+                return;
+            }
+            string prior=File.Exists(promptFile)?ReadLimitedFile(promptFile,4096).Trim():"";
+            if(!ShouldOfferAuthorization(info,prior))return;
+            // Remember the specific missing grant before presenting the popup. "Later"
+            // leaves the existing grant completely untouched, including across relaunch.
+            AtomicWrite(promptFile,AuthorizationSignature(info));
+            bool agreed=false;
+            Invoke((Action)(()=>agreed=ShowAuthorizationPrompt(info)));
+            if(agreed)AuthorizeBridge(true);else Append("Authorization unchanged. Use Authorize when ready.");
+        }
+        bool ShowAuthorizationPrompt(AuthorizationState info){
+            string body=info.Status=="missing"
+                ?"OpenReader has not yet been authorized for this bridge."
+                :"The bridge needs additional OpenReader permissions.";
+            if(info.Missing.Contains("documents:write"))body+="\n\nVoice selection for individual books requires documents:write (change a book's voice setting).";
+            body+="\n\nMissing permissions: "+String.Join(", ",info.Missing.ToArray())+".";
+            if(info.PlaybackAuthorized)body+="\n\nExisting playback authorization can stay in use if you choose Later.";
+            body+="\n\nAuthorize now opens OpenReader's approval page. You must still approve it yourself.";
+            using(var dialog=new Form{Text="OpenReader authorization",StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(590,320),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,Font=new Font("Segoe UI",10),ShowInTaskbar=!Visible}){
+                var label=new Label{Text=body,Left=18,Top=15,Width=554,Height=245};
+                var yes=new Button{Text="Authorize now",Left=290,Top=273,Width=135,Height=34,DialogResult=DialogResult.Yes};
+                var later=new Button{Text="Later",Left=437,Top=273,Width=135,Height=34,DialogResult=DialogResult.No};
+                dialog.Controls.AddRange(new Control[]{label,yes,later});dialog.AcceptButton=later;dialog.CancelButton=later;
+                return (Visible?dialog.ShowDialog(this):dialog.ShowDialog())==DialogResult.Yes;
+            }
+        }
         void Check(){Require();try{var r=Bridge(ProgramDir,"check",12);if(r.Code==0)Append("OpenReader Desktop is reachable. Authorized: "+IsTrue(Get(Parse(r.Out),"paired"))+".");else Append("OpenReader not ready. Start Desktop and select a local Kokoro voice.");}catch{Append("OpenReader not ready. Start Desktop and retry.");}
             try{TailPath();Append("Tailscale is installed. Sign in before step 4.");}catch{Append("Tailscale missing. Use its download button.");}
         }
@@ -283,7 +334,7 @@ static partial class Setup {
             if(agreed)DoUpdate(target);
         }
         void DoUpdate(string target){
-            try{UpdateOwnedBridge(target);Append("Bridge "+target+" installed and verified.");}
+            try{UpdateOwnedBridge(target);Append("Bridge "+target+" installed and verified.");RequestAuthorizationCheck();}
             catch{lock(StateLock){if(ManagerState!="error")SetManagerState("error",null,"Bridge update failed. Check the PC manager.");}throw;}
         }
         void TickManager(){
@@ -292,7 +343,12 @@ static partial class Setup {
                 bool managed=PublishManagerStatus();
                 managerStatus.Text="Bridge "+CurrentVersion(ProgramDir)+" | "+(managed?"Managed bridge running":PortOpen()?"Existing listener (not managed)":"Bridge stopped")+" | "+ManagerMessage;
                 tray.Text=managed?"OpenReader Remote - bridge running":"OpenReader Remote - manager";
-                if(busy||!managed)return;
+                if(busy)return;
+                if(authorizationCheckPending&&Installed(ProgramDir)){
+                    authorizationCheckPending=false;
+                    RunAction(()=>CheckAuthorizationPopup());return;
+                }
+                if(!managed)return;
                 var request=ReadRequest(ref lastRequest);
                 if(request==null)return;
                 if(request.Action=="check")RunAction(()=>CheckUpdate());

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import re, secrets, threading, time, urllib.parse, urllib.request, urllib.error
+import io, re, secrets, threading, time, urllib.parse, urllib.request, urllib.error
 
 TOKEN=re.compile(r"[A-Za-z0-9_-]{32}\Z")
 SID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
@@ -15,27 +15,43 @@ def signed_audio_url(url, sid, start):
     q["fromOrdinal"]=[str(start)]
     return urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,urllib.parse.urlencode(q,doseq=True),""))
 
-def exact_mp3_segment(data,duration_ms):
-    """Cut an exact count of complete CBR MPEG-1 Layer III frames.
-    The worker strips ID3 and reports segment duration rounded to 10ms.
-    One MPEG-1 frame is 1152 samples; rounding duration back to frames is exact
-    when timing error is smaller than a half-frame.
+def read_exact(response,length):
+    """Read exactly length bytes without ever asking for bytes after them."""
+    if length<0:raise ValueError("Invalid read length")
+    parts=bytearray()
+    while len(parts)<length:
+        chunk=response.read(length-len(parts))
+        if not chunk:raise ValueError("Incomplete MP3 fragment")
+        if len(chunk)>length-len(parts):raise ValueError("Unexpected audio response")
+        parts.extend(chunk)
+    return bytes(parts)
+
+def read_mp3_segment(response,duration_ms):
+    """Read only the exact complete CBR MPEG-1 Layer III frames of a sentence.
+
+    The worker strips ID3 and reports duration rounded to 10ms. Reading a
+    generous range in one call can block on the next sentence: progressive
+    audio sends each completed segment, then waits for pending ones. Stop as
+    soon as this segment's frame count is satisfied, even if the HTTP range
+    advertises more bytes.
     """
-    if not isinstance(duration_ms,(int,float)) or not 0<duration_ms<=180000:raise ValueError("Invalid segment duration")
-    offset=0;count=None;sample_rate=None
+    if type(duration_ms) not in (int,float) or not 0<duration_ms<=180000:raise ValueError("Invalid segment duration")
+    raw=bytearray();count=None;sample_rate=None
     bitrates=(0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0)
     while count is None or count>0:
-        if offset+4>len(data):raise ValueError("Incomplete MP3 fragment")
-        h=int.from_bytes(data[offset:offset+4],"big")
+        header=read_exact(response,4)
+        h=int.from_bytes(header,"big")
         if (h&0xffe00000)!=0xffe00000 or ((h>>19)&3)!=3 or ((h>>17)&3)!=1:raise ValueError("Unexpected MP3 frame")
         index=(h>>10)&3;rate=(44100,48000,32000,0)[index];kb=bitrates[(h>>12)&15]
         if not rate or kb!=128:raise ValueError("Unexpected stream encoding")
         if sample_rate is None:sample_rate=rate;count=max(1,round(duration_ms*rate/1152000))
         elif rate!=sample_rate:raise ValueError("Changing MP3 sample rate")
         size=144000*kb//rate+((h>>9)&1)
-        if offset+size>len(data):raise ValueError("Incomplete MP3 frame")
-        offset+=size;count-=1
-    return data[:offset]
+        raw.extend(header);raw.extend(read_exact(response,size-4));count-=1
+    return bytes(raw)
+
+def exact_mp3_segment(data,duration_ms):
+    return read_mp3_segment(io.BytesIO(data),duration_ms)
 
 class PhoneStream:
     def __init__(self,api,api_error,doc_id,opener,read_json,save_json,state):
@@ -177,8 +193,12 @@ class PhoneStream:
         try:
             with self.opener.open(urllib.request.Request(url,headers={"Range":f"bytes=0-{length-1}","Accept":"audio/mpeg"}),timeout=45) as response:
                 if response.status!=206 or response.headers.get("Content-Type","").split(";")[0]!="audio/mpeg":self.fail(502,"Unexpected segment audio response")
-                raw=response.read(length)
-            return exact_mp3_segment(raw,duration)
+                # The range is an upper bound because frame padding can vary.
+                # A Content-Range ending earlier is valid for the final slot.
+                match=re.fullmatch(r"bytes 0-([0-9]+)/([0-9]+)",response.headers.get("Content-Range",""))
+                if not match or int(match[1])>=length or int(match[1])>=int(match[2]):
+                    self.fail(502,"Unexpected segment audio range")
+                return read_mp3_segment(response,duration)
         except (ValueError,OSError) as exc:self.fail(502,"Could not read exact MP3 segment")
     def segment_relay(self,handler,token,n):
         raw=self.segment_audio(token,n)

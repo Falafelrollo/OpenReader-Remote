@@ -47,7 +47,7 @@ static partial class Setup {
     static int CurrentCode(string dir){
         if(!Installed(dir))return BridgeCode;
         int code;
-        if(!Int32.TryParse(File.ReadAllText(Path.Combine(dir,"version-code.txt")).Trim(),out code)||code<BridgeCode)throw new InvalidDataException("Bridge version code is invalid.");
+        if(!Int32.TryParse(File.ReadAllText(Path.Combine(dir,"version-code.txt")).Trim(),out code)||code<MinimumBridgeCode)throw new InvalidDataException("Bridge version code is invalid.");
         return code;
     }
     static void AtomicWrite(string path,string content){
@@ -250,7 +250,7 @@ static partial class Setup {
         var release=new Release{Version=TextValue(Get(p,"version")),Tag=TextValue(Get(p,"tag")),Hash=TextValue(Get(p,"sha256"))};
         if(!(Get(p,"versionCode") is int)||!(Get(p,"size") is int))throw new InvalidDataException("Invalid version or size.");
         release.Code=(int)Get(p,"versionCode");release.Size=(int)Get(p,"size");
-        if(!VersionPattern.IsMatch(release.Version)||release.Tag!="v"+release.Version||!Regex.IsMatch(release.Hash,@"^[a-f0-9]{64}$")||release.Code<BridgeCode||release.Size<=0||release.Size>MaxZip)throw new InvalidDataException("Invalid bridge release identity.");
+        if(!VersionPattern.IsMatch(release.Version)||release.Tag!="v"+release.Version||!Regex.IsMatch(release.Hash,@"^[a-f0-9]{64}$")||release.Code<MinimumBridgeCode||release.Size<=0||release.Size>MaxZip)throw new InvalidDataException("Invalid bridge release identity.");
         return release;
     }
     static RSAParameters ReleaseKey(){
@@ -425,6 +425,83 @@ static partial class Setup {
         }
     }
 
+    static readonly string[] RequiredScopes={"reader:read","reader:control","documents:read","documents:write","audio:generate","offline_access"};
+    sealed class AuthorizationState{
+        public string Status;
+        public List<string> Missing=new List<string>();
+        public bool PlaybackAuthorized;
+    }
+    static AuthorizationState UnknownAuthorization(){return new AuthorizationState{Status="unknown"};}
+    static AuthorizationState MissingAuthorization(){return new AuthorizationState{Status="missing",Missing=new List<string>(RequiredScopes),PlaybackAuthorized=false};}
+    static AuthorizationState ParseAuthorization(Dictionary<string,object> doc){
+        string status=TextValue(Get(doc,"status"));
+        if(status!="ready"&&status!="missing"&&status!="upgrade_required")return UnknownAuthorization();
+        var result=new AuthorizationState{Status=status,PlaybackAuthorized=IsTrue(Get(doc,"playbackAuthorized"))};
+        // Accept only bounded scope identifiers from the authenticated bridge; future signed bridge releases may add permissions. Never display arbitrary server-supplied text.
+        var raw=Get(doc,"missingScopes") as object[];
+        if(raw==null||raw.Length>20)return UnknownAuthorization();
+        foreach(object value in raw){
+            string scope=TextValue(value);
+            if(!Regex.IsMatch(scope,@"^[a-z][a-z0-9_.:-]{0,79}$"))return UnknownAuthorization();
+            if(!result.Missing.Contains(scope))result.Missing.Add(scope);
+        }
+        result.Missing.Sort(StringComparer.Ordinal);
+        if(status=="ready"&&result.Missing.Count!=0)return UnknownAuthorization();
+        if(status=="upgrade_required"&&result.Missing.Count==0)return UnknownAuthorization();
+        if(status=="missing"&&result.Missing.Count==0)return MissingAuthorization();
+        return result;
+    }
+    static AuthorizationState LegacyAuthorization(string path){
+        if(!File.Exists(path))return MissingAuthorization();
+        try{
+            var doc=ReadObject(path,64*1024);
+            if(String.IsNullOrEmpty(TextValue(Get(doc,"access_token"))))return MissingAuthorization();
+            object raw=Get(doc,"scope");
+            if(raw!=null&&!(raw is string))return UnknownAuthorization();
+            string scope=TextValue(raw);
+            // Older grants have no scope metadata. Preserve their ordinary playback
+            // access and ask only about the new book-specific voice permission.
+            var known=new HashSet<string>(String.IsNullOrWhiteSpace(scope)?
+                new[]{"reader:read","reader:control","documents:read","audio:generate","offline_access"}:
+                scope.Split((char[])null,StringSplitOptions.RemoveEmptyEntries),StringComparer.Ordinal);
+            var result=new AuthorizationState{Status="ready",PlaybackAuthorized=true};
+            foreach(string required in RequiredScopes)if(!known.Contains(required)){
+                result.Missing.Add(required);
+                if(required!="documents:write")result.PlaybackAuthorized=false;
+            }
+            if(result.Missing.Count>0)result.Status="upgrade_required";
+            result.Missing.Sort(StringComparer.Ordinal);return result;
+        }catch{return UnknownAuthorization();}
+    }
+    static AuthorizationState ReadAuthorization(string dir){
+        if(!Installed(dir))return UnknownAuthorization();
+        bool old=CurrentVersion(dir)=="2.22";
+        string oldGrant=Path.Combine(Local,"OpenReaderRemote","oauth.json");
+        // A manually started listener is not ours: do not inspect or reauthorize it.
+        bool managed=Managed(dir);
+        if(managed){
+            try{return ParseAuthorization(BridgeRequest("/v1/bridge/authorization",null));}
+            catch(WebException e){
+                var response=e.Response as HttpWebResponse;
+                if(response!=null){using(response){if(old&&response.StatusCode==HttpStatusCode.NotFound)return LegacyAuthorization(oldGrant);}}
+                return UnknownAuthorization();
+            }catch{return UnknownAuthorization();}
+        }
+        if(PortOpen()||ListenerPid()!=0)return UnknownAuthorization();
+        if(old)return LegacyAuthorization(oldGrant);
+        try{
+            var result=Bridge(dir,"auth-status",15);
+            return result.Code==0?ParseAuthorization(Parse(result.Out)):UnknownAuthorization();
+        }catch{return UnknownAuthorization();}
+    }
+    static string AuthorizationSignature(AuthorizationState info){
+        var required=new List<string>(RequiredScopes);required.Sort(StringComparer.Ordinal);
+        var missing=new List<string>(info.Missing);missing.Sort(StringComparer.Ordinal);
+        return String.Join("|",required.ToArray())+":"+String.Join("|",missing.ToArray());
+    }
+    static bool ShouldOfferAuthorization(AuthorizationState info,string prior){
+        return (info.Status=="missing"||info.Status=="upgrade_required")&&info.Missing.Count>0&&AuthorizationSignature(info)!=prior;
+    }
     static bool ManagerSelfTest(string root){
         // Isolated fixture: no production process, credential or startup access.
         try{
@@ -458,6 +535,41 @@ static partial class Setup {
             var req=Parse(EncodeJSON(new{id=rid,action="install",version="2.23",created=Now()}));
             if(DecodeRequest(req,Now(),"")==null||DecodeRequest(req,Now(),rid)!=null||DecodeRequest(req,Now()+301,"")!=null)return false;
             req["version"]="../../other";if(DecodeRequest(req,Now(),"")!=null)return false;
+            // Compatibility and prompt eligibility: a manager upgrade does not obsolete
+            // the prior managed bridge version or re-prompt for an unchanged missing grant.
+            string oldDir=Path.Combine(root,"bridge-2.22");
+            Directory.CreateDirectory(Path.Combine(oldDir,"python"));
+            File.WriteAllText(Python(oldDir),"fixture");
+            foreach(string module in ModuleNames)File.WriteAllText(Path.Combine(oldDir,module),"# fixture");
+            File.WriteAllText(Path.Combine(oldDir,"installed.txt"),"2.22");
+            File.WriteAllText(Path.Combine(oldDir,"version-code.txt"),"26");
+            if(!Installed(oldDir)||CurrentVersion(oldDir)!="2.22"||CurrentCode(oldDir)!=26)return false;
+            using(var oldSigner=new RSACryptoServiceProvider(2048,new CspParameters(24))){
+                oldSigner.PersistKeyInCsp=false;
+                byte[] payload=Encoding.UTF8.GetBytes(EncodeJSON(new{version="2.22",versionCode=26,sha256=new string('a',64),size=10,tag="v2.22"}));
+                byte[] envelope=Encoding.UTF8.GetBytes(EncodeJSON(new{payload=Convert.ToBase64String(payload),signature=Convert.ToBase64String(oldSigner.SignData(payload,CryptoConfig.MapNameToOID("SHA256")))}));
+                var oldRelease=DecodeManifest(envelope,oldSigner.ExportParameters(false));
+                if(IsNewer(oldRelease,oldDir))return false;
+            }
+            var readyAuth=ParseAuthorization(Parse(EncodeJSON(new{status="ready",missingScopes=new string[0],playbackAuthorized=true})));
+            if(readyAuth.Status!="ready"||ShouldOfferAuthorization(readyAuth,""))return false;
+            var missingAuth=ParseAuthorization(Parse(EncodeJSON(new{status="missing",missingScopes=RequiredScopes,playbackAuthorized=false})));
+            if(!ShouldOfferAuthorization(missingAuth,"")||ShouldOfferAuthorization(missingAuth,AuthorizationSignature(missingAuth)))return false;
+            var voiceAuth=ParseAuthorization(Parse(EncodeJSON(new{status="upgrade_required",missingScopes=new[]{"documents:write"},playbackAuthorized=true})));
+            if(!ShouldOfferAuthorization(voiceAuth,AuthorizationSignature(missingAuth))||ShouldOfferAuthorization(voiceAuth,AuthorizationSignature(voiceAuth))||!voiceAuth.PlaybackAuthorized)return false;
+            var otherAuth=ParseAuthorization(Parse(EncodeJSON(new{status="upgrade_required",missingScopes=new[]{"audio:generate"},playbackAuthorized=false})));
+            if(!ShouldOfferAuthorization(otherAuth,AuthorizationSignature(voiceAuth)))return false;
+            var unknownAuth=ParseAuthorization(Parse(EncodeJSON(new{status="unknown",missingScopes=new string[0],playbackAuthorized=false})));
+            var futureScope=ParseAuthorization(Parse(EncodeJSON(new{status="upgrade_required",missingScopes=new[]{"documents:future"},playbackAuthorized=true})));
+            var unexpectedScope=ParseAuthorization(Parse(EncodeJSON(new{status="upgrade_required",missingScopes=new[]{"bad\nmessage"},playbackAuthorized=false})));
+            if(ShouldOfferAuthorization(unknownAuth,"")||ShouldOfferAuthorization(unexpectedScope,"")||!ShouldOfferAuthorization(futureScope,AuthorizationSignature(voiceAuth)))return false;
+            string grant=Path.Combine(root,"fixture-grant.json");
+            if(!ShouldOfferAuthorization(LegacyAuthorization(grant),""))return false;
+            File.WriteAllText(grant,EncodeJSON(new{access_token="fixture"}));
+            var legacy=LegacyAuthorization(grant);
+            if(legacy.Status!="upgrade_required"||!legacy.PlaybackAuthorized||AuthorizationSignature(legacy)!=AuthorizationSignature(voiceAuth))return false;
+            File.WriteAllText(grant,EncodeJSON(new{access_token="fixture",scope=String.Join(" ",RequiredScopes)}));
+            if(LegacyAuthorization(grant).Status!="ready")return false;
             if(ReleaseKey().Modulus.Length<256)return false;
             var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);
             listener.Start();

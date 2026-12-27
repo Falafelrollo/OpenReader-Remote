@@ -18,26 +18,26 @@ class ManagementTests(unittest.TestCase):
     def tearDown(self):
         self.maintenance_patch.stop();self.phone_patch.stop();self.state_patch.stop();self.temp.cleanup()
     def status(self,**changes):
-        status={"managed":True,"version":bridge.BRIDGE_VERSION,"updated":time.time(),"state":"available","availableVersion":"2.23","message":"private hidden"}
+        status={"managed":True,"version":bridge.BRIDGE_VERSION,"updated":time.time(),"state":"available","availableVersion":"2.24","message":"private hidden"}
         status.update(changes);bridge.save_json(bridge.manager_dir()/"status.json",status)
     def test_manager_status_and_freshness(self):
         self.assertFalse(bridge.dispatch("GET","/v1/bridge/update")["managed"])
         self.status()
         result=bridge.dispatch("GET","/v1/bridge/update")
-        self.assertTrue(result["managed"]);self.assertEqual(result["availableVersion"],"2.23")
+        self.assertTrue(result["managed"]);self.assertEqual(result["availableVersion"],"2.24")
         self.assertNotIn("private hidden",str(result))
         self.status(updated=time.time()-60);self.assertFalse(bridge.manager_status()["managerOnline"])
         self.status(managed=False);self.assertFalse(bridge.manager_status()["managed"])
         self.status(version="1.0");self.assertFalse(bridge.manager_status()["managed"])
-        self.assertEqual(bridge.dispatch("GET","/v1/bridge/health"),{"ok":True,"version":"2.22"})
+        self.assertEqual(bridge.dispatch("GET","/v1/bridge/health"),{"ok":True,"version":bridge.BRIDGE_VERSION})
     def test_manager_requests(self):
         self.status()
-        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":"2.24"})
-        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":"2.23","url":"https://example.invalid"})
-        r=bridge.manager_request({"action":"install","version":"2.23"})
+        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":"2.25"})
+        with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":"2.24","url":"https://example.invalid"})
+        r=bridge.manager_request({"action":"install","version":"2.24"})
         self.assertEqual(r["state"],"waiting")
         request=bridge.read_json(bridge.manager_dir()/"request.json")
-        self.assertEqual(request["version"],"2.23");self.assertRegex(request["id"],r"^[a-f0-9]{32}$")
+        self.assertEqual(request["version"],"2.24");self.assertRegex(request["id"],r"^[a-f0-9]{32}$")
         with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"check"})
         (bridge.manager_dir()/"last-request.txt").write_text(request["id"])
         self.assertEqual(bridge.manager_request({"action":"check"})["state"],"checking")
@@ -108,6 +108,23 @@ class ManagementTests(unittest.TestCase):
         with patch.object(bridge,"api",return_value=self.fake_voice(provider="cloud")) as api,self.assertRaises(bridge.APIError):
             bridge.voice_details(ID)
         self.assertEqual(api.call_count,1)
+    def test_authorization_status_no_credentials(self):
+        required=bridge.SCOPES.split()
+        result=bridge.authorization_status()
+        self.assertEqual(result["status"],"missing")
+        self.assertEqual(result["missingScopes"],required)
+        grant={"access_token":"secret-test-token","refresh_token":"secret-test-refresh"}
+        bridge.save_json(self.state/"oauth.json",grant)
+        old=bridge.dispatch("GET","/v1/bridge/authorization")
+        self.assertEqual(old["status"],"upgrade_required");self.assertEqual(old["missingScopes"],["documents:write"])
+        self.assertTrue(old["playbackAuthorized"])
+        grant["scope"]=bridge.SCOPES;bridge.save_json(self.state/"oauth.json",grant)
+        ready=bridge.authorization_status();self.assertEqual(ready["status"],"ready");self.assertEqual(ready["missingScopes"],[])
+        self.assertNotIn("secret-test",str(ready))
+        grant["scope"]="documents:read";bridge.save_json(self.state/"oauth.json",grant)
+        self.assertFalse(bridge.authorization_status()["playbackAuthorized"])
+        grant.pop("refresh_token");grant["expires_at"]=time.time()-1;bridge.save_json(self.state/"oauth.json",grant)
+        self.assertEqual(bridge.authorization_status()["status"],"missing")
     def test_authenticated_manager_endpoints(self):
         self.status()
         server=bridge.http.server.ThreadingHTTPServer(("127.0.0.1",0),bridge.Handler)

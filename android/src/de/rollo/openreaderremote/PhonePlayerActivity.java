@@ -16,6 +16,7 @@ import org.json.*;
 public class PhonePlayerActivity extends Activity {
     private static final int BG=Color.rgb(12,19,24),PANEL=Color.rgb(26,39,47),FG=Color.rgb(236,245,243),MUTED=Color.rgb(152,176,178),ACCENT=Color.rgb(70,219,179);
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong,addBookmark;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,800);}}};
@@ -107,7 +108,29 @@ public class PhonePlayerActivity extends Activity {
     private void loadApi(){
         base=connection.base;key=connection.pairKey;try{api=new PhoneApi(base,key);}catch(Exception e){api=null;}
     }
-    private void refreshConnectionStatus(){connectionStatus.setText(api==null?"Not paired. Connect Tailscale and enter the PC address and pairing key.":"Private Tailscale connection configured");}
+    private void refreshConnectionStatus(){
+        final PhoneApi a=api;long now=SystemClock.elapsedRealtime();
+        if(a!=null&&a==authorizationApi&&currentTab==2&&now-authorizationStarted<1000)return;
+        final int request=++authorizationGeneration;
+        connectionStatus.setTextColor(MUTED);
+        connectionStatus.setText(a==null?"Not paired. Connect Tailscale and enter the PC address and pairing key.":"Private Tailscale connection configured");
+        if(a==null||currentTab!=2||authorizationWorker.isShutdown())return;
+        authorizationApi=a;authorizationStarted=now;
+        authorizationWorker.submit(()->{
+            try{
+                AuthorizationNotice notice=PhoneApi.authorizationNotice(a.authorizationStatus());
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()||api!=a||request!=authorizationGeneration)return;
+                    String summary="Private Tailscale connection configured";
+                    if(notice.actionRequired()){
+                        connectionStatus.setTextColor(Color.rgb(255,211,140));
+                        summary+="\n\n"+notice.warning();
+                    }else if("ready".equals(notice.status))summary+="\nOpenReader authorization ready.";
+                    connectionStatus.setText(summary);
+                });
+            }catch(Exception ignored){/* Keep the neutral connection label if authorization cannot be checked. */}
+        });
+    }
     private void showTab(int tab){
         if(tabs==null)return;currentTab=tab;content.removeAllViews();
         View page=tab==0?playerView:tab==1?remote.view:optionsView;
@@ -115,7 +138,7 @@ public class PhonePlayerActivity extends Activity {
         for(int i=0;i<tabs.length;i++){
             boolean active=i==tab;tabs[i].setBackground(box(active?ACCENT:PANEL));tabs[i].setTextColor(active?BG:FG);tabs[i].setSelected(active);
         }
-        if(remote!=null)remote.setVisible(resumed&&tab==1);
+        if(remote!=null)remote.setVisible(resumed&&tab==1);if(tab==2)refreshConnectionStatus();
     }
     private void restoreBook(){
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
@@ -339,7 +362,7 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setBackground(box(primary?ACCENT:PANEL));b.setTextColor(primary?BG:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();worker.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&same()&&PhonePlaybackService.snapshot.active){reader.following=true;reader.follow.setText("Following audio");reader.current=-1;reader.jumpOnUpdate=true;}h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){

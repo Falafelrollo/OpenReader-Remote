@@ -24,6 +24,14 @@ final class PhoneApi {
     }
     JSONObject bridgeUpdate(JSONObject command)throws Exception{return req("/v1/bridge/update",command,8000);}
     JSONObject bridgeHealth()throws Exception{return req("/v1/bridge/health",null,4000,4000);}
+    JSONObject authorizationStatus()throws Exception{return req("/v1/bridge/authorization",null,4000,4000);}
+    static AuthorizationNotice authorizationNotice(JSONObject response){
+        ArrayList<String> scopes=new ArrayList<>();JSONArray missing=response.optJSONArray("missingScopes");
+        if(missing!=null)for(int i=0;i<Math.min(missing.length(),100);i++){
+            Object scope=missing.opt(i);if(scope instanceof String)scopes.add((String)scope);
+        }
+        return new AuthorizationNotice(response.optString("status","unknown"),response.optBoolean("playbackAuthorized",false),scopes);
+    }
     JSONObject updateInfo()throws Exception{return req("/v1/update",null,12000);}
     JSONObject post(String path,JSONObject body)throws Exception{return req(path,body);}
     JSONObject textWindow(String documentId,int ordinal)throws Exception{return req("/v1/phone/text",data("documentId",documentId,"ordinal",ordinal),5000);}
