@@ -1,0 +1,37 @@
+name: Build and verify Windows manager 2.2
+on:
+  push:
+    branches:
+      - release/windows-manager-v2.2
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Fetch exact source, build, and test previous-wizard migration
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          function FetchFile($path,$ref) {
+            $data=gh api "repos/$($env:GITHUB_REPOSITORY)/contents/${path}?ref=$ref" --jq .content
+            if($LASTEXITCODE -ne 0){throw "Git source download failed: $path"}
+            $full=Join-Path (Get-Location) $path
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
+            [IO.File]::WriteAllBytes($full,[Convert]::FromBase64String(($data -join "")))
+          }
+          foreach($path in @('bridge.py','phone_stream.py','update_channel.py','build_windows_setup.py','windows/SetupWizard.cs','windows/BridgeManager.cs','windows/BridgeReleaseKey.cs','windows/test_legacy_migration.ps1')){
+            FetchFile $path '19a08a56c55235a9293cec6784dfe91667bf843d'
+          }
+          python build_windows_setup.py --self-test
+          if($LASTEXITCODE -ne 0){throw 'Windows manager build or self-test failed'}
+          $exe='android/build/windows-setup/OpenReader-Remote-Setup.exe'
+          & ./windows/test_legacy_migration.ps1 -NewExe $exe
+          if($LASTEXITCODE -ne 0){throw 'Legacy migration integration test failed'}
+          $digest=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'OpenReader-Remote-Setup.exe.sha256'),"$digest  OpenReader-Remote-Setup.exe"+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+          gh release create windows-manager-v2.2 $exe OpenReader-Remote-Setup.exe.sha256 --repo $env:GITHUB_REPOSITORY --target '19a08a56c55235a9293cec6784dfe91667bf843d' --title 'Windows tray manager 2.2 (bridge v2.23)' --notes 'Start bridge offers confirmed migration from the verified old v2.18 setup wizard. It waits for idle playback checkpoints, validates the old process and restores it if the new bridge cannot start. Manually started and unrelated listeners are never stopped. Android and bridge versions are unchanged.' --latest=false
+          if($LASTEXITCODE -ne 0){throw 'Manager release failed'}
