@@ -17,6 +17,15 @@ final class AppearancePalette {
     };
     static AppearancePalette find(String key){for(AppearancePalette p:ALL)if(p.key.equals(key))return p;return ALL[0];}
     static int index(String key){for(int i=0;i<ALL.length;i++)if(ALL[i].key.equals(key))return i;return 0;}
+    private static int mix(int a,int b,int percent){
+        int inverse=100-percent;
+        int red=(((a>>16)&255)*inverse+((b>>16)&255)*percent+50)/100;
+        int green=(((a>>8)&255)*inverse+((b>>8)&255)*percent+50)/100;
+        int blue=((a&255)*inverse+(b&255)*percent+50)/100;
+        return 0xff000000|(red<<16)|(green<<8)|blue;
+    }
+    int wordCard(){return mix(panel,accent,16);}
+    int wordBorder(){return mix(panel,accent,55);}
     static int readingSize(int size){return Math.max(16,Math.min(28,size));}
     static int radius(boolean compact,int normal){return compact?5:normal;}
 }

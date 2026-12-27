@@ -8,9 +8,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
-import android.text.Spannable;
-import android.text.style.BackgroundColorSpan;
-import android.text.style.ForegroundColorSpan;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.TreeMap;
@@ -613,17 +610,13 @@ public class PhonePlayerActivity extends Activity {
         void refreshWordRow(int n){
             int index=indices.indexOf(n)-list.getFirstVisiblePosition();
             if(index<0||index>=list.getChildCount())return;
-            View child=list.getChildAt(index);if(child instanceof TextView&&Integer.valueOf(n).equals(child.getTag()))applyWordSpan((TextView)child,n);
+            View child=list.getChildAt(index);if(child instanceof ReaderSentenceView&&Integer.valueOf(n).equals(child.getTag()))applyWordSpan((ReaderSentenceView)child,n);
         }
-        void applyWordSpan(TextView view,int n){
-            if(!(view.getText() instanceof Spannable))return;
-            Spannable value=(Spannable)view.getText();
-            for(BackgroundColorSpan span:value.getSpans(0,value.length(),BackgroundColorSpan.class))value.removeSpan(span);
-            for(ForegroundColorSpan span:value.getSpans(0,value.length(),ForegroundColorSpan.class))value.removeSpan(span);
+        void applyWordSpan(ReaderSentenceView view,int n){
+            CharSequence value=view.getText();
             if(appearance.wordHighlight&&n==wordOrdinal&&wordSpan!=null&&timingMatches&&android.text.TextUtils.equals(value,lastTimedText)&&wordSpan.first>=0&&wordSpan.end<=value.length()){
-                value.setSpan(new BackgroundColorSpan(BG),wordSpan.first,wordSpan.end,Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                value.setSpan(new ForegroundColorSpan(FG),wordSpan.first,wordSpan.end,Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
+                view.markWord(wordSpan.first,wordSpan.end,appearance);
+            }else view.markWord(-1,-1,appearance);
         }
         int visibleOrdinal(){
             if(indices.isEmpty())return currentOrdinal();
@@ -722,8 +715,8 @@ public class PhonePlayerActivity extends Activity {
             @Override public long getItemId(int i){return indices.get(i);}
             @Override public boolean hasStableIds(){return true;}
             @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
-                TextView t=recycled instanceof TextView?(TextView)recycled:text("",appearance.readingSize,FG,false);
-                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setTag(indices.get(i));t.setText(contents.get(i),appearance.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);t.setTextColor(hot?ON_ACCENT:skipped?MUTED:FG);applyWordSpan(t,indices.get(i));t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(box(hot?ACCENT:PANEL));
+                ReaderSentenceView t=recycled instanceof ReaderSentenceView?(ReaderSentenceView)recycled:new ReaderSentenceView(PhonePlayerActivity.this);t.setTextSize(appearance.readingSize);
+                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setTag(indices.get(i));t.setText(contents.get(i),appearance.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);t.setTextColor(appearance.readerColor(hot,skipped));applyWordSpan(t,indices.get(i));t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(appearance.readerCard(PhonePlayerActivity.this,hot));
                 t.setPadding(dp(12),dp(9),dp(12),dp(9));t.setLineSpacing(dp(2),1.16f);return t;
             }
         }

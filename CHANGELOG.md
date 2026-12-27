@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.35 (development preview)
+- Refine spoken-word highlighting with a softly theme-tinted active sentence, subtle outline and rounded accent-colored word marker, instead of a harsh inverted rectangle. Word text stays legible, with no change to wrapping or timing. The Appearance preview shows the same style.
+
 ## 2.34 (development preview)
 - Optional Highlight spoken word switch in Appearance. Real Kokoro word timings accompany each exact numbered audio segment; the phone uses current decoder media position at any playback speed, including pause/resume and skipping. Missing, invalid or mismatched timing data falls back to sentence highlighting without blocking audio.
 - Requires PC bridge v2.34 for word timings; older bridges still play normally. Windows manager 2.3 includes the updated bridge for fresh installs.

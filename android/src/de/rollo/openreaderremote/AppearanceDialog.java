@@ -17,7 +17,7 @@ final class AppearanceDialog {
     private CheckBox systemBrightness,wordHighlight;
     private TextView brightnessLabel;
     private AlertDialog dialog;
-    private TextView sizeLabel,previewHeading,previewText,previewHighlight;
+    private TextView sizeLabel,previewHeading,previewText;private ReaderSentenceView previewHighlight;
     private LinearLayout preview;
     AppearanceDialog(Activity host,AppearanceSettings original,Consumer<AppearanceSettings> apply){this.host=host;this.original=original;this.apply=apply;}
     private int dp(float v){return (int)(host.getResources().getDisplayMetrics().density*v+0.5f);}
@@ -35,9 +35,10 @@ final class AppearanceDialog {
         if(dialog!=null&&dialog.isShowing()){next.brightness(host.getWindow());next.brightness(dialog.getWindow());}
         preview.setBackground(next.box(host,p.bg,14));previewHeading.setTextColor(p.accent);
         previewText.setTextSize(next.readingSize);previewText.setTextColor(p.fg);previewText.setBackground(next.box(host,p.panel,14));
-        previewHighlight.setTextSize(next.readingSize);previewHighlight.setTextColor(p.onAccent);previewHighlight.setBackground(next.box(host,p.accent,14));
+        previewHighlight.setTextSize(next.readingSize);previewHighlight.setTextColor(next.readerColor(true,false));previewHighlight.setBackground(next.readerCard(host,true));
         String sample="This is the current sentence.";
-        if(next.wordHighlight){android.text.SpannableString demo=new android.text.SpannableString(sample);int start=sample.indexOf("current"),end=start+"current".length();demo.setSpan(new android.text.style.BackgroundColorSpan(p.bg),start,end,android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);demo.setSpan(new android.text.style.ForegroundColorSpan(p.fg),start,end,android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);previewHighlight.setText(demo);}else previewHighlight.setText(sample);
+        previewHighlight.setText(sample,next.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);
+        int start=sample.indexOf("current");previewHighlight.markWord(next.wordHighlight?start:-1,next.wordHighlight?start+"current".length():-1,next);
     }
     void show(){
         LinearLayout form=new LinearLayout(host);form.setOrientation(1);form.setPadding(dp(20),dp(8),dp(20),dp(12));
@@ -54,7 +55,7 @@ final class AppearanceDialog {
         preview=new LinearLayout(host);preview.setOrientation(1);preview.setPadding(dp(10),dp(10),dp(10),dp(10));
         previewHeading=label("READ ALONG PREVIEW",12,true);add(preview,previewHeading,6);
         previewText=label("The lantern illuminated the quiet path.",19,false);previewText.setPadding(dp(10),dp(8),dp(10),dp(8));add(preview,previewText,4);
-        previewHighlight=label("This is the current sentence.",19,false);previewHighlight.setPadding(dp(10),dp(8),dp(10),dp(8));add(preview,previewHighlight,0);add(form,preview,0);
+        previewHighlight=new ReaderSentenceView(host);previewHighlight.setText("This is the current sentence.");previewHighlight.setTextSize(19);previewHighlight.setPadding(dp(10),dp(8),dp(10),dp(8));add(preview,previewHighlight,0);add(form,preview,0);
         AdapterView.OnItemSelectedListener listen=new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> parent,View view,int position,long id){refresh();}public void onNothingSelected(AdapterView<?> parent){}};
         themes.setOnItemSelectedListener(listen);shape.setOnItemSelectedListener(listen);followMode.setOnItemSelectedListener(listen);
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int progress,boolean user){refresh();}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});

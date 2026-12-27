@@ -13,6 +13,7 @@ public class AppearancePaletteTest {
             yes(AppearancePalette.find(p.key)==p&&AppearancePalette.ALL[AppearancePalette.index(p.key)]==p,"theme lookup");
             contrast(p.fg,p.bg,p.key+" main text");contrast(p.fg,p.panel,p.key+" card text");contrast(p.fg,p.inset,p.key+" inset text");
             contrast(p.muted,p.bg,p.key+" muted background");contrast(p.muted,p.panel,p.key+" muted card");
+            contrast(p.fg,p.wordCard(),p.key+" softly tinted sentence");contrast(p.accent,p.wordCard(),p.key+" word marker contrast");yes(p.wordCard()!=p.panel&&p.wordCard()!=p.accent,p.key+" subtle active tint");
             contrast(p.accent,p.bg,p.key+" accent background");contrast(p.accent,p.panel,p.key+" accent panel");contrast(p.onAccent,p.accent,p.key+" active text");contrast(p.warning,p.panel,p.key+" warning");
         }
         yes(AppearancePalette.readingSize(0)==16&&AppearancePalette.readingSize(99)==28&&AppearancePalette.readingSize(19)==19,"font clamp");

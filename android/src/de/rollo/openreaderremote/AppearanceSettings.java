@@ -39,5 +39,12 @@ final class AppearanceSettings {
     GradientDrawable box(Context c,int color,int normalRadius){
         GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(c.getResources().getDisplayMetrics().density*AppearancePalette.radius(compact,normalRadius));return d;
     }
+    GradientDrawable readerCard(Context c,boolean active){
+        if(!active)return box(c,palette.panel,14);
+        if(!wordHighlight)return box(c,palette.accent,14);
+        GradientDrawable d=box(c,palette.wordCard(),14);
+        d.setStroke(Math.max(1,Math.round(c.getResources().getDisplayMetrics().density)),palette.wordBorder());return d;
+    }
+    int readerColor(boolean active,boolean skipped){return active?(wordHighlight?palette.fg:palette.onAccent):skipped?palette.muted:palette.fg;}
     int ripple(boolean primary){return primary?0x33000000:(palette.accent&0x00ffffff)|0x26000000;}
 }
