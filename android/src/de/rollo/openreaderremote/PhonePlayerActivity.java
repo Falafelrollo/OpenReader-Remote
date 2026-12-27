@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private Button[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
-    private LinearLayout listeningCard;private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private Button play,previous,next,slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
+    private LinearLayout listeningCard;private TextView title,status,detail,speedLabel,boostLabel,batteryStatus;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
     @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=playerPreferences().getFloat("speed",1f);
@@ -40,9 +40,9 @@ public class PhonePlayerActivity extends Activity {
         LinearLayout card=new LinearLayout(this);listeningCard=card;card.setOrientation(1);tintButton(card,PANEL);card.setPadding(dp(16),dp(16),dp(16),dp(16));card.setOnClickListener(v->openReader());card.setFocusable(true);card.setTooltipText("Read along");status=text("Choose a book",14,ACCENT,true);title=text("No book selected",22,FG,true);detail=text("Choose a book to begin.",15,MUTED,false);add(card,status,-2,8);add(card,title,-2,8);add(card,detail,-2,0);add(root,card,-2,16);
         // A single, prominent playback toggle, flanked by sentence navigation.
         LinearLayout transport=new LinearLayout(this);transport.setGravity(Gravity.CENTER_VERTICAL);
-        previous=button("Previous",false);previous.setContentDescription("Previous sentence");
-        play=button("Play",true);play.setTextSize(20);
-        next=button("Next",false);next.setContentDescription("Next sentence");
+        previous=transportButton(TransportButton.Icon.PREVIOUS,"Previous sentence",false,26);
+        play=transportButton(TransportButton.Icon.PLAY,"Play on phone",true,32);
+        next=transportButton(TransportButton.Icon.NEXT,"Next sentence",false,26);
         for(Button b:new Button[]{previous,play,next}){
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(b==play?72:56),b==play?1.5f:1f);
             if(b!=previous)lp.leftMargin=dp(8);transport.addView(b,lp);
@@ -386,6 +386,7 @@ public class PhonePlayerActivity extends Activity {
         int ripple=appearance.ripple(color==ACCENT);
         b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(ripple),box(color),null));
     }
+    private TransportButton transportButton(TransportButton.Icon icon,String label,boolean primary,int size){TransportButton b=new TransportButton(this,icon,label,size);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
@@ -400,7 +401,7 @@ public class PhonePlayerActivity extends Activity {
         title.setText(name.isEmpty()?"No book selected":name);
         detail.setText(selectedReady?"Sentence "+(ordinal+1)+(count>0?" of "+count:"")+(voice.isEmpty()?"":"  ·  "+voice):"Select a book to prepare its reading plan.");
         speedLabel.setText(String.format(Locale.US,"%.1fx",speed));
-        play.setText(active?"Pause":same?"Resume":"Play");play.setContentDescription(active?"Pause phone playback":same?"Resume phone playback":"Play on phone");
+        play.setIcon(active?TransportButton.Icon.PAUSE:TransportButton.Icon.PLAY,active?"Pause phone playback":same?"Resume phone playback":"Play on phone");
         boolean ready=api!=null&&!busy&&selectedReady;
         play.setEnabled(!changingVoice&&(ready||active));previous.setEnabled(ready&&ordinal>0);next.setEnabled(ready&&(count<=0||ordinal<count-1));
         books.setEnabled(api!=null&&!busy);chapters.setEnabled(ready);bookmarks.setEnabled(ready);readAlong.setEnabled(ready);listeningCard.setEnabled(ready);
@@ -528,7 +529,7 @@ public class PhonePlayerActivity extends Activity {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
-        ListView list;FrameLayout textViewport;View followSpacer,textFade;TextView caption;Button playPause,follow,backText,nextText,done,prev,next,chapterNav,marks;SentenceAdapter adapter;
+        ListView list;FrameLayout textViewport;View followSpacer,textFade;TextView caption;TransportButton playPause,prev,next;Button follow,backText,nextText,done,chapterNav,marks;SentenceAdapter adapter;
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false;int current=-1,highlight=-1,loadGeneration;long retryAfter=0;
         void show(){
             caption=text("Loading text...",14,MUTED,false);
@@ -544,7 +545,7 @@ public class PhonePlayerActivity extends Activity {
             backText=button("Earlier text",false);nextText=button("Later text",false);
             backText.setOnClickListener(v->{browse(Math.max(0,indices.isEmpty()?currentOrdinal()-80:indices.get(0)-60));});
             nextText.setOnClickListener(v->{browse(Math.min(count-1,indices.isEmpty()?currentOrdinal()+80:indices.get(indices.size()-1)+1));});
-            playPause=button("Play",true);prev=button("Previous",false);next=button("Next",false);
+            playPause=transportButton(TransportButton.Icon.PLAY,"Play on phone",true,29);prev=transportButton(TransportButton.Icon.PREVIOUS,"Previous sentence",false,26);next=transportButton(TransportButton.Icon.NEXT,"Next sentence",false,26);
             prev.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));playPause.setOnClickListener(v->{if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
             chapterNav=button("Chapters",false);marks=button("Bookmarks",false);chapterNav.setOnClickListener(v->locations(false));marks.setOnClickListener(v->showBookmarks());
             layoutReader();dialog.setOnDismissListener(d->close());dialog.show();dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());update();
@@ -567,7 +568,7 @@ public class PhonePlayerActivity extends Activity {
             }else{
                 add(panel,caption,-2,8);row(panel,done,follow);
                 LinearLayout.LayoutParams textArea=new LinearLayout.LayoutParams(-1,0,1);textArea.bottomMargin=dp(8);panel.addView(textViewport,textArea);row(panel,backText,nextText);
-                LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next})controls.addView(b,new LinearLayout.LayoutParams(0,dp(52),1));add(panel,controls,-2,8);row(panel,chapterNav,marks);
+                LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),1);if(b!=prev)lp.leftMargin=dp(6);controls.addView(b,lp);}add(panel,controls,-2,8);row(panel,chapterNav,marks);
             }
             dialog.setContentView(panel);
             if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());}
@@ -594,7 +595,7 @@ public class PhonePlayerActivity extends Activity {
         void browse(int n){setFollowing(false);retryAfter=0;load(n);}
         void update(){
             if(closed||list==null)return;
-            int n=currentOrdinal();boolean active=same()&&PhonePlaybackService.snapshot.active;playPause.setText(active?"Pause":"Resume");
+            int n=currentOrdinal();boolean active=same()&&PhonePlaybackService.snapshot.active;playPause.setIcon(active?TransportButton.Icon.PAUSE:TransportButton.Icon.PLAY,active?"Pause phone playback":"Resume phone playback");
             if(n!=highlight){highlight=n;adapter.notifyDataSetChanged();}
             if(!following)return;
             if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){caption.setText("Sentence "+(n+1)+" / "+count+"  •  Tap to seek / Hold for skip rule");if(ReaderFollowMode.shouldAlign(following,appearance.followTop,jumpOnUpdate,i,list.getFirstVisiblePosition(),Math.min(indices.size()-1,list.getLastVisiblePosition())))list.setSelectionFromTop(i,ReaderFollowMode.offset(following,appearance.followTop,dp(72)));jumpOnUpdate=false;}}

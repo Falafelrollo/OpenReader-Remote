@@ -2,6 +2,7 @@
 
 ## 2.32 (development preview)
 - Give the reading area a small gap above its navigation buttons and a subtle theme-matched bottom fade only when text continues below the viewport. The fade does not intercept scrolling or text taps.
+- Replace Previous, Play/Pause and Next labels with theme-colored media-control icons in Player, Read along and Remote. Accessible descriptions and long-press tooltips identify each action.
 
 ## 2.31 (development preview)
 - Choose Natural scrolling or Current sentence at top in Options > Appearance, or long-press the Following audio/Browse text button in Read along. Top mode pins the current audible sentence to the top, leaves upcoming text below, and allows manual browsing normally. The preference is saved; rotation and returning to the app use the selected mode.

@@ -32,6 +32,7 @@ final class RemotePanel {
     private void pad(LinearLayout v,int n){v.setPadding(dp(n),dp(n),dp(n),dp(n));}
     private void add(LinearLayout root,View view,int height,int space){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(space);root.addView(view,lp);}
     private Button button(String label, boolean primary){Button b=new Button(host);b.setText(label);b.setAllCaps(false);b.setTextSize(17);b.setTextColor(primary?ON_ACCENT:FG);b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(appearance.ripple(primary)),box(primary?ACCENT:PANEL,14),null));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return b;}
+    private TransportButton transportButton(TransportButton.Icon icon,String label,boolean primary){TransportButton b=new TransportButton(host,icon,label,28);b.setTextColor(primary?ON_ACCENT:FG);b.setStateListAnimator(null);b.setElevation(0f);b.setTranslationZ(0f);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(appearance.ripple(primary)),box(primary?ACCENT:PANEL,14),null));return b;}
     RemotePanel(Activity host,ConnectionStore connection){
         this.host=host;appearance=AppearanceSettings.load(host);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;this.base=connection.base;this.pairKey=connection.pairKey;
         ScrollView scroll=new ScrollView(host);view=scroll;scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
@@ -43,10 +44,10 @@ final class RemotePanel {
         status=text("Not connected",14,ACCENT,true);title=text("No reader selected",22,FG,true);detail=text("Configure the private bridge in Options.",15,MUTED,false);
         add(card,status,-2,10);add(card,title,-2,8);add(card,detail,-2,0);add(root,card,-2,20);
         controls=new LinearLayout(host);controls.setOrientation(1);
-        LinearLayout row=new LinearLayout(host);row.setOrientation(0);play=button("▶  Play",true);pause=button("Ⅱ  Pause",false);
+        LinearLayout row=new LinearLayout(host);row.setOrientation(0);play=transportButton(TransportButton.Icon.PLAY,"Play on desktop",true);pause=transportButton(TransportButton.Icon.PAUSE,"Pause desktop playback",false);
         LinearLayout.LayoutParams half=new LinearLayout.LayoutParams(0,dp(64),1);half.rightMargin=dp(8);row.addView(play,half);half=new LinearLayout.LayoutParams(0,dp(64),1);row.addView(pause,half);
         add(controls,row,-2,12);
-        LinearLayout skip=new LinearLayout(host);skip.setOrientation(0);previous=button("Previous sentence",false);next=button("Next sentence",false);
+        LinearLayout skip=new LinearLayout(host);skip.setOrientation(0);previous=transportButton(TransportButton.Icon.PREVIOUS,"Previous desktop sentence",false);next=transportButton(TransportButton.Icon.NEXT,"Next desktop sentence",false);
         half=new LinearLayout.LayoutParams(0,dp(54),1);half.rightMargin=dp(8);skip.addView(previous,half);half=new LinearLayout.LayoutParams(0,dp(54),1);skip.addView(next,half);add(controls,skip,-2,12);
         previous.setOnClickListener(v->command("previous",documentId,null,null));next.setOnClickListener(v->command("next",documentId,null,null));books=button("Choose a book",false);chapters=button("Chapters",false);bookmarks=button("Bookmarks",false);refresh=button("Refresh reader",false);
         for(Button b:new Button[]{books,chapters,bookmarks,refresh}) add(controls,b,54,10);
