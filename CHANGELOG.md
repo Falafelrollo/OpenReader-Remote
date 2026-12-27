@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.19 (development preview)
+- Start new books at their first actual chapter instead of introductory pages or volume covers, while retaining saved phone positions and later desktop positions.
+
 ## 2.18 (development preview)
 - Download the signed Android APK from GitHub Releases. Update checks and downloads no longer require a paired PC or Tailscale.
 - Existing private-bridge updates can install this transition release without uninstalling.

@@ -87,7 +87,20 @@ public class PhonePlayerActivity extends Activity {
     interface Job{JSONObject work()throws Exception;}interface Done{void receive(JSONObject j)throws Exception;}
     private void task(String label,Job job,Done done){if(busy)return;busy=true;status.setText(label);render();worker.submit(()->{try{JSONObject j=job.work();runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;try{done.receive(j);}catch(Exception e){error(e);}render();});}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;error(e);render();});}});}
     private void error(Exception e){String m=e.getMessage()==null?"Connection unavailable":e.getMessage();Toast.makeText(this,m,Toast.LENGTH_LONG).show();}
-    private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;task("Preparing book...",()->api.post("/v1/phone/prepare",PhoneApi.data("documentId",id)),r->{pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=phoneResume>=0?phoneResume:pcOrdinal;count=r.getInt("count");voice=r.optString("voice","");selectedReady=true;});}
+    private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;task("Preparing book...",()->{
+        JSONObject r=api.post("/v1/phone/prepare",PhoneApi.data("documentId",id));
+        int size=r.getInt("count"),pc=r.optInt("ordinal",0),saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
+        ArrayList<ChapterStart.Entry> starts=new ArrayList<>();
+        if(!ChapterStart.valid(saved,size)){
+            try{
+                JSONArray rows=api.get("/v1/chapters/"+id).optJSONArray("data");
+                if(rows!=null)for(int k=0;k<rows.length();k++){
+                    JSONObject row=rows.optJSONObject(k);if(row!=null)starts.add(new ChapterStart.Entry(row.optString("title",""),row.optInt("startOrdinal",-1)));
+                }
+            }catch(Exception ignored){/* A book with no usable chapter metadata still opens normally. */}
+        }
+        r.put("preferredOrdinal",ChapterStart.choose(pc,saved,size,starts));return r;
+    },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
     private void play(){if(!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed);startForegroundService(i);status.setText("Connecting to PC audio...");}
     private void selectPosition(int n){ordinal=Math.max(0,Math.min(count-1,n));if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
