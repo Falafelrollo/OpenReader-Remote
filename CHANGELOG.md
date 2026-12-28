@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.57 (development preview)
+- Library styling now matches the documentation preview: individual rounded book cards, inset search field, clear current-book highlight and centered download/queue indicators. Long titles remain readable and all selection, read progress, storage management, search and download behavior is preserved. No bridge update required.
+
 ## 2.56 (development preview)
 - New adaptive book-and-audio launcher icon with a teal background, high-contrast waveform and Android themed-icon support. Fits the launcher's chosen icon shape; no bridge update required.
 

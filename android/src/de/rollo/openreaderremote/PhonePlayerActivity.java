@@ -754,27 +754,37 @@ public class PhonePlayerActivity extends Activity {
                     String progress=active&&job.scope.isEmpty()?"...":matching?local.label():"0%";
                     if(active&&local.stored()&&matching)progress="99%"; // icon appears only when transfer is finished
                     int fore=current?ON_ACCENT:FG;
-                    LinearLayout row=new LinearLayout(PhonePlayerActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setOrientation(0);row.setPadding(dp(13),dp(5),dp(8),dp(5));row.setMinimumHeight(dp(66));
-                    if(current)row.setBackground(box(ACCENT));
-                    LinearLayout nameColumn=new LinearLayout(PhonePlayerActivity.this);nameColumn.setOrientation(1);nameColumn.setPadding(dp(4),dp(6),dp(8),dp(6));
-                    TextView nameView=text(labels[i]+(current?"  \u2022  Current":""),16,fore,current);nameView.setGravity(Gravity.CENTER_VERTICAL);
+                    // Separate each book from the dialog surface, as in the Library preview.
+                    // Keep the full label and grow for long titles; the download target stays independent.
+                    LinearLayout row=new LinearLayout(PhonePlayerActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setOrientation(0);row.setPadding(dp(12),dp(3),dp(6),dp(3));row.setMinimumHeight(dp(62));
+                    GradientDrawable card=appearance.box(PhonePlayerActivity.this,current?ACCENT:BG,10);
+                    if(!current)card.setStroke(dp(1),AppearancePalette.mix(BG,appearance.palette.border,55));
+                    row.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(appearance.ripple(current)),card,null));
+                    LinearLayout nameColumn=new LinearLayout(PhonePlayerActivity.this);nameColumn.setOrientation(1);nameColumn.setPadding(0,dp(6),dp(8),dp(6));
+                    TextView nameView=text(labels[i],16,fore,current);nameView.setGravity(Gravity.CENTER_VERTICAL);
                     nameView.setContentDescription((current?"Current book: ":"")+labels[i]);nameColumn.addView(nameView);
                     String reading=local.readingLabel();
                     if(current&&selectedReady){reading=bookFinished?"Finished":Math.min(99,(int)(100L*currentOrdinal()/Math.max(1,count)))+"% read";}
+                    if(current&&reading.isEmpty())reading="Current";
                     if(!reading.isEmpty()){TextView subtitle=text(reading,12,current?ON_ACCENT:MUTED,false);nameColumn.addView(subtitle);}
                     nameColumn.setOnClickListener(v->select(i));nameColumn.setOnLongClickListener(v->{showStorage(i);return true;});
                     row.addView(nameColumn,new LinearLayout.LayoutParams(0,-2,1));
                     String caption=complete?"":active?progress:queueIndex>=0?"Q"+(queueIndex+1):local.partial()?progress:"";
                     PlayerIconButton action=new PlayerIconButton(PhonePlayerActivity.this,complete?PlayerIconButton.Icon.STORED:PlayerIconButton.Icon.DOWNLOAD,caption,fore);
-                    action.setTextSize(11);flatButton(action,current?ACCENT:BG);action.setIconColor(fore);action.setTextColor(fore);
+                    action.setTextSize(12);action.setTypeface(Typeface.DEFAULT,Typeface.BOLD);flatButton(action,current?ACCENT:BG);action.setIconColor(fore);action.setTextColor(fore);
                     action.setContentDescription(complete?"Stored offline: "+labels[i]:active?"Download progress "+progress+": "+labels[i]:queueIndex>=0?"Queued "+(queueIndex+1)+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
                     action.setOnClickListener(v->download(i));row.addView(action,new LinearLayout.LayoutParams(dp(60),dp(56)));
                     row.setOnClickListener(v->select(i));row.setOnLongClickListener(v->{showStorage(i);return true;});return row;
                 }
             };
             LinearLayout panel=new LinearLayout(PhonePlayerActivity.this);panel.setOrientation(1);panel.setPadding(dp(16),dp(4),dp(16),0);panel.setFocusableInTouchMode(true);
-            search=new EditText(PhonePlayerActivity.this);search.setSingleLine(true);search.setHint("Search books");search.setTextSize(15);search.setSelectAllOnFocus(true);add(panel,search,48,4);
-            libraryInfo=text("",12,MUTED,false);add(panel,libraryInfo,-2,6);updateLibraryInfo();
+            search=new EditText(PhonePlayerActivity.this);search.setSingleLine(true);search.setHint("Search books");search.setTextSize(15);search.setTextColor(FG);search.setHintTextColor(MUTED);search.setSelectAllOnFocus(true);
+            GradientDrawable searchIdle=appearance.box(PhonePlayerActivity.this,BG,10);searchIdle.setStroke(dp(1),appearance.palette.border);
+            GradientDrawable searchFocus=appearance.box(PhonePlayerActivity.this,BG,10);searchFocus.setStroke(dp(1),ACCENT);
+            android.graphics.drawable.StateListDrawable searchSurface=new android.graphics.drawable.StateListDrawable();
+            searchSurface.addState(new int[]{android.R.attr.state_focused},searchFocus);searchSurface.addState(new int[]{},searchIdle);
+            search.setBackground(searchSurface);search.setPadding(dp(12),0,dp(12),0);search.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);add(panel,search,48,8);
+            libraryInfo=text("",12,MUTED,false);add(panel,libraryInfo,-2,8);updateLibraryInfo();
             if(more&&!source.offline){
                 Button searchPc=button("Search all books on PC",false);add(panel,searchPc,42,4);
                 searchPc.setOnClickListener(v->{String q=search.getText().toString().trim();if(q.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"Enter a search term first.",Toast.LENGTH_SHORT).show();return;}
@@ -782,7 +792,10 @@ public class PhonePlayerActivity extends Activity {
             }
             int nextPart=bookFinished?PlayerScreenModel.nextPart(name,labels):-1;
             if(nextPart>=0){Button suggestion=button("Next part: "+labels[nextPart],true);suggestion.setSingleLine(true);suggestion.setEllipsize(android.text.TextUtils.TruncateAt.END);add(panel,suggestion,48,6);suggestion.setOnClickListener(v->select(nextPart));}
-            list=new ListView(PhonePlayerActivity.this);list.setAdapter(adapter);list.setDividerHeight(dp(1));
+            list=new ListView(PhonePlayerActivity.this);list.setAdapter(adapter);
+            list.setBackgroundColor(Color.TRANSPARENT);list.setCacheColorHint(Color.TRANSPARENT);
+            list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));list.setDividerHeight(dp(6));
             int height=Math.max(100,Math.min(420,getResources().getConfiguration().screenHeightDp-220-(more&&!source.offline?46:0)-(nextPart>=0?54:0)));add(panel,list,height,0);
             list.setOnItemClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())select(visibleBooks.get(i));});
             list.setOnItemLongClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())showStorage(visibleBooks.get(i));return true;});
