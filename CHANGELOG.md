@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.40 (development preview)
+- Crisp RSVP word colors: neutral white/black, signal yellow, electric cyan and bright green, plus independent focus-letter colors and optional pure black/white word backgrounds. Bold focus letter with colored guide marks, readable contrast across all themes and live preview. Existing scrolling reader colors remain unchanged.
+
 ## 2.39 (development preview)
 - In silent RSVP, replace previous/next sentence controls with minus/plus buttons for 25 WPM speed changes; tap the WPM display for direct speed selection. Read along and audiobook transport remain unchanged.
 - Separate Options > RSVP text appearance: adjustable 24-72 sp size, reading color and intensity, with a live focus-point preview and independent saved preferences. Preserve the existing RSVP look on migration.

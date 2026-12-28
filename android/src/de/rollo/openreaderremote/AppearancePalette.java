@@ -21,7 +21,7 @@ final class AppearancePalette {
     };
     static AppearancePalette find(String key){for(AppearancePalette p:ALL)if(p.key.equals(key))return p;return ALL[0];}
     static int index(String key){for(int i=0;i<ALL.length;i++)if(ALL[i].key.equals(key))return i;return 0;}
-    private static int mix(int a,int b,int percent){
+    static int mix(int a,int b,int percent){
         int inverse=100-percent;
         int red=(((a>>16)&255)*inverse+((b>>16)&255)*percent+50)/100;
         int green=(((a>>8)&255)*inverse+((b>>8)&255)*percent+50)/100;
@@ -35,7 +35,7 @@ final class AppearancePalette {
     static int textStrength(int strength){return Math.max(0,Math.min(100,strength));}
     private static double channel(int c){double v=c/255.0;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
     private static double luminance(int color){return 0.2126*channel((color>>16)&255)+0.7152*channel((color>>8)&255)+0.0722*channel(color&255);}
-    private static boolean readable(int a,int b){double x=luminance(a),y=luminance(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)>=4.5;}
+    static boolean readable(int a,int b){double x=luminance(a),y=luminance(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05)>=4.5;}
     private boolean readableOnCards(int color){return readable(color,panel)&&readable(color,wordCard());}
     // Blend toward the card rather than changing the whole screen; keep at least 4.5:1 on both card states.
     int readingColor(int index,int strength){
