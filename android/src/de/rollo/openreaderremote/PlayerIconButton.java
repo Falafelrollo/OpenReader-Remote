@@ -1,0 +1,38 @@
+package de.rollo.openreaderremote;
+
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.widget.Button;
+import android.view.Gravity;
+
+/** Small, high-contrast line icons with ordinary Button accessibility and hit targets. */
+final class PlayerIconButton extends Button {
+    enum Icon { LIBRARY, CHAPTERS, BOOKMARK, HEADPHONES, MONITOR, SETTINGS, MORE }
+    private final IconDrawable glyph;
+    PlayerIconButton(Context c,Icon icon,String label,int color){
+        super(c);setText(label);setAllCaps(false);setTextSize(13);setTypeface(Typeface.DEFAULT,Typeface.NORMAL);setTextColor(color);setGravity(Gravity.CENTER);setMinWidth(0);setMinimumWidth(0);setMinimumHeight(0);setPadding(0,0,0,0);
+        int size=Math.round(24*getResources().getDisplayMetrics().density);glyph=new IconDrawable(icon,size,color);
+        setCompoundDrawablePadding(Math.round(5*getResources().getDisplayMetrics().density));setCompoundDrawablesWithIntrinsicBounds(null,glyph,null,null);
+    }
+    void setIconColor(int color){glyph.color=color;glyph.invalidateSelf();invalidate();}
+    private static final class IconDrawable extends Drawable {
+        final Icon icon;final int size;int color;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final Path path=new Path();
+        IconDrawable(Icon icon,int size,int color){this.icon=icon;this.size=size;this.color=color;}
+        public int getIntrinsicWidth(){return size;}public int getIntrinsicHeight(){return size;}
+        public void setAlpha(int a){p.setAlpha(a);}public void setColorFilter(ColorFilter f){p.setColorFilter(f);}public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+        private void line(Canvas c,float... xy){path.reset();path.moveTo(xy[0],xy[1]);for(int i=2;i<xy.length;i+=2)path.lineTo(xy[i],xy[i+1]);c.drawPath(path,p);}
+        public void draw(Canvas c){
+            Rect b=getBounds();c.save();c.translate(b.left,b.top);c.scale(b.width()/24f,b.height()/24f);p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.9f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
+            switch(icon){
+                case LIBRARY:line(c,3,4,9,4,12,6,15,4,21,4,21,19,15,19,12,21,9,19,3,19,3,4);line(c,12,6,12,21);break;
+                case CHAPTERS:for(int y=5;y<=19;y+=7){c.drawLine(8,y,21,y,p);c.drawCircle(3,y,.8f,p);}break;
+                case BOOKMARK:line(c,6,3,18,3,18,21,12,17,6,21,6,3);break;
+                case HEADPHONES:c.drawArc(3,3,21,21,180,180,false,p);c.drawRoundRect(3,12,8,21,2,2,p);c.drawRoundRect(16,12,21,21,2,2,p);break;
+                case MONITOR:c.drawRoundRect(2,3,22,17,2,2,p);line(c,12,17,12,21);c.drawLine(7,21,17,21,p);break;
+                case SETTINGS:c.drawCircle(12,12,7,p);c.drawCircle(12,12,2.7f,p);for(int i=0;i<8;i++){c.save();c.rotate(i*45,12,12);c.drawLine(12,2,12,5,p);c.restore();}break;
+                case MORE:p.setStyle(Paint.Style.FILL);for(int y=5;y<=19;y+=7)c.drawCircle(12,y,1.7f,p);break;
+            }c.restore();
+        }
+    }
+}

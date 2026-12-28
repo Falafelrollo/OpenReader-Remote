@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.41 (development preview)
+- Redesigned phone player: clean title, current-sentence preview with Read along, progress bar, circular play/pause, compact speed adjustment, high-contrast theme-aware icons, flat navigation and overflow menu. Preview follows the audible sentence with a bounded background text cache; playback remains independent.
+
 ## 2.40 (development preview)
 - Crisp RSVP word colors: neutral white/black, signal yellow, electric cyan and bright green, plus independent focus-letter colors and optional pure black/white word backgrounds. Bold focus letter with colored guide marks, readable contrast across all themes and live preview. Existing scrolling reader colors remain unchanged.
 
