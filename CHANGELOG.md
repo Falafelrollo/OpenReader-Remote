@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.55 (development preview)
+- Library supports paginated PC books and search, separate phone reading and verified download progress, and explicit storage management per saved book or voice version. Older saved renders stay until explicitly removed. Hold a book or use its stored icon to manage space; removal preserves reading progress, bookmarks and PC originals.
+- Rename and delete local phone bookmarks with confirmation; desktop bookmarks remain read-only and offline uses phone bookmarks only.
+- Finished books retain their completion state, offer a next-book action and suggest an unambiguous numbered next part if present. Desktop Remote matches the compact Player style and landscape layout, with a single contextual play/pause button and no PC calls in offline mode.
+- Update the bridge to v2.55 for paginated Library and PC search. Previous v2.54 reliability protections remain included.
+
 ## 2.54 (development preview)
 - Background transfers hold a short renewable lease so bridge upgrades and same-book voice changes wait until transfers are idle. Expired phone transfers release only local relay state, leaving OpenReader rendering intact.
 - Completed but incomplete or malformed exports report an actionable error. A watchdog detects genuine no-progress rendering and chapter assembly without penalizing jobs whose progress advances.

@@ -44,6 +44,27 @@ final class PlayerScreenModel {
     }
     static int progress(int ordinal,int count){return count<=0?0:(int)Math.round(10000d*Math.max(0,Math.min((long)count,(long)ordinal+1))/count);}
     static float iconGroupTop(float height,float icon,float gap,float text){return Math.max(0,(height-icon-gap-text)/2f);}
+    /** Case-insensitive word matching; searching does not change library order. */
+    static boolean matchesBook(String title,String query){
+        if(query==null||query.trim().isEmpty())return true;
+        String t=title==null?"":title.toLowerCase(Locale.ROOT);
+        for(String word:query.trim().toLowerCase(Locale.ROOT).split("\\s+"))if(!t.contains(word))return false;
+        return true;
+    }
+    /** Suggest only an unambiguous numbered next part of the same titled series. */
+    static int nextPart(String current,String[] titles){
+        if(titles==null||current==null)return -1;
+        java.util.regex.Pattern pattern=java.util.regex.Pattern.compile("^(.+?) - part ([0-9]{1,6})(?:\\s|\\.|$).*",java.util.regex.Pattern.CASE_INSENSITIVE);
+        java.util.regex.Matcher m=pattern.matcher(current.trim());if(!m.matches())return -1;
+        String series=m.group(1).trim().toLowerCase(Locale.ROOT);int expected=Integer.parseInt(m.group(2))+1,found=-1;
+        for(int i=0;i<titles.length;i++){
+            if(titles[i]==null)continue;java.util.regex.Matcher item=pattern.matcher(titles[i].trim());
+            if(item.matches()&&series.equals(item.group(1).trim().toLowerCase(Locale.ROOT))&&Integer.parseInt(item.group(2))==expected){
+                if(found>=0)return -1;found=i;
+            }
+        }
+        return found;
+    }
     static int currentBook(String[] ids,String id){if(ids==null||id==null||id.isEmpty())return -1;for(int i=0;i<ids.length;i++)if(id.equals(ids[i]))return i;return -1;}
     static final class Preview {
         private String id="";private int count;private final TreeMap<Integer,String> rows=new TreeMap<>();

@@ -78,7 +78,7 @@ final class PhoneCache {
     private File audio(String host,String id,String render,int n){return new File(scope(host,id,render),n+".ora");}
     private File window(String host,String id,String render,int n){return new File(scope(host,id,render),"text-"+n+".json");}
     private File metadata(String host,String id){return new File(book(host,id),"book.json");}
-    private static long size(File dir){if(dir.isFile())return dir.length();long sum=0;File[] children=dir.listFiles();if(children!=null)for(File f:children)sum+=size(f);return sum;}
+    private static long size(File dir){if(java.nio.file.Files.isSymbolicLink(dir.toPath()))return 0;if(dir.isFile())return dir.length();long sum=0;File[] children=dir.listFiles();if(children!=null)for(File f:children)sum+=size(f);return sum;}
     synchronized long usage(){File folder=activeRoot();if(folder==null)return 0;if(used<0)used=size(folder);return used;}
     private boolean write(File f,byte[] bytes,boolean checkBudget){
         try{
@@ -98,10 +98,16 @@ final class PhoneCache {
         if(!explicit&&!enabled()||!StoredAudio.validScope(render)||count<=0)return false;
         try{
             JSONObject j=new JSONObject();j.put("documentId",id).put("name",title).put("renderScope",render).put("count",count).put("voice",result.optString("voice","")).put("ordinal",Math.max(0,result.optInt("ordinal",0)));
-            return write(metadata(host,id),j.toString().getBytes(StandardCharsets.UTF_8),true);
+            byte[] bytes=j.toString().getBytes(StandardCharsets.UTF_8);
+            boolean ok=write(metadata(host,id),bytes,true);
+            if(ok)write(new File(scope(host,id,render),"render.json"),bytes,true);
+            return ok;
         }catch(Exception ignored){return false;}
     }
     private String positionKey(String host,String id,String render){return "pos_"+WordTiming.digest(host+"\n"+id+"\n"+render);}
+    private String finishedKey(String host,String id,String render){return "finished_"+WordTiming.digest(host+"\n"+id+"\n"+render);}
+    boolean finished(String host,String id,String render){return StoredAudio.validScope(render)&&prefs.getBoolean(finishedKey(host,id,render),false);}
+    void finished(String host,String id,String render,boolean value){if(StoredAudio.validScope(render)&&finished(host,id,render)!=value){SharedPreferences.Editor e=prefs.edit();if(value)e.putBoolean(finishedKey(host,id,render),true);else e.remove(finishedKey(host,id,render));e.commit();}}
     void savePosition(String host,String id,String render,int n){if(StoredAudio.validScope(render)&&n>=0)prefs.edit().putInt(positionKey(host,id,render),n).apply();}
     int position(String host,String id,String render,int count){int n=StoredAudio.validScope(render)?prefs.getInt(positionKey(host,id,render),-1):-1;return n>=0&&n<count?n:-1;}
     JSONObject prepare(String host,String id)throws Exception{
@@ -117,7 +123,7 @@ final class PhoneCache {
         int start=OfflineResume.choose(saved,chapter,count,ChapterStart.valid(saved,count)?null:StoredCoverage.ordinals(folder,count),
             n->coverage.valid(new File(folder,n+".ora"),render,n,false));
         // Distinguish a default for a fresh book from an actual saved checkpoint.
-        j.put("phoneResume",saved<0?JSONObject.NULL:saved).put("offlineStart",start);
+        j.put("phoneResume",saved<0?JSONObject.NULL:saved).put("offlineStart",start).put("finished",finished(host,id,render));
         return j;
     }
     synchronized StoredAudio read(String host,String id,String render,int n){
@@ -177,7 +183,8 @@ final class PhoneCache {
             synchronized(this){j=info(host,id);folder=scope(host,id,j.getString("renderScope"));}
             String render=j.getString("renderScope");int total=j.getInt("count");
             // Disk verification runs outside the playback/cache write lock.
-            return new LibraryDownloadStatus(coverage.count(folder,render,total),total,j.optString("voice",""),render);
+            return new LibraryDownloadStatus(coverage.count(folder,render,total),total,j.optString("voice",""),render,
+                position(host,id,render,total),finished(host,id,render));
         }catch(Exception e){return LibraryDownloadStatus.EMPTY;}
     }
     synchronized JSONObject library(String host)throws Exception{
@@ -189,7 +196,31 @@ final class PhoneCache {
         }catch(Exception ignored){}
         return new JSONObject().put("data",rows);
     }
+    static final class RenderStorage {
+        final String render,voice;final long bytes;final boolean current;
+        RenderStorage(String render,String voice,long bytes,boolean current){this.render=render;this.voice=voice;this.bytes=bytes;this.current=current;}
+    }
+    ArrayList<RenderStorage> renderStorage(String host,String id)throws Exception{
+        final File bookFolder;final JSONObject latest;
+        synchronized(this){bookFolder=book(host,id);JSONObject j;try{j=info(host,id);}catch(Exception e){j=new JSONObject();}latest=j;}
+        ArrayList<RenderStorage> result=new ArrayList<>();File[] folders=bookFolder.listFiles();
+        if(folders!=null)for(File f:folders){
+            String render=f.getName();if(!StoredAudio.validScope(render)||!f.isDirectory()||java.nio.file.Files.isSymbolicLink(f.toPath()))continue;
+            boolean current=render.equals(latest.optString("renderScope"));String voice=current?latest.optString("voice",""):"";
+            if(voice.isEmpty())try{JSONObject j=json(new File(f,"render.json"));if(render.equals(j.optString("renderScope"))&&id.equals(j.optString("documentId")))voice=j.optString("voice","");}catch(Exception ignored){}
+            result.add(new RenderStorage(render,voice,size(f),current));
+        }
+        result.sort((a,b)->a.current!=b.current?(a.current?-1:1):Long.compare(b.bytes,a.bytes));return result;
+    }
+    boolean deleteRender(String host,String id,String render,String expectedLocation){
+        final File selected;
+        synchronized(this){if(!expectedLocation.equals(selectedLocation()))return false;selected=activeRoot();}
+        // Use the exact confirmed volume and render; do not hold the shared
+        // playback lock during a potentially large directory removal.
+        boolean ok=RenderStorageFiles.removeRender(selected,host,id,render);
+        synchronized(this){used=-1;coverage.clear();}
+        return ok;
+    }
     // Clear only the private store, never books on the PC or other app files.
-    synchronized boolean clear(){File folder=activeRoot();if(folder==null)return false;boolean ok=remove(folder);coverage.clear();used=size(folder);return ok;}
-    private static boolean remove(File f){if(!f.exists())return true;boolean ok=true;File[] children=f.listFiles();if(children!=null)for(File child:children)ok=remove(child)&&ok;return f.delete()&&ok;}
+    synchronized boolean clear(){File folder=activeRoot();if(folder==null)return false;boolean ok=RenderStorageFiles.removeTree(folder);coverage.clear();used=size(folder);return ok;}
 }

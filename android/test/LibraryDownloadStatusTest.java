@@ -9,6 +9,11 @@ public final class LibraryDownloadStatusTest {
         check(c.same(new LibraryDownloadStatus(100,100,"voice","scope"))&&!c.same(new LibraryDownloadStatus(100,100,"voice","other")));
         check(LibraryDownloadStatus.countFiles(new String[]{"0.ora","0.ora","1.ora","2.ora","03.ora","-1.ora","3.txt","4.ora","pending-a.tmp","complete-0-4"},4)==3);
         check(LibraryDownloadStatus.countFiles(null,5)==0);
+        check(new LibraryDownloadStatus(20,100,"voice","scope",49,false).readingLabel().equals("49% read"));
+        check(new LibraryDownloadStatus(100,100,"voice","scope",99,true).readingLabel().equals("Finished"));
+        check(new LibraryDownloadStatus(100,100,"voice","scope",99,false).readingLabel().equals("99% read"));
+        check(new LibraryDownloadStatus(0,100,"voice","scope",-1,false).readingLabel().isEmpty());
+        check(!new LibraryDownloadStatus(100,100,"voice","scope",99,true).same(c));
         System.out.println("LibraryDownloadStatus tests passed");
     }
 }

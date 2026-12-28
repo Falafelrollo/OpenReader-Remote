@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor(),libraryLoader=Executors.newSingleThreadExecutor();private LibraryPanel libraryPanel;
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
-    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
+    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
     private PreviewSentenceView previewText;private PlayerIconButton playerMore;
@@ -56,7 +56,7 @@ public class PhonePlayerActivity extends Activity {
         LinearLayout card=new LinearLayout(this);listeningCard=card;card.setOrientation(1);tintButton(card,PANEL);card.setPadding(dp(16),dp(12),dp(16),dp(6));card.setOnClickListener(v->openReader());card.setFocusable(true);card.setTooltipText("Read along");
         add(card,text("CURRENT SENTENCE",11,ACCENT,true),-2,6);
         previewText=new PreviewSentenceView(this,appearance,dp(2));setPreviewText("Choose a book to begin.");add(card,previewText,-2,0);
-        readAlong=button("Read along  \u2192",false);readAlong.setTextColor(ACCENT);readAlong.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);readAlong.setPadding(0,0,dp(8),0);flatButton(readAlong,PANEL);readAlong.setOnClickListener(v->openReader());add(card,readAlong,44,0);add(root,card,-2,18);
+        readAlong=button("Read along  \u2192",false);readAlong.setTextColor(ACCENT);readAlong.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);readAlong.setPadding(0,0,dp(8),0);flatButton(readAlong,PANEL);readAlong.setOnClickListener(v->{if(bookFinished)finishedActions();else openReader();});add(card,readAlong,44,0);add(root,card,-2,18);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(10000);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(INSET_CONTROL));progress.setContentDescription("Book sentence progress");add(root,progress,7,5);
         LinearLayout metrics=new LinearLayout(this);playerMetrics=metrics;metrics.setGravity(Gravity.CENTER_VERTICAL);detail=text("No book selected",13,FG,false);detail.setMaxLines(1);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);metrics.addView(detail,new LinearLayout.LayoutParams(0,-2,1));percent=text("",13,FG,true);metrics.addView(percent,new LinearLayout.LayoutParams(-2,-2));add(root,metrics,-2,16);
         LinearLayout transport=new LinearLayout(this);playerTransport=transport;transport.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);
@@ -131,7 +131,7 @@ public class PhonePlayerActivity extends Activity {
         previous.setOnClickListener(v->skip(-1));next.setOnClickListener(v->skip(1));slower.setOnClickListener(v->rate(-0.1f));faster.setOnClickListener(v->rate(0.1f));books.setOnClickListener(v->selectBooks());chapters.setOnClickListener(v->locations(false));bookmarks.setOnClickListener(v->locations(true));
         remote=new RemotePanel(this,connection);refreshConnectionStatus();
         boolean refreshed=state!=null&&state.getBoolean("appearance_refresh",false);
-        if(refreshed&&state.getBoolean("appearance_ready",false)&&api!=null){doc=state.getString("appearance_doc","");name=state.getString("appearance_name","");voice=state.getString("appearance_voice","");ordinal=state.getInt("appearance_ordinal");count=state.getInt("appearance_count");pcOrdinal=state.getInt("appearance_pc");phoneResume=state.getInt("appearance_resume",-1);selectedReady=!doc.isEmpty();}
+        if(refreshed&&state.getBoolean("appearance_ready",false)&&api!=null){doc=state.getString("appearance_doc","");name=state.getString("appearance_name","");voice=state.getString("appearance_voice","");renderScope=state.getString("appearance_scope","");bookFinished=state.getBoolean("appearance_finished");ordinal=state.getInt("appearance_ordinal");count=state.getInt("appearance_count");pcOrdinal=state.getInt("appearance_pc");phoneResume=state.getInt("appearance_resume",-1);selectedReady=!doc.isEmpty();}
         showTab(refreshed?2:api==null?2:0);if(api!=null&&!selectedReady)restoreBook();render();
         boolean openedNotes=releaseNotes.showOnUpgrade(api);if(api==null&&!openedNotes&&!refreshed)configure();
     }
@@ -202,7 +202,7 @@ public class PhonePlayerActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);
-        if(appearanceRefresh){state.putBoolean("appearance_refresh",true);state.putBoolean("appearance_ready",selectedReady);state.putString("appearance_doc",doc);state.putString("appearance_name",name);state.putString("appearance_voice",voice);state.putInt("appearance_ordinal",currentOrdinal());state.putInt("appearance_count",count);state.putInt("appearance_pc",pcOrdinal);state.putInt("appearance_resume",phoneResume);}
+        if(appearanceRefresh){state.putBoolean("appearance_refresh",true);state.putBoolean("appearance_ready",selectedReady);state.putString("appearance_doc",doc);state.putString("appearance_name",name);state.putString("appearance_voice",voice);state.putString("appearance_scope",renderScope);state.putBoolean("appearance_finished",bookFinished);state.putInt("appearance_ordinal",currentOrdinal());state.putInt("appearance_count",count);state.putInt("appearance_pc",pcOrdinal);state.putInt("appearance_resume",phoneResume);}
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);showTab(api==null?2:0);}
     private void showSavedAudio(){
@@ -358,7 +358,7 @@ public class PhonePlayerActivity extends Activity {
         });
     }
     private void showTab(int tab){
-        if(tabs==null)return;if(tab==1&&PhoneCache.get(this).offline()){Toast.makeText(this,"Switch online to control the PC.",Toast.LENGTH_SHORT).show();return;}currentTab=tab;content.removeAllViews();
+        if(tabs==null)return;currentTab=tab;content.removeAllViews();
         View page=tab==0?playerView:tab==1?remote.view:optionsView;
         content.addView(page,new FrameLayout.LayoutParams(-1,-1));
         for(int i=0;i<tabs.length;i++){
@@ -368,7 +368,7 @@ public class PhonePlayerActivity extends Activity {
     }
     private void restoreBook(){
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
-        if(!s.doc.isEmpty()){doc=s.doc;name=s.title;ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;pcOrdinal=ordinal;return;}
+        if(!s.doc.isEmpty()){doc=s.doc;name=s.title;ordinal=s.ordinal;count=s.count;speed=s.speed;voice=s.voice;renderScope=s.scope;bookFinished=s.finished;selectedReady=true;pcOrdinal=-1;phoneResume=ordinal;return;}
         SharedPreferences p=playerPreferences();
         String saved=base.equals(p.getString("last_base",""))?p.getString("last_doc",""):"";
         if(saved.matches("[a-f0-9]{64}")){prepare(saved,p.getString("last_title","Current book"));return;}
@@ -378,7 +378,7 @@ public class PhonePlayerActivity extends Activity {
     }
     private void playbackActions(){
         ArrayList<String> labels=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
-        if(selectedReady&&!busy){labels.add("Change voice"+(voice.isEmpty()?"":" ("+voice+")"));actions.add(()->chooseVoice());labels.add("Use PC position");actions.add(()->selectPosition(pcOrdinal));if(phoneResume>=0){labels.add("Resume saved phone position");actions.add(()->selectPosition(phoneResume));}}
+        if(selectedReady&&!busy){if(api!=null&&!api.offline){labels.add("Change voice"+(voice.isEmpty()?"":" ("+voice+")"));actions.add(()->chooseVoice());labels.add("Use PC position");actions.add(()->task("Loading PC position...",()->api.post("/v1/phone/prepare",PhoneApi.data("documentId",doc)),r->selectPosition(r.getInt("ordinal"))));}if(phoneResume>=0){labels.add("Resume saved phone position");actions.add(()->selectPosition(phoneResume));}}
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
         if(!s.doc.isEmpty()&&!changingVoice){if(s.interrupted){labels.add("Stay paused");actions.add(()->send(PhonePlaybackService.PAUSE));}labels.add("Stop phone playback");actions.add(()->send(PhonePlaybackService.STOP));}
         if(labels.isEmpty()){Toast.makeText(this,"Choose a book first",Toast.LENGTH_SHORT).show();return;}
@@ -481,7 +481,7 @@ public class PhonePlayerActivity extends Activity {
                 if(isFinishing()||isDestroyed()||api!=a||!doc.equals(id))return;
                 changingVoice=false;busy=false;
                 if(result!=null&&result.optInt("count",0)>0){
-                    count=result.optInt("count",previousCount);pcOrdinal=result.optInt("ordinal",pcOrdinal);
+                    count=result.optInt("count",previousCount);renderScope=result.optString("renderScope",renderScope);bookFinished=false;pcOrdinal=result.optInt("ordinal",pcOrdinal);
                     phoneResume=result.isNull("phoneResume")?previousPhoneResume:result.optInt("phoneResume",previousPhoneResume);
                     if(phoneResume>=count)phoneResume=-1;
                 }
@@ -523,7 +523,7 @@ public class PhonePlayerActivity extends Activity {
                 boolean wasPlaying=!PhonePlaybackService.snapshot.doc.isEmpty();
                 connection.save(b,k);loadApi();if(wasPlaying)send(PhonePlaybackService.STOP);
                 playerPreferences().edit().remove("last_base").remove("last_doc").remove("last_title").apply();
-                doc="";name="";count=0;ordinal=0;phoneResume=-1;voice="";selectedReady=false;
+                doc="";name="";count=0;ordinal=0;phoneResume=-1;voice="";renderScope="";bookFinished=false;selectedReady=false;
                 remote.close();remote=new RemotePanel(this,connection);refreshConnectionStatus();dialog.dismiss();showTab(0);render();
                 if(!wasPlaying)restoreBook();
             }catch(Exception e){password.setError("Could not save credentials securely");}};
@@ -624,14 +624,15 @@ public class PhonePlayerActivity extends Activity {
         if(title==null)return;
         if(downloadButton!=null){PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;downloadButton.setText(d.running?"Download: "+d.done+"/"+d.total:("Download complete".equals(d.status)?"Download complete - "+d.total+" sentences":"Download chapters or book"));}
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;boolean same=same(),active=same&&s.active;
-        if(same&&!busy){ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;status.setText(s.status);}
-        else if(!busy)status.setText(api==null?"Connect your PC in Options":selectedReady?(api.offline?"Ready to listen offline":"Ready to listen"):(api.offline?"Choose a saved book":"Choose a book"));
+        if(same&&!busy){ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;bookFinished=s.finished;if(!s.scope.isEmpty())renderScope=s.scope;if(!s.voice.isEmpty())voice=s.voice;status.setText(s.status);}
+        else if(!busy)status.setText(api==null?"Connect your PC in Options":selectedReady?(bookFinished?"Finished":api.offline?"Ready to listen offline":"Ready to listen"):(api.offline?"Choose a saved book":"Choose a book"));
         PlayerScreenModel.BookTitle book=PlayerScreenModel.title(name);
         title.setText(book.title);subtitle.setText(book.subtitle+(voice.isEmpty()?"":(book.subtitle.isEmpty()?"":"  \u00b7  ")+voice));subtitle.setVisibility(subtitle.getText().length()==0?View.GONE:View.VISIBLE);
         detail.setText(selectedReady?String.format(Locale.US,"%,d / %,d sentences",Math.min(count,ordinal+1),count):"Select a book to begin.");
         int progressValue=selectedReady?PlayerScreenModel.progress(ordinal,count):0;progress.setProgress(progressValue);percent.setText(selectedReady?((progressValue+50)/100)+"%":"");
         speedLabel.setText(String.format(Locale.US,"%.1fx",speed));
-        play.setIcon(active?TransportButton.Icon.PAUSE:TransportButton.Icon.PLAY,active?"Pause phone playback":same?"Resume phone playback":"Play on phone");
+        play.setIcon(active?TransportButton.Icon.PAUSE:bookFinished?TransportButton.Icon.NEXT:TransportButton.Icon.PLAY,active?"Pause phone playback":bookFinished?"Choose next book":same?"Resume phone playback":"Play on phone");
+        String link=bookFinished?"Choose next book  \u2192":"Read along  \u2192";if(!android.text.TextUtils.equals(readAlong.getText(),link))readAlong.setText(link);
         boolean ready=api!=null&&!busy&&selectedReady;
         play.setEnabled(!changingVoice&&(ready||active));previous.setEnabled(ready&&ordinal>0);next.setEnabled(ready&&(count<=0||ordinal<count-1));
         books.setEnabled(api!=null&&!busy);chapters.setEnabled(ready);bookmarks.setEnabled(ready);readAlong.setEnabled(ready);listeningCard.setEnabled(ready);
@@ -665,7 +666,7 @@ public class PhonePlayerActivity extends Activity {
     interface Job{JSONObject work()throws Exception;}interface Done{void receive(JSONObject j)throws Exception;}
     private void task(String label,Job job,Done done){if(busy||api==null)return;busy=true;status.setText(label);render();worker.submit(()->{try{JSONObject j=job.work();runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;try{done.receive(j);}catch(Exception e){error(e);}render();});}catch(Exception e){runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;error(e);render();});}});}
     private void error(Exception e){String m=e.getMessage()==null?"Connection unavailable":e.getMessage();Toast.makeText(this,m,Toast.LENGTH_LONG).show();}
-    private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;task("Preparing book...",()->{
+    private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;bookFinished=false;renderScope="";task("Preparing book...",()->{
         JSONObject r=api.post("/v1/phone/prepare",PhoneApi.data("documentId",id));
         int size=r.getInt("count"),pc=r.optInt("ordinal",0),saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
         api.rememberBook(id,label,r);
@@ -681,10 +682,20 @@ public class PhonePlayerActivity extends Activity {
                 }
             }catch(Exception ignored){/* A book with no usable chapter metadata still opens normally. */}
         }
-        r.put("preferredOrdinal",api.offline?(ChapterStart.valid(saved,size)?saved:r.optInt("offlineStart",pc)):ChapterStart.choose(pc,saved,size,starts));return r;
-    },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
+        r.put("preferredOrdinal",api.offline?(ChapterStart.valid(saved,size)?saved:r.optInt("offlineStart",pc)):ChapterStart.choose(pc,saved,size,starts));
+        r.put("finished",api.cache.finished(api.cacheHost,id,r.optString("renderScope","")));return r;
+    },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");renderScope=r.optString("renderScope","");bookFinished=r.optBoolean("finished");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
-    private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);maybeAutoDownload();return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");maybeAutoDownload();}
+    private void finishedActions(){
+        new AlertDialog.Builder(this).setTitle("Book finished").setMessage("Choose another book from Library, or replay this one from its first chapter.")
+            .setPositiveButton("Choose next book",(d,w)->{if(reader!=null)reader.close();selectBooks();})
+            .setNeutralButton("Replay book",(d,w)->task("Finding first chapter...",()->api.get("/v1/chapters/"+doc),r->{
+                ArrayList<ChapterStart.Entry> entries=new ArrayList<>();JSONArray chapters=r.optJSONArray("data");
+                if(chapters!=null)for(int i=0;i<chapters.length();i++){JSONObject x=chapters.optJSONObject(i);if(x!=null)entries.add(new ChapterStart.Entry(x.optString("title",""),x.optInt("startOrdinal",-1)));}
+                selectPosition(ChapterStart.choose(0,-1,count,entries));if(same())send(PhonePlaybackService.PLAY);else play();
+            })).setNegativeButton("Close",null).show();
+    }
+    private void play(){if(api==null||!selectedReady||busy)return;if(bookFinished){finishedActions();return;}if(same()){send(PhonePlaybackService.PLAY);maybeAutoDownload();return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");maybeAutoDownload();}
     private void maybeAutoDownload(){
         if(api==null||api.offline||!selectedReady||!api.cache.autoWhole()||PhoneDownloadService.snapshot.running||count<=0)return;
         if(!new DownloadQueueStore(this,api.cacheHost,api.cache.selectedLocation()).items().isEmpty())return;
@@ -697,38 +708,44 @@ public class PhonePlayerActivity extends Activity {
             startForegroundService(i);lastAutomaticBook=request;
         }catch(Exception e){/* Normal audiobook playback is always independent. */}
     }
-    private void selectPosition(int n){if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);ordinal=Math.max(0,Math.min(count-1,n));if(reader!=null&&reader.rsvpMode){reader.seekRsvp(ordinal);return;}if(api!=null)RsvpProgressStore.audio(this,api.base,doc,count,ordinal);if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
+    private void selectPosition(int n){bookFinished=false;if(api!=null){api.cache.finished(api.cacheHost,doc,renderScope,false);UpdateCheckpointStore.clearMatching(this,api.base,doc);}ordinal=Math.max(0,Math.min(count-1,n));if(reader!=null&&reader.rsvpMode){reader.seekRsvp(ordinal);return;}if(api!=null)RsvpProgressStore.audio(this,api.base,doc,count,ordinal);if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
     private void skip(int n){if(same())send(n<0?PhonePlaybackService.PREVIOUS:PhonePlaybackService.NEXT);else selectPosition(ordinal+n);}
     private static String boostText(int db){return db==0?"Volume boost: off":"Volume boost: +"+db+" dB";}
     private void rate(float d){speed=Math.max(0.5f,Math.min(3f,Math.round((speed+d)*10f)/10f));playerPreferences().edit().putFloat("speed",speed).apply();if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SPEED).putExtra("speed",speed));else render();}
     private void selectBooks(){
-        task("Loading library...",()->api.get("/v1/books"),j->{
-            JSONArray rows=j.optJSONArray("data");if(rows==null||rows.length()==0)throw new Exception("No books");
-            String[] ids=new String[rows.length()],labels=new String[rows.length()];
-            for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);ids[i]=row.optString("id");labels[i]=row.optString("name","Untitled");}
-            if(libraryPanel!=null)libraryPanel.close();
-            libraryPanel=new LibraryPanel(api,ids,labels,PlayerScreenModel.currentBook(ids,doc));
-            libraryPanel.show();
+        task("Loading library...",()->api.library(),j->{
+            showLibraryResult(api,j);
         });
+    }
+    private void showLibraryResult(PhoneApi source,JSONObject j)throws Exception{
+        if(source!=api)return;
+        JSONArray rows=j.optJSONArray("data");if(rows==null||rows.length()==0)throw new Exception(source.offline?"No saved books yet":"No matching books");
+        String[] ids=new String[rows.length()],labels=new String[rows.length()];
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);ids[i]=row.optString("id");labels[i]=row.optString("name","Untitled");}
+        if(libraryPanel!=null)libraryPanel.close();
+        libraryPanel=new LibraryPanel(source,ids,labels,PlayerScreenModel.currentBook(ids,doc),j.optBoolean("more"));
+        libraryPanel.show();
     }
     /** Book text selects playback; the trailing icon independently downloads
      * that book. Refresh only local file counts, not PC reading plans. */
     private final class LibraryPanel {
         final PhoneApi source;final String[] ids,labels;final int selected;final String location;final DownloadQueueStore queue;
-        final LibraryDownloadStatus[] stored;private ArrayList<DownloadQueue.Item> queued=new ArrayList<>();AlertDialog dialog;BaseAdapter adapter;ListView list;
+        final LibraryDownloadStatus[] stored;final boolean more;final ArrayList<Integer> visibleBooks=new ArrayList<>();
+        private ArrayList<DownloadQueue.Item> queued=new ArrayList<>();AlertDialog dialog;BaseAdapter adapter;ListView list;EditText search;TextView libraryInfo;
         boolean closed,loading,initial=true;String lastJob="";PhoneDownloadService.Snapshot previous;
         final Runnable refresh=()->refreshStorage();
-        LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected){
-            this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;location=a.cache.selectedLocation();queue=new DownloadQueueStore(PhonePlayerActivity.this,a.cacheHost,location);queued=queue.items();
+        LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected,boolean more){
+            this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;this.more=more;for(int i=0;i<ids.length;i++)visibleBooks.add(i);location=a.cache.selectedLocation();queue=new DownloadQueueStore(PhonePlayerActivity.this,a.cacheHost,location);queued=queue.items();
             stored=new LibraryDownloadStatus[ids.length];java.util.Arrays.fill(stored,LibraryDownloadStatus.EMPTY);
         }
         void show(){
             adapter=new BaseAdapter(){
-                public int getCount(){return ids.length;}
-                public Object getItem(int i){return ids[i];}
-                public long getItemId(int i){return i;}
+                public int getCount(){return visibleBooks.size();}
+                public Object getItem(int i){return ids[visibleBooks.get(i)];}
+                public long getItemId(int i){return visibleBooks.get(i);}
                 public boolean hasStableIds(){return true;}
-                public View getView(int i,View unused,ViewGroup parent){
+                public View getView(int position,View unused,ViewGroup parent){
+                    final int i=visibleBooks.get(position);
                     final boolean current=i==selected;
                     final LibraryDownloadStatus local=stored[i];PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
                     boolean active=job.running&&job.matches(source.cacheHost,ids[i],location);
@@ -739,21 +756,88 @@ public class PhonePlayerActivity extends Activity {
                     int fore=current?ON_ACCENT:FG;
                     LinearLayout row=new LinearLayout(PhonePlayerActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setOrientation(0);row.setPadding(dp(13),dp(5),dp(8),dp(5));row.setMinimumHeight(dp(66));
                     if(current)row.setBackground(box(ACCENT));
-                    TextView nameView=text(labels[i]+(current?"  \u2022  Current":""),16,fore,current);nameView.setGravity(Gravity.CENTER_VERTICAL);nameView.setPadding(dp(4),dp(6),dp(8),dp(6));
-                    nameView.setContentDescription((current?"Current book: ":"")+labels[i]);nameView.setOnClickListener(v->select(i));row.addView(nameView,new LinearLayout.LayoutParams(0,-2,1));
+                    LinearLayout nameColumn=new LinearLayout(PhonePlayerActivity.this);nameColumn.setOrientation(1);nameColumn.setPadding(dp(4),dp(6),dp(8),dp(6));
+                    TextView nameView=text(labels[i]+(current?"  \u2022  Current":""),16,fore,current);nameView.setGravity(Gravity.CENTER_VERTICAL);
+                    nameView.setContentDescription((current?"Current book: ":"")+labels[i]);nameColumn.addView(nameView);
+                    String reading=local.readingLabel();
+                    if(current&&selectedReady){reading=bookFinished?"Finished":Math.min(99,(int)(100L*currentOrdinal()/Math.max(1,count)))+"% read";}
+                    if(!reading.isEmpty()){TextView subtitle=text(reading,12,current?ON_ACCENT:MUTED,false);nameColumn.addView(subtitle);}
+                    nameColumn.setOnClickListener(v->select(i));nameColumn.setOnLongClickListener(v->{showStorage(i);return true;});
+                    row.addView(nameColumn,new LinearLayout.LayoutParams(0,-2,1));
                     String caption=complete?"":active?progress:queueIndex>=0?"Q"+(queueIndex+1):local.partial()?progress:"";
                     PlayerIconButton action=new PlayerIconButton(PhonePlayerActivity.this,complete?PlayerIconButton.Icon.STORED:PlayerIconButton.Icon.DOWNLOAD,caption,fore);
                     action.setTextSize(11);flatButton(action,current?ACCENT:BG);action.setIconColor(fore);action.setTextColor(fore);
                     action.setContentDescription(complete?"Stored offline: "+labels[i]:active?"Download progress "+progress+": "+labels[i]:queueIndex>=0?"Queued "+(queueIndex+1)+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
                     action.setOnClickListener(v->download(i));row.addView(action,new LinearLayout.LayoutParams(dp(60),dp(56)));
-                    row.setOnClickListener(v->select(i));return row;
+                    row.setOnClickListener(v->select(i));row.setOnLongClickListener(v->{showStorage(i);return true;});return row;
                 }
             };
+            LinearLayout panel=new LinearLayout(PhonePlayerActivity.this);panel.setOrientation(1);panel.setPadding(dp(16),dp(4),dp(16),0);panel.setFocusableInTouchMode(true);
+            search=new EditText(PhonePlayerActivity.this);search.setSingleLine(true);search.setHint("Search books");search.setTextSize(15);search.setSelectAllOnFocus(true);add(panel,search,48,4);
+            libraryInfo=text("",12,MUTED,false);add(panel,libraryInfo,-2,6);updateLibraryInfo();
+            if(more&&!source.offline){
+                Button searchPc=button("Search all books on PC",false);add(panel,searchPc,42,4);
+                searchPc.setOnClickListener(v->{String q=search.getText().toString().trim();if(q.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"Enter a search term first.",Toast.LENGTH_SHORT).show();return;}
+                    task("Searching PC library...",()->source.library(q),j->showLibraryResult(source,j));});
+            }
+            int nextPart=bookFinished?PlayerScreenModel.nextPart(name,labels):-1;
+            if(nextPart>=0){Button suggestion=button("Next part: "+labels[nextPart],true);suggestion.setSingleLine(true);suggestion.setEllipsize(android.text.TextUtils.TruncateAt.END);add(panel,suggestion,48,6);suggestion.setOnClickListener(v->select(nextPart));}
+            list=new ListView(PhonePlayerActivity.this);list.setAdapter(adapter);list.setDividerHeight(dp(1));
+            int height=Math.max(100,Math.min(420,getResources().getConfiguration().screenHeightDp-220-(more&&!source.offline?46:0)-(nextPart>=0?54:0)));add(panel,list,height,0);
+            list.setOnItemClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())select(visibleBooks.get(i));});
+            list.setOnItemLongClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())showStorage(visibleBooks.get(i));return true;});
+            search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){filter(s.toString());}public void afterTextChanged(android.text.Editable e){}});
             dialog=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(source.offline?"Saved library":"Library")
-                .setAdapter(adapter,null).setNeutralButton("Queue books",null).setNegativeButton("Close",null).create();
+                .setView(panel).setNeutralButton("Queue books",null).setNegativeButton("Close",null).create();
             dialog.setOnDismissListener(d->close());
-            dialog.setOnShowListener(v->{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->showQueue());updateQueueButton();list=dialog.getListView();if(list!=null){list.setOnItemClickListener((parent,view,i,id)->select(i));if(selected>=0)list.post(()->{if(!closed)list.setSelectionFromTop(selected,dp(8));});}refreshStorage();});
+            dialog.setOnShowListener(v->{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->showQueue());updateQueueButton();
+                if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                panel.requestFocus();int at=visibleBooks.indexOf(selected);if(at>=0)list.post(()->{if(!closed)list.setSelectionFromTop(at,dp(8));});
+                refreshStorage();
+            });
             dialog.show();
+        }
+        void updateLibraryInfo(){
+            if(libraryInfo!=null)libraryInfo.setText(visibleBooks.size()+" of "+ids.length+" books"+(more?" (more on PC)":"")+"  |  Hold a book for storage");
+        }
+        void filter(String query){
+            visibleBooks.clear();for(int i=0;i<ids.length;i++)if(PlayerScreenModel.matchesBook(labels[i],query))visibleBooks.add(i);
+            updateLibraryInfo();adapter.notifyDataSetChanged();if(!visibleBooks.isEmpty()&&list!=null)list.setSelection(0);
+        }
+        boolean storageBlocked(String id){
+            PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;
+            if(id.equals(PhonePlaybackService.snapshot.doc)||activeHere(d)&&id.equals(d.doc))return true;
+            for(DownloadQueue.Item item:queue.items())if(item.doc.equals(id))return true;return false;
+        }
+        void showStorage(int i){
+            if(closed||busy||api!=source||i<0||i>=ids.length)return;
+            String id=ids[i],title=labels[i];
+            libraryLoader.submit(()->{try{
+                ArrayList<PhoneCache.RenderStorage> renders=source.cache.renderStorage(source.cacheHost,id);
+                runOnUiThread(()->{
+                    if(closed||api!=source||!location.equals(source.cache.selectedLocation()))return;
+                    if(renders.isEmpty()){new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Saved audio").setMessage(title+"\nNo saved versions in "+source.cache.locationLabel()+".").setPositiveButton("Done",null).show();return;}
+                    String[] entries=new String[renders.size()+(renders.size()>1?1:0)];long totalBytes=0;
+                    for(int k=0;k<renders.size();k++){PhoneCache.RenderStorage r=renders.get(k);totalBytes+=r.bytes;entries[k]=(r.voice.isEmpty()?"Older render (voice unknown)":r.voice)+(r.current?"  |  Current":"")+"  |  "+String.format(Locale.US,"%.1f MB",r.bytes/(double)PhoneCache.MB);}
+                    if(entries.length>renders.size())entries[renders.size()]="Remove all saved versions  |  "+String.format(Locale.US,"%.1f MB",totalBytes/(double)PhoneCache.MB);
+                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Saved audio: "+title).setItems(entries,(d,k)->{
+                        if(storageBlocked(id)){Toast.makeText(PhonePlayerActivity.this,"Stop this book's playback and remove it from any active queue before deleting saved audio.",Toast.LENGTH_LONG).show();return;}
+                        final boolean all=k>=renders.size();final ArrayList<PhoneCache.RenderStorage> remove=new ArrayList<>();
+                        if(all)remove.addAll(renders);else remove.add(renders.get(k));
+                        new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(all?"Remove all saved versions of this book?":"Remove saved version?")
+                            .setMessage(title+"\n"+entries[k]+"\n"+(all?"All listed renders of this book":"Only this render")+" on "+source.cache.locationLabel()+" will be removed. Reading progress, bookmarks, other books and the PC original stay.")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Remove",(q,w)->{
+                                if(closed||api!=source||storageBlocked(id)||!location.equals(source.cache.selectedLocation()))return;
+                                AlertDialog removing=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Removing saved audio").setMessage("Please wait...").setCancelable(false).create();removing.show();
+                                libraryLoader.submit(()->{boolean ok=true;for(PhoneCache.RenderStorage r:remove)ok=source.cache.deleteRender(source.cacheHost,id,r.render,location)&&ok;
+                                    final boolean completed=ok;runOnUiThread(()->{
+                                        if(removing.isShowing())removing.dismiss();if(isDestroyed()||closed)return;
+                                        initial=true;refreshStorage();Toast.makeText(PhonePlayerActivity.this,completed?"Saved audio removed":"Some saved files could not be removed",Toast.LENGTH_LONG).show();
+                                    });});
+                            }).show();
+                    }).setNegativeButton("Done",null).show();
+                });
+            }catch(Exception e){runOnUiThread(()->{if(!closed)error(e);});}});
         }
         void select(int i){
             if(closed||busy||changingVoice||api!=source||i<0||i>=ids.length||!StoredAudio.validScope(ids[i]))return;
@@ -770,7 +854,8 @@ public class PhonePlayerActivity extends Activity {
             }
             if(local.stored()){
                 new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Stored offline").setMessage(labels[i]+"\n"+local.total+" / "+local.total+" sentences saved in "+source.cache.locationLabel()+(local.voice.isEmpty()?"":"\nSaved voice: "+local.voice)+". Switch to offline mode to listen without the PC.")
-                    .setPositiveButton("Done",null).show();return;
+                    .setPositiveButton("Done",null).setNeutralButton("Manage storage",(d,w)->showStorage(i))
+                    .setNegativeButton(source.offline?"Close":"Verify / repair",(d,w)->{if(!source.offline)planDownload(ids[i],labels[i],labels[i],null,null);}).show();return;
             }
             if(queueIndex(ids[i])>=0){showQueuedBook(ids[i],labels[i]);return;}
             if(source.offline){Toast.makeText(PhonePlayerActivity.this,"Switch to online mode to download more audio.",Toast.LENGTH_LONG).show();return;}
@@ -807,7 +892,7 @@ public class PhonePlayerActivity extends Activity {
             if(source.offline){Toast.makeText(PhonePlayerActivity.this,"Switch to online mode to add downloads.",Toast.LENGTH_LONG).show();return;}
             refreshQueue();PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
             ArrayList<Integer> available=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
-            for(int i=0;i<ids.length;i++)if(StoredAudio.validScope(ids[i])&&!stored[i].stored()&&queueIndex(ids[i])<0&&!(job.whole&&activeHere(job)&&job.doc.equals(ids[i]))){
+            for(int i:visibleBooks)if(StoredAudio.validScope(ids[i])&&!stored[i].stored()&&queueIndex(ids[i])<0&&!(job.whole&&activeHere(job)&&job.doc.equals(ids[i]))){
                 available.add(i);names.add(labels[i]+(stored[i].partial()?" ("+stored[i].label()+" saved)":""));
             }
             if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No additional books to queue.",Toast.LENGTH_LONG).show();return;}
@@ -866,55 +951,176 @@ public class PhonePlayerActivity extends Activity {
         void close(){if(closed)return;closed=true;h.removeCallbacks(refresh);if(libraryPanel==this)libraryPanel=null;if(dialog!=null&&dialog.isShowing())dialog.dismiss();}
     }
     private int currentOrdinal(){return same()?PhonePlaybackService.snapshot.ordinal:ordinal;}
-    private JSONArray localBookmarks(String id){try{return new JSONArray(getSharedPreferences("phone_bookmarks",MODE_PRIVATE).getString(id,"[]"));}catch(Exception e){return new JSONArray();}}
-    private void bookmarkCurrent(){
-        if(!selectedReady||doc.isEmpty())return;
-        final String id=doc;final int n=currentOrdinal();
-        EditText label=new EditText(this);label.setSingleLine(true);label.setText("Sentence "+(n+1));label.setSelectAllOnFocus(true);
+    private static final String BOOKMARK_PREFS="phone_bookmarks";
+    private JSONArray readLocalBookmarks(String id)throws JSONException{
+        return new JSONArray(getSharedPreferences(BOOKMARK_PREFS,MODE_PRIVATE).getString(id,"[]"));
+    }
+    private JSONArray localBookmarks(String id){
+        try{return readLocalBookmarks(id);}catch(Exception e){return new JSONArray();}
+    }
+    private void saveLocalBookmarks(String id,JSONArray rows)throws Exception{
+        if(!getSharedPreferences(BOOKMARK_PREFS,MODE_PRIVATE).edit().putString(id,rows.toString()).commit())
+            throw new Exception("Could not save phone bookmarks");
+    }
+    private void bookmarkCurrent(Runnable saved){
+        if(!selectedReady||doc.isEmpty()||changingVoice)return;
+        final String id=doc;final int n=currentOrdinal();if(n<0)return;
+        String suggested=LocalBookmarkRules.fallback(n,0);
+        JSONArray existing=localBookmarks(id);
+        for(int i=0;i<existing.length();i++){
+            JSONObject row=existing.optJSONObject(i);
+            if(row!=null&&row.optInt("segmentOrdinal",-1)==n){
+                suggested=LocalBookmarkRules.display(row.optString("label",""),true,n,i);break;
+            }
+        }
+        EditText label=new EditText(this);label.setSingleLine(true);label.setText(suggested);label.setSelectAllOnFocus(true);
         AlertDialog d=new AlertDialog.Builder(this).setTitle("Add phone bookmark").setMessage("Save sentence "+(n+1)+" on this phone.").setView(label).setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,which)->{
-            try{JSONArray a=localBookmarks(id);String value=label.getText().toString().trim();if(value.isEmpty())value="Sentence "+(n+1);if(value.length()>100)value=value.substring(0,100);
-                for(int i=0;i<a.length();i++)if(a.optJSONObject(i).optInt("segmentOrdinal",-1)==n){a.remove(i);break;}
-                a.put(PhoneApi.data("segmentOrdinal",n,"label",value+" (phone)"));
-                if(!getSharedPreferences("phone_bookmarks",MODE_PRIVATE).edit().putString(id,a.toString()).commit())throw new Exception("Could not save bookmark");
-                Toast.makeText(this,"Bookmark saved",Toast.LENGTH_SHORT).show();
+            try{
+                JSONArray rows=readLocalBookmarks(id);String value=LocalBookmarkRules.stored(label.getText().toString(),n,0);
+                JSONObject found=null;
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.optJSONObject(i);
+                    if(row!=null&&row.optInt("segmentOrdinal",-1)==n){found=row;break;}
+                }
+                if(found==null)rows.put(PhoneApi.data("segmentOrdinal",n,"label",value));
+                else found.put("label",value);
+                saveLocalBookmarks(id,rows);
+                Toast.makeText(this,"Phone bookmark saved",Toast.LENGTH_SHORT).show();if(saved!=null)saved.run();
             }catch(Exception e){error(e);}
         }).create();d.show();
     }
-    private static String bookmarkLabel(JSONObject row,int index){
-        String label=row.optString("label","");
-        return label.isEmpty()||"null".equals(label)?"Sentence "+(row.optInt("segmentOrdinal",index)+1):label;
+    private static final class BookmarkEntry {
+        final JSONObject row;final boolean local;final int index;final String message;
+        BookmarkEntry(JSONObject row,boolean local,int index){this.row=row;this.local=local;this.index=index;message="";}
+        BookmarkEntry(String message){row=null;local=false;index=-1;this.message=message;}
+        int ordinal(){return row==null?-1:row.optInt("segmentOrdinal",-1);}
+        String label(){return row==null?message:LocalBookmarkRules.display(row.optString("label",""),local,ordinal(),index);}
+        String origin(){
+            if(row==null)return "";
+            return (local?"On this phone":"On PC")+(ordinal()>=0?"  \u00b7  Sentence "+(ordinal()+1):"");
+        }
+    }
+    private ArrayList<BookmarkEntry> phoneBookmarkEntries(String id){
+        ArrayList<BookmarkEntry> entries=new ArrayList<>();JSONArray rows=localBookmarks(id);
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);if(row!=null)entries.add(new BookmarkEntry(row,true,i));
+        }
+        return entries;
+    }
+    private int locatePhoneBookmark(JSONArray rows,BookmarkEntry entry)throws Exception{
+        if(entry==null||!entry.local||entry.row==null)throw new Exception("Only phone bookmarks can be edited here");
+        String[] snapshots=new String[rows.length()];
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);snapshots[i]=row==null?null:row.toString();}
+        int index=LocalBookmarkRules.resolve(snapshots,entry.index,entry.row.toString());
+        if(index<0)throw new Exception("The bookmark has changed. Open Manage again.");
+        return index;
+    }
+    private void renamePhoneBookmark(String id,BookmarkEntry entry,Runnable changed){
+        if(entry==null||!entry.local||entry.row==null)return;
+        final EditText label=new EditText(this);label.setSingleLine(true);label.setText(entry.label());label.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this).setTitle("Rename phone bookmark").setMessage("Changes only the label saved on this phone.").setView(label)
+            .setNegativeButton("Cancel",null).setPositiveButton("Rename",(dialog,which)->{
+                try{
+                    JSONArray rows=readLocalBookmarks(id);int index=locatePhoneBookmark(rows,entry);
+                    rows.getJSONObject(index).put("label",LocalBookmarkRules.stored(label.getText().toString(),entry.ordinal(),entry.index));
+                    saveLocalBookmarks(id,rows);Toast.makeText(this,"Phone bookmark renamed",Toast.LENGTH_SHORT).show();
+                    if(changed!=null)changed.run();
+                }catch(Exception e){error(e);}
+            }).show();
+    }
+    private void deletePhoneBookmark(String id,BookmarkEntry entry,Runnable changed){
+        if(entry==null||!entry.local||entry.row==null)return;
+        new AlertDialog.Builder(this).setTitle("Delete phone bookmark?")
+            .setMessage("Delete \""+entry.label()+"\" from this phone? PC bookmarks and your reading position will not change.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{
+                try{
+                    JSONArray rows=readLocalBookmarks(id);int index=locatePhoneBookmark(rows,entry);
+                    rows.remove(index);saveLocalBookmarks(id,rows);
+                    Toast.makeText(this,"Phone bookmark deleted",Toast.LENGTH_SHORT).show();if(changed!=null)changed.run();
+                }catch(Exception e){error(e);}
+            }).show();
+    }
+    private void phoneBookmarkActions(String id,BookmarkEntry entry,Runnable changed){
+        if(entry==null||!entry.local||entry.row==null)return;
+        new AlertDialog.Builder(this).setTitle(entry.label()).setItems(new String[]{"Rename phone bookmark","Delete phone bookmark"},(d,i)->{
+            if(i==0)renamePhoneBookmark(id,entry,changed);else if(i==1)deletePhoneBookmark(id,entry,changed);
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void managePhoneBookmarks(String id,Runnable changed){
+        ArrayList<BookmarkEntry> entries=phoneBookmarkEntries(id);
+        if(entries.isEmpty()){
+            new AlertDialog.Builder(this).setTitle("Manage phone bookmarks").setMessage("No bookmarks are saved on this phone yet.").setPositiveButton("Done",null).show();return;
+        }
+        String[] labels=new String[entries.size()];
+        for(int i=0;i<labels.length;i++){
+            BookmarkEntry entry=entries.get(i);labels[i]=entry.label()+(entry.ordinal()>=0?"  \u00b7  Sentence "+(entry.ordinal()+1):"");
+        }
+        new AlertDialog.Builder(this).setTitle("Manage phone bookmarks").setItems(labels,(d,i)->phoneBookmarkActions(id,entries.get(i),changed)).setNegativeButton("Close",null).show();
     }
     private void showBookmarks(){
-        if(!selectedReady||doc.isEmpty()||changingVoice||api==null)return;
+        if(!selectedReady||doc.isEmpty()||changingVoice)return;
         final String id=doc;final PhoneApi source=api;
-        final ArrayList<JSONObject> rows=new ArrayList<>();
-        JSONArray local=localBookmarks(id);
-        for(int i=0;i<local.length();i++){JSONObject row=local.optJSONObject(i);if(row!=null)rows.add(row);}
-        ArrayList<String> initial=new ArrayList<>();
-        for(int i=0;i<rows.size();i++)initial.add(bookmarkLabel(rows.get(i),i));
-        initial.add("Loading PC bookmarks...");
-        final ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,initial);
-        // Keep local bookmarks and Add bookmark usable immediately: the optional
-        // PC list loads independently and never blocks the bookmark action.
-        AlertDialog picker=new AlertDialog.Builder(this).setTitle("Bookmarks").setAdapter(adapter,null)
-            .setPositiveButton("Add bookmark",(d,w)->{if(id.equals(doc))bookmarkCurrent();}).setNegativeButton("Close",null).create();
-        picker.setOnShowListener(v->picker.getListView().setOnItemClickListener((parent,view,i,ignored)->{
-            if(i<0||i>=rows.size()||!id.equals(doc))return;
-            picker.dismiss();seekLocation(rows.get(i),"segmentOrdinal");
-        }));
+        final boolean online=LocalBookmarkRules.mayFetchPc(source!=null,source!=null&&source.offline,PhoneCache.get(this).offline());
+        final ArrayList<BookmarkEntry> pcRows=new ArrayList<>();
+        final boolean[] loading={online},failed={false};
+        final ArrayAdapter<BookmarkEntry> adapter=new ArrayAdapter<BookmarkEntry>(this,android.R.layout.simple_list_item_1,new ArrayList<BookmarkEntry>()){
+            @Override public boolean areAllItemsEnabled(){return false;}
+            @Override public boolean isEnabled(int position){BookmarkEntry entry=position>=0&&position<getCount()?getItem(position):null;return entry!=null&&entry.row!=null;}
+            @Override public View getView(int position,View convertView,ViewGroup parent){
+                BookmarkEntry entry=getItem(position);LinearLayout item=new LinearLayout(PhonePlayerActivity.this);item.setOrientation(1);item.setPadding(dp(18),dp(10),dp(18),dp(10));
+                item.setMinimumHeight(dp(52));item.setGravity(Gravity.CENTER_VERTICAL);
+                if(entry==null)return item;
+                item.addView(text(entry.label(),16,entry.row==null?MUTED:FG,entry.row!=null));
+                if(entry.row!=null){TextView origin=text(entry.origin(),12,entry.local?ACCENT:MUTED,false);origin.setPadding(0,dp(3),0,0);item.addView(origin);}
+                return item;
+            }
+        };
+        final AlertDialog picker=new AlertDialog.Builder(this).setTitle("Bookmarks").setAdapter(adapter,null)
+            .setPositiveButton("Add bookmark",null).setNeutralButton("Manage",null).setNegativeButton("Close",null).create();
+        final Runnable refresh=()->{
+            if(isFinishing()||isDestroyed()||!picker.isShowing()||!id.equals(doc)||api!=source)return;
+            ArrayList<BookmarkEntry> entries=phoneBookmarkEntries(id);
+            int localCount=entries.size();boolean canUsePc=online&&LocalBookmarkRules.mayFetchPc(source!=null,source!=null&&source.offline,PhoneCache.get(this).offline());
+            if(canUsePc)entries.addAll(pcRows);
+            if(canUsePc&&loading[0])entries.add(new BookmarkEntry("Loading PC bookmarks..."));
+            else if(canUsePc&&failed[0])entries.add(new BookmarkEntry("PC bookmarks unavailable"));
+            else if(entries.isEmpty())entries.add(new BookmarkEntry(canUsePc?"No bookmarks yet":"No phone bookmarks yet"));
+            if(!canUsePc)entries.add(new BookmarkEntry("PC bookmarks are available when connected online."));
+            adapter.setNotifyOnChange(false);adapter.clear();adapter.addAll(entries);adapter.notifyDataSetChanged();
+            picker.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(localCount>0);
+        };
+        picker.setOnShowListener(v->{
+            refresh.run();
+            picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button->{if(id.equals(doc)&&api==source)bookmarkCurrent(refresh);});
+            picker.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(button->{if(id.equals(doc)&&api==source)managePhoneBookmarks(id,refresh);});
+            picker.getListView().setOnItemClickListener((parent,view,i,ignored)->{
+                BookmarkEntry entry=i>=0&&i<adapter.getCount()?adapter.getItem(i):null;
+                if(entry==null||entry.row==null||!id.equals(doc)||api!=source)return;
+                picker.dismiss();seekLocation(entry.row,"segmentOrdinal");
+            });
+            picker.getListView().setOnItemLongClickListener((parent,view,i,ignored)->{
+                BookmarkEntry entry=i>=0&&i<adapter.getCount()?adapter.getItem(i):null;
+                if(entry==null||entry.row==null||!id.equals(doc)||api!=source)return false;
+                if(entry.local)phoneBookmarkActions(id,entry,refresh);
+                else Toast.makeText(this,"PC bookmarks are managed in OpenReader Desktop.",Toast.LENGTH_SHORT).show();
+                return true;
+            });
+        });
         picker.show();
-        worker.submit(()->{
+        // Offline mode does not enqueue a PC request. In online mode the
+        // optional PC list loads independently of local add/rename/delete.
+        if(online)worker.submit(()->{
             JSONArray desktop=null;boolean unavailable=false;
-            try{desktop=source.bookmarks(id).optJSONArray("data");}catch(Exception e){unavailable=true;}
-            final JSONArray fetched=desktop;final boolean failed=unavailable;
+            try{
+                if(LocalBookmarkRules.mayFetchPc(true,source.offline,PhoneCache.get(this).offline()))desktop=source.bookmarks(id).optJSONArray("data");
+                else unavailable=true;
+            }catch(Exception e){unavailable=true;}
+            final JSONArray fetched=desktop;final boolean failedRequest=unavailable;
             runOnUiThread(()->{
                 if(isFinishing()||isDestroyed()||!picker.isShowing()||api!=source||!id.equals(doc))return;
-                if(fetched!=null)for(int i=0;i<fetched.length();i++){JSONObject x=fetched.optJSONObject(i);if(x!=null)rows.add(x);}
-                ArrayList<String> labels=new ArrayList<>();
-                for(int i=0;i<rows.size();i++)labels.add(bookmarkLabel(rows.get(i),i));
-                if(failed)labels.add("PC bookmarks unavailable");
-                else if(rows.isEmpty())labels.add("No bookmarks yet");
-                adapter.setNotifyOnChange(false);adapter.clear();adapter.addAll(labels);adapter.notifyDataSetChanged();
+                loading[0]=false;failed[0]=failedRequest;
+                if(fetched!=null)for(int i=0;i<fetched.length();i++){JSONObject row=fetched.optJSONObject(i);if(row!=null)pcRows.add(new BookmarkEntry(row,false,i));}
+                refresh.run();
             });
         });
     }
@@ -1048,7 +1254,7 @@ public class PhonePlayerActivity extends Activity {
         }
         void saveRsvp(boolean durable){
             if(cursor==null)return;ordinal=cursor.ordinal;phoneResume=ordinal;
-            long now=SystemClock.elapsedRealtime();if(durable||now-lastRsvpSave>=1000){RsvpProgressStore.save(PhonePlayerActivity.this,base,id,count,cursor,durable);lastRsvpSave=now;}
+            long now=SystemClock.elapsedRealtime();if(durable||now-lastRsvpSave>=1000){RsvpProgressStore.save(PhonePlayerActivity.this,base,id,count,cursor,durable);if(api!=null)api.savePosition(id,renderScope,cursor.ordinal);lastRsvpSave=now;}
         }
         void seekRsvp(int n){
             if(!rsvpMode)return;pauseRsvp();rsvpFinished=false;cursor=RsvpCursor.sentence(Math.max(0,Math.min(count-1,n)));tokenOrdinal=-1;retryAfter=0;saveRsvp(true);updateRsvp();
@@ -1073,8 +1279,13 @@ public class PhonePlayerActivity extends Activity {
             int i=cursor.index(tokenText,tokenWords);
             if(i>=0&&i+1<tokenWords.size()){cursor=RsvpCursor.atWord(cursor.ordinal,tokenText,tokenWords.get(i+1));}
             else if(cursor.ordinal+1<count){cursor=RsvpCursor.sentence(cursor.ordinal+1);tokenOrdinal=-1;}
-            else{rsvpFinished=true;pauseRsvp();rsvpStatus.setText("End of book");return;}
+            else{finishRsvp();return;}
             saveRsvp(false);updateRsvp();scheduleRsvp();
+        }
+        void finishRsvp(){
+            rsvpFinished=true;pauseRsvp();bookFinished=true;
+            if(api!=null){api.cache.finished(api.cacheHost,id,renderScope,true);api.savePosition(id,renderScope,Math.max(0,count-1));}
+            rsvpStatus.setText("Finished");
         }
         void updateRsvp(){
             if(!rsvpMode||cursor==null||closed||rsvpFinished)return;
@@ -1089,7 +1300,7 @@ public class PhonePlayerActivity extends Activity {
                     tokenOrdinal=n;tokenText=sentence;tokenWords=RsvpCursor.words(sentence);
                 }
                 if(AutoSkipRules.matchesAny(sentence,rules)||tokenWords.isEmpty()){
-                    if(n+1>=count){rsvpFinished=true;pauseRsvp();rsvpWord.word("");rsvpStatus.setText("End of book");return;}
+                    if(n+1>=count){finishRsvp();rsvpWord.word("");return;}
                     cursor=RsvpCursor.sentence(n+1);tokenOrdinal=-1;saveRsvp(false);continue;
                 }
                 int word=cursor.index(tokenText,tokenWords);
@@ -1201,6 +1412,7 @@ public class PhonePlayerActivity extends Activity {
                 if(following||ReaderTextWindow.visible(old,first,visible)||ReaderTextWindow.visible(next,first,visible))adapter.notifyDataSetChanged();
             }
             if(!following){maybeBrowseLoad(list.getFirstVisiblePosition(),list.getChildCount());return;}
+            if(bookFinished&&n==count-1)caption.setText("Finished  |  Sentence "+(n+1)+" / "+count);
             if(n!=current){current=n;int i=indices.indexOf(n);if(i>=0){showCaption(n);if(ReaderFollowMode.shouldAlign(following,appearance.followTop,jumpOnUpdate,i,list.getFirstVisiblePosition(),Math.min(indices.size()-1,list.getLastVisiblePosition())))list.setSelectionFromTop(i,ReaderFollowMode.offset(following,appearance.followTop,dp(72)));jumpOnUpdate=false;}}
             if(loading||SystemClock.elapsedRealtime()<retryAfter)return;
             int i=indices.indexOf(n);

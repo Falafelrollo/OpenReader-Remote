@@ -4,8 +4,8 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
 PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-BRIDGE_VERSION = "2.54"
-BRIDGE_VERSION_CODE = 58
+BRIDGE_VERSION = "2.55"
+BRIDGE_VERSION_CODE = 59
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -363,6 +363,63 @@ def change_voice(ident,body):
             with PHONE.lock:PHONE.text_cache=None
         return voice_details(ident)
 
+
+BOOK_PAGE_LIMIT=200
+BOOK_CURSOR_BYTES=1024
+BOOK_QUERY_CHARS=512
+
+def valid_book_cursor(value):
+    # The upstream cursor is opaque, not a document ID or a URL. Bound the
+    # bytes and reject control/surrogate characters without guessing its
+    # internal format. urlencode below keeps every delimiter inside one value.
+    if not isinstance(value,str) or not value or not value.isprintable() or value!=value.strip():return False
+    try:return len(value.encode("utf-8"))<=BOOK_CURSOR_BYTES
+    except UnicodeError:return False
+
+def valid_book_query(value):
+    if not isinstance(value,str) or len(value)>BOOK_QUERY_CHARS:return False
+    if any(ord(c)<32 or 127<=ord(c)<=159 for c in value):return False
+    try:value.encode("utf-8")
+    except UnicodeError:return False
+    return True
+
+def books_page(body):
+    if not isinstance(body,dict) or set(body)-{"cursor","limit","q","search"}:
+        raise APIError(400,{"error":"Invalid library page request"})
+    limit=body.get("limit",BOOK_PAGE_LIMIT)
+    cursor=body.get("cursor")
+    query=body.get("q","")
+    search=body.get("search","filename")
+    if type(limit) is not int or not 1<=limit<=BOOK_PAGE_LIMIT:
+        raise APIError(400,{"error":"Invalid library page size"})
+    if cursor is not None and not valid_book_cursor(cursor):
+        raise APIError(400,{"error":"Invalid library cursor"})
+    if not valid_book_query(query) or not isinstance(search,str) or search not in ("filename","library"):
+        raise APIError(400,{"error":"Invalid library search"})
+    params={"limit":limit,"sort":"opened","direction":"desc"}
+    if cursor is not None:params["cursor"]=cursor
+    if query:
+        params["q"]=query
+        params["search"]=search
+    result=api("/documents?"+urllib.parse.urlencode(params))
+    if not isinstance(result,dict) or not isinstance(result.get("data"),list) or len(result["data"])>limit:
+        raise APIError(502,{"error":"Invalid library page"})
+    data=[]
+    for row in result["data"]:
+        if not isinstance(row,dict):continue
+        ident,name,kind=row.get("id"),row.get("name"),row.get("type")
+        if not isinstance(ident,str) or not ID.fullmatch(ident):continue
+        if not isinstance(name,str) or not 1<=len(name)<=2048 or any(ord(c)<32 or 127<=ord(c)<=159 for c in name):continue
+        try:name.encode("utf-8")
+        except UnicodeError:continue
+        if not isinstance(kind,str) or not 1<=len(kind)<=64 or not kind.isprintable():continue
+        data.append({"id":ident,"name":name,"type":kind})
+    raw_cursor=result.get("nextCursor")
+    next_cursor=raw_cursor if valid_book_cursor(raw_cursor) else None
+    # Old clients keep seeing data and more. A malformed upstream cursor must
+    # not be forwarded; signal a partial list instead of claiming completion.
+    return {"data":data,"more":raw_cursor is not None and raw_cursor!="","nextCursor":next_cursor}
+
 def dispatch(method,path,body=None):
     if method=="GET" and path=="/v1/update":
         try: return latest_update(STATE/"updates")
@@ -399,9 +456,8 @@ def dispatch(method,path,body=None):
     if method=="GET" and path=="/v1/reader":
         state=api("/reader")
         return {k:state.get(k) for k in ("source","open","document","segmentKey","segmentOrdinal","playback","progress")}
-    if method=="GET" and path=="/v1/books":
-        r=api("/documents?limit=200&sort=opened&direction=desc")
-        return {"data":[{k:x.get(k) for k in ("id","name","type")} for x in r.get("data",[])],"more":bool(r.get("nextCursor"))}
+    if method=="GET" and path=="/v1/books":return books_page({})
+    if method=="POST" and path=="/v1/books/page":return books_page(body)
     match=re.fullmatch(r"/v1/(chapters|bookmarks)/([a-f0-9]{64})",path)
     if method=="GET" and match:
         kind,ident=match.groups()
@@ -484,4 +540,3 @@ def main():
         threading.Thread(target=BACKGROUND.sweep,daemon=True).start()
         http.server.ThreadingHTTPServer(("127.0.0.1",8770),Handler).serve_forever()
 if __name__=="__main__": main()
-

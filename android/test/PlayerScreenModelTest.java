@@ -46,6 +46,14 @@ public class PlayerScreenModelTest {
                 yes(scroll>=0&&scroll<=400-viewport&&top>=scroll&&bottom<=scroll+viewport);
             }
         }
+        yes(PlayerScreenModel.matchesBook("Example - Part 004.epub","PART example"));
+        yes(!PlayerScreenModel.matchesBook("Example - Part 004.epub","part 005"));
+        yes(PlayerScreenModel.matchesBook("Example","   "));
+        yes(PlayerScreenModel.matchesBook("Example - Part 004.epub","part     004"));
+        yes(PlayerScreenModel.nextPart("Example - Part 004 (0301-0400).epub",new String[]{"Other - Part 005.epub","Example - Part 005 (0401-0500).epub"})==1);
+        yes(PlayerScreenModel.nextPart("Example - Part 004.epub",new String[]{"Example - Part 005.epub","Example - Part 005.txt"})==-1);
+        yes(PlayerScreenModel.nextPart("Example",new String[]{"Example - Part 005.epub"})==-1);
+        yes(PlayerScreenModel.nextPart("Example - Part 004.epub",new String[]{"Example - Part 006.epub"})==-1);
         System.out.println(n+" player presentation and cache checks passed");
     }
 }

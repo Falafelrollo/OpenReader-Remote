@@ -26,6 +26,83 @@ final class PhoneApi {
         if(path.startsWith("/v1/chapters/"))cache.rememberChapters(cacheHost,voiceDocument(path.substring(13)),r);
         return r;
     }
+    private static boolean validLibraryText(Object value,int limit){
+        if(!(value instanceof String))return false;
+        String s=(String)value;if(s.isEmpty()||s.codePointCount(0,s.length())>limit)return false;
+        for(int i=0;i<s.length();){int cp=s.codePointAt(i);i+=Character.charCount(cp);
+            if(Character.isISOControl(cp)||Character.getType(cp)==Character.SURROGATE)return false;}
+        return true;
+    }
+    private static LibraryPagination.Page<JSONObject> libraryPage(JSONObject page)throws Exception{
+        JSONArray rows=page.optJSONArray("data");
+        if(rows==null)throw new IOException("Unexpected PC library response");
+        ArrayList<JSONObject> data=new ArrayList<>();
+        for(int i=0;i<Math.min(rows.length(),200);i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(row==null)continue;Object id=row.opt("id"),name=row.opt("name"),kind=row.opt("type");
+            if(!(id instanceof String)||!((String)id).matches("[a-f0-9]{64}")||!validLibraryText(name,2048)||!validLibraryText(kind,64))continue;
+            // Keep only the three public library fields even on older bridges.
+            data.add(data("id",id,"name",name,"type",kind));
+        }
+        Object cursor=page.opt("nextCursor");
+        String next=cursor instanceof String&&!((String)cursor).isEmpty()?(String)cursor:null;
+        return new LibraryPagination.Page<>(data,page.optBoolean("more",false)||rows.length()>200||
+            (cursor!=null&&cursor!=JSONObject.NULL&&!cursor.equals("")),next);
+    }
+    private static JSONObject collectedLibrary(LibraryPagination.Result<JSONObject> result)throws Exception{
+        JSONArray data=new JSONArray();
+        for(JSONObject item:result.data)data.put(item);
+        return data("data",data,"more",result.more,"nextCursor",result.nextCursor==null?JSONObject.NULL:result.nextCursor);
+    }
+    private boolean libraryOffline(){return offline||cache.offline();}
+    private JSONObject onlineLibraryRequest(String path,JSONObject body)throws Exception{
+        if(libraryOffline())throw new IOException("Offline mode: reopen the saved library");
+        return req(path,body,30000,5000);
+    }
+    JSONObject library()throws Exception{
+        if(libraryOffline())return cache.library(cacheHost);
+        JSONObject first=onlineLibraryRequest("/v1/books",null);
+        LibraryPagination.Result<JSONObject> result=LibraryPagination.collect(libraryPage(first),
+            cursor->libraryPage(onlineLibraryRequest("/v1/books/page",data("cursor",cursor))),row->row.optString("id",null),()->!libraryOffline());
+        // If the user switched offline while a request was in flight, show
+        // only locally saved books. Never start the next network page.
+        return libraryOffline()?cache.library(cacheHost):collectedLibrary(result);
+    }
+    JSONObject library(String query)throws Exception{
+        if(query==null||query.isEmpty())return library();
+        if(query.codePointCount(0,query.length())>512)throw new IOException("Library search is too long");
+        for(int i=0;i<query.length();){
+            int cp=query.codePointAt(i);i+=Character.charCount(cp);
+            if(Character.isISOControl(cp)||Character.getType(cp)==Character.SURROGATE)throw new IOException("Invalid library search");
+        }
+        if(libraryOffline())return filterLibrary(cache.library(cacheHost),query,false);
+        JSONObject first;
+        try{first=onlineLibraryRequest("/v1/books/page",data("q",query,"search","library"));}
+        catch(HttpError e){
+            if(e.status!=404&&e.status!=405)throw e;
+            // A legacy bridge cannot search authors. Fall back to the bounded
+            // titles already available from library(), and keep more=true to
+            // avoid presenting that result as a complete upstream search.
+            JSONObject available=library();return filterLibrary(available,query,!libraryOffline());
+        }
+        LibraryPagination.Result<JSONObject> result=LibraryPagination.collect(libraryPage(first),
+            cursor->libraryPage(onlineLibraryRequest("/v1/books/page",data("cursor",cursor,"q",query,"search","library"))),row->row.optString("id",null),()->!libraryOffline());
+        return libraryOffline()?filterLibrary(cache.library(cacheHost),query,false):collectedLibrary(result);
+    }
+    private static String searchText(String value){
+        return java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFD)
+            .replaceAll("\\p{M}+","").toLowerCase(Locale.ROOT);
+    }
+    private static JSONObject filterLibrary(JSONObject source,String query,boolean authorUnknown)throws Exception{
+        JSONArray rows=source.optJSONArray("data");if(rows==null)throw new IOException("Unexpected library response");
+        JSONArray filtered=new JSONArray();String[] words=searchText(query).trim().split("\\s+");
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);if(row==null)continue;String name=searchText(row.optString("name",""));
+            boolean match=true;for(String word:words)if(!name.contains(word)){match=false;break;}
+            if(match)filtered.put(row);
+        }
+        return data("data",filtered,"more",source.optBoolean("more",false)||authorUnknown,"nextCursor",JSONObject.NULL);
+    }
     void rememberBook(String id,String title,JSONObject result){
         if(!offline)cache.remember(cacheHost,id,title,result);
     }

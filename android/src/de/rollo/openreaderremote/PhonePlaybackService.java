@@ -37,8 +37,9 @@ public class PhonePlaybackService extends Service {
         try{return new WordTiming.Frame(timing,timing.at(Math.max(0,s.player.getCurrentPosition())));}catch(Exception e){return null;}
     }
     static final class Snapshot {
-        final String doc,title,status;final int ordinal,count;final float speed;final boolean playing,active,interrupted;
-        Snapshot(String d,String t,int o,int c,float sp,String s,boolean p,boolean a,boolean interrupted){doc=d;title=t;ordinal=o;count=c;speed=sp;status=s;playing=p;active=a;this.interrupted=interrupted;}
+        final String doc,title,status,voice,scope;final int ordinal,count;final float speed;final boolean playing,active,interrupted,finished;
+        Snapshot(String d,String t,int o,int c,float sp,String s,boolean p,boolean a,boolean interrupted){this(d,t,o,c,sp,s,p,a,interrupted,"","",false);}
+        Snapshot(String d,String t,int o,int c,float sp,String s,boolean p,boolean a,boolean interrupted,String voice,String scope,boolean finished){doc=d;title=t;ordinal=o;count=c;speed=sp;status=s;playing=p;active=a;this.interrupted=interrupted;this.voice=voice;this.scope=scope;this.finished=finished;}
     }
     static final class VoiceRelease {
         final String request;final int ordinal;final boolean wasActive;
@@ -56,7 +57,7 @@ public class PhonePlaybackService extends Service {
         skipRules=skipStore.active();skipRetryAt=0;
         if(this.active)pumpAudio(SystemClock.elapsedRealtime());
     };
-    private PhoneApi api;private String doc="",title="",token="",status="Idle",renderScope="";private int offlineMissing=-1;
+    private PhoneApi api;private String doc="",title="",voice="",token="",status="Idle",renderScope="";private boolean finished;private int offlineMissing=-1;
     private long lastTick,retryConnectAt,nextLoadAt,watchTime,watchProgress,watchTick,waitingSince;private int watchPosition=-1;private boolean watchScreen,watchIdle,watchExempt,watchPowerKnown;private MediaPlayer watchedPlayer;private boolean reconnecting;private int loading=-1,readyOrdinal=-1,audioSessionId;private MediaPlayer readyNext;private int ordinal=0,count=0,run=0;private float speed=1f;private boolean active,playing,ticking,foreground,pausedPlayer,savingPause,resumeWhenSaved;
     private PowerManager.WakeLock playbackWake;private WifiManager.WifiLock playbackWifi;private MediaPlayer player;private LoudnessEnhancer enhancer;private boolean boostUnavailable;private MediaSession session;private AudioManager audio;
     private final AudioResumeGate resumeGate=new AudioResumeGate();
@@ -107,7 +108,7 @@ public class PhonePlaybackService extends Service {
     }
     private int requestFocus(){return audio.requestAudioFocus(focusRequest);}
     private void abandonFocus(){audio.abandonAudioFocusRequest(focusRequest);}
-    private String pausedStatus(){return resumeGate.isWaiting()?"Paused for other audio; will resume":"Paused";}
+    private String pausedStatus(){return PlaybackCompletion.pausedStatus(finished,resumeGate.isWaiting());}
     private final BroadcastReceiver noisy=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())&&(active||resumeGate.isWaiting()))pauseSession();}};
     private final Runnable expirePause=()->{if(pausedPlayer)parkConnection();};
     private final Runnable tick=new Runnable(){@Override public void run(){
@@ -174,7 +175,7 @@ public class PhonePlaybackService extends Service {
         if(START.equals(action)){
         try{PhoneApi nextApi=new PhoneApi(this,i.getStringExtra("base"),i.getStringExtra("key"),i.getBooleanExtra("offline",false));String id=i.getStringExtra("doc");if(id==null||!id.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Choose a book first");
             // Cancel old playback using its original API before changing credentials.
-            if(active||pausedPlayer)saveAndClose();resetSkipWindow();api=nextApi;doc=id;title=i.getStringExtra("title");if(title==null)title="Current book";ordinal=i.getIntExtra("ordinal",0);count=i.getIntExtra("count",0);speed=clamp(i.getFloatExtra("speed",1f));begin(ordinal);
+            if(active||pausedPlayer)saveAndClose();resetSkipWindow();api=nextApi;doc=id;voice="";finished=false;title=i.getStringExtra("title");if(title==null)title="Current book";ordinal=i.getIntExtra("ordinal",0);count=i.getIntExtra("count",0);speed=clamp(i.getFloatExtra("speed",1f));begin(ordinal);
         }catch(Exception e){status=message(e);publish();if(foreground)stopForeground(true);stopSelf();}
     }else if(PLAY.equals(action))resumeSession();else if(PAUSE.equals(action))pauseSession();else if(STOP.equals(action))stopAll();else if(NEXT.equals(action))skip(1);else if(PREVIOUS.equals(action))skip(-1);else if(SEEK.equals(action))seek(i.getIntExtra("ordinal",ordinal));else if(SPEED.equals(action)){speed=clamp(i.getFloatExtra("speed",speed));applySpeed();publish();}else if(BOOST.equals(action)){applyBoost();}return START_NOT_STICKY;}
     private static float clamp(float s){return Math.max(0.5f,Math.min(3f,s));}
@@ -195,7 +196,7 @@ public class PhonePlaybackService extends Service {
         }catch(Exception e){releaseBoost();boostUnavailable=true;Toast.makeText(this,"Volume boost unavailable on this audio output",Toast.LENGTH_LONG).show();}
     }
     private void applySpeed(){if(player!=null&&playing){try{player.setPlaybackParams(new PlaybackParams().setSpeed(speed).setPitch(1f));}catch(Exception e){status="Speed change not supported by device";}}}
-    private void begin(int target){if(api==null||doc.isEmpty())return;resumeGate.cancel();diagnostic("Start playback session");nextLoadAt=0;watchedPlayer=null;main.removeCallbacks(expirePause);pausedPlayer=false;savingPause=false;resumeWhenSaved=false;final int generation=++run;final PhoneApi a=api;final String id=doc;final String old=token;token="";renderScope="";offlineMissing=-1;releasePlayer();audioSessionId=audio.generateAudioSessionId();active=true;ticking=false;reconnecting=true;retryConnectAt=0;ordinal=Math.max(0,Math.min(count>0?count-1:Integer.MAX_VALUE,target));status=a.offline?"Preparing saved audio...":"Preparing PC audio...";publish();ensureForeground();
+    private void begin(int target){if(api==null||doc.isEmpty())return;finished=false;resumeGate.cancel();diagnostic("Start playback session");nextLoadAt=0;watchedPlayer=null;main.removeCallbacks(expirePause);pausedPlayer=false;savingPause=false;resumeWhenSaved=false;final int generation=++run;final PhoneApi a=api;final String id=doc;final String old=token;token="";renderScope="";offlineMissing=-1;releasePlayer();audioSessionId=audio.generateAudioSessionId();active=true;ticking=false;reconnecting=true;retryConnectAt=0;ordinal=Math.max(0,Math.min(count>0?count-1:Integer.MAX_VALUE,target));status=a.offline?"Preparing saved audio...":"Preparing PC audio...";publish();ensureForeground();
         if(requestFocus()!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){fail(generation,"Could not obtain audio focus");return;}
         final int start=ordinal;
         final String label=title;
@@ -207,7 +208,7 @@ public class PhonePlaybackService extends Service {
             String scope=r.optString("renderScope","");
             a.rememberBook(id,label,r);
             main.post(()->{if(generation!=run||!active){if(!t.isEmpty())network.submit(()->safeStop(a,t));return;}
-                reconnecting=false;token=t;renderScope=scope;ordinal=o;count=c;lastTick=0;UpdateCheckpointStore.clearMatching(this,a.base,id);pumpAudio(SystemClock.elapsedRealtime());});
+                reconnecting=false;token=t;renderScope=scope;voice=r.optString("voice",voice);ordinal=o;count=c;lastTick=0;a.cache.finished(a.cacheHost,id,scope,false);UpdateCheckpointStore.clearMatching(this,a.base,id);pumpAudio(SystemClock.elapsedRealtime());});
         }catch(Exception e){main.post(()->fail(generation,message(e)));}});
     }
     // Auto-skip is decided on the service thread before the decoder starts,
@@ -257,7 +258,7 @@ public class PhonePlaybackService extends Service {
         if(next>=count){
             // Preserve a valid cursor at the book's end even for a long skipped tail.
             if(count-1-ordinal>SegmentLookahead.AHEAD){begin(count-1);return false;}
-            ordinal=count-1;saveAndClose();status="End of book";publish();return false;
+            ordinal=count-1;finishBook();return false;
         }
         if(next-ordinal>SegmentLookahead.AHEAD)begin(next);else moveForward(next);
         return false;
@@ -361,9 +362,13 @@ public class PhonePlaybackService extends Service {
         pumpAudio(SystemClock.elapsedRealtime());
         if(!api.offline&&token.isEmpty())reconnectCurrent();
     }
+    private void finishBook(){
+        finished=true;if(api!=null){api.savePosition(doc,renderScope,Math.max(0,count-1));api.cache.finished(api.cacheHost,doc,renderScope,true);}
+        saveAndClose();
+    }
     private void advanceSegment(int g,PhoneApi a,int n,MediaPlayer p){
         if(g!=run||p!=player||!active)return;
-        if(n+1>=count){status="End of book";saveAndClose();return;}
+        if(n+1>=count){finishBook();return;}
         moveForward(n+1);
     }
     private void startSegment(int g,PhoneApi a,int n,MediaPlayer p){
@@ -425,7 +430,7 @@ public class PhonePlaybackService extends Service {
                     // Never mix bytes from different renders after a reconnect.
                     token=fresh;reconnecting=false;begin(Math.min(Math.max(0,c-1),ordinal));return;
                 }
-                diagnostic("PC connection restored");reconnecting=false;token=fresh;count=c;lastTick=0;nextLoadAt=0;
+                diagnostic("PC connection restored");reconnecting=false;token=fresh;voice=response.optString("voice",voice);count=c;lastTick=0;nextLoadAt=0;
                 // The buffered decoder might have advanced while reconnecting.
                 // Keep its actual numbered segment and never reset its position.
                 if(pausedPlayer){main.removeCallbacks(expirePause);main.postDelayed(expirePause,20000);return;}
@@ -440,18 +445,18 @@ public class PhonePlaybackService extends Service {
         main.removeCallbacks(expirePause);
         final int pos=position(),fallback=ordinal;final String t=token;final PhoneApi a=api;final int g=++run;
         token="";active=false;pausedPlayer=false;ticking=false;reconnecting=false;releasePlayer();if(!keepFocus)abandonFocus();
-        savingPause=a!=null&&!t.isEmpty();resumeWhenSaved=false;status=savingPause&&!resumeGate.isWaiting()?"Saving position...":pausedStatus();publish();
+        savingPause=a!=null&&!t.isEmpty();resumeWhenSaved=false;status=finished?"Finished":savingPause&&!resumeGate.isWaiting()?"Saving position...":pausedStatus();publish();
         if(savingPause)network.submit(()->{
             int o=fallback;
             saveSegment(a,t,fallback);
             try{o=a.post("/v1/phone/stop",PhoneApi.data("token",t)).optInt("ordinal",o);}catch(Exception ignored){}
             final int finalO=o;
-            main.post(()->{if(g!=run)return;ordinal=finalO;savingPause=false;status=pausedStatus();
+            main.post(()->{if(g!=run)return;ordinal=PlaybackCompletion.acknowledgedOrdinal(finished,count,finalO);savingPause=false;status=pausedStatus();
                 boolean resume=resumeWhenSaved;resumeWhenSaved=false;publish();if(resume)begin(ordinal);});
         });
     }
     private void resumeSession(){
-        if(releasingVoice||active||api==null||doc.isEmpty())return;resumeGate.cancel();diagnostic("Resume playback");watchedPlayer=null;
+        if(releasingVoice||active||api==null||doc.isEmpty()||finished)return;resumeGate.cancel();diagnostic("Resume playback");watchedPlayer=null;
         if(pausedPlayer&&player!=null){
             main.removeCallbacks(expirePause);
             if(requestFocus()!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){status="Could not obtain audio focus";publish();main.postDelayed(expirePause,20000);return;}
@@ -463,7 +468,7 @@ public class PhonePlaybackService extends Service {
     }
     private void seek(int target){
         if(releasingVoice)return;
-        if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);
+        finished=false;if(api!=null){api.cache.finished(api.cacheHost,doc,renderScope,false);UpdateCheckpointStore.clearMatching(this,api.base,doc);}
         if(count>0)target=Math.max(0,Math.min(count-1,target));
         if(api!=null)RsvpProgressStore.audio(this,api.base,doc,count,target);
         if(active){
@@ -477,7 +482,7 @@ public class PhonePlaybackService extends Service {
         ++run;savingPause=false;resumeWhenSaved=false;ordinal=target;if(api!=null)api.savePosition(doc,renderScope,target);status="Paused";publish();
     }
     private void skip(int direction){if(!doc.isEmpty())seek(ordinal+direction);}
-    private void stopAll(){if(releasingVoice)return;if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);resetSkipWindow();if(active||pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();++run;savingPause=false;resumeWhenSaved=false;doc="";title="";status="Idle";active=false;playing=false;publish();stopForeground(true);foreground=false;stopSelf();}
+    private void stopAll(){if(releasingVoice)return;if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);resetSkipWindow();if(active||pausedPlayer)saveAndClose();else if(resumeGate.cancel())abandonFocus();++run;savingPause=false;resumeWhenSaved=false;doc="";title="";voice="";finished=false;status="Idle";active=false;playing=false;publish();stopForeground(true);foreground=false;stopSelf();}
     /**
      * Release playback before a confirmed per-document voice edit. Old decoded
      * audio is dropped, the exact sentence is saved, and the activity waits
@@ -497,14 +502,14 @@ public class PhonePlaybackService extends Service {
             // before the second barrier, so the new voice cannot race them.
             main.post(()->{if(!releasingVoice)return;network.submit(()->main.post(()->{
                 if(!releasingVoice)return;
-                doc="";title="";status="Idle";publish();stopForeground(true);foreground=false;
+                doc="";title="";voice="";finished=false;status="Idle";publish();stopForeground(true);foreground=false;
                 releasingVoice=false;stopSelf();
                 voiceRelease=new VoiceRelease(request,n,wasActive);
             }));});
         });
     }
     private PendingIntent action(String act,int code){Intent i=new Intent(this,PhonePlaybackService.class).setAction(act);return PendingIntent.getService(this,code,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
-    private Notification notification(){Intent open=new Intent(this,MainActivity.class).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);PendingIntent content=PendingIntent.getActivity(this,100,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title.isEmpty()?"OpenReader":title).setContentText(status+" • Sentence "+(ordinal+1)).setContentIntent(content).setOngoing(active).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous",action(PREVIOUS,1)).build()).addAction(new Notification.Action.Builder(active?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,active?"Pause":"Resume",action(active?PAUSE:PLAY,2)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next,"Next",action(NEXT,3)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Stop",action(STOP,4)).build()).setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2)).build();}
+    private Notification notification(){Intent open=new Intent(this,MainActivity.class).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);PendingIntent content=PendingIntent.getActivity(this,100,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);return new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(title.isEmpty()?"OpenReader":title).setContentText(status+" • Sentence "+(ordinal+1)).setContentIntent(content).setOngoing(active).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous",action(PREVIOUS,1)).build()).addAction(new Notification.Action.Builder(finished?android.R.drawable.ic_media_next:active?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,finished?"Choose book":active?"Pause":"Resume",finished?content:action(active?PAUSE:PLAY,2)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next,"Next",action(NEXT,3)).build()).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Stop",action(STOP,4)).build()).setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2)).build();}
     private void ensureForeground(){startForeground(NOTIFY,notification());foreground=true;}
     private void syncPlaybackPower(){
         // Hold across the entire active playback session, including MP3 boundaries,
@@ -529,6 +534,6 @@ public class PhonePlaybackService extends Service {
         if(playbackWake!=null&&playbackWake.isHeld())playbackWake.release();
         if(playbackWifi!=null&&playbackWifi.isHeld())playbackWifi.release();
     }
-    private void publish(){syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting());if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?speed:0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
+    private void publish(){syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting(),voice,renderScope,finished);if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(finished?PlaybackState.STATE_STOPPED:playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?speed:0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
     @Override public void onDestroy(){if(instance==this)instance=null;if(skipStore!=null)skipStore.prefs.unregisterOnSharedPreferenceChangeListener(skipChanged);resetSkipWindow();skipLoader.shutdownNow();diagnostic("Playback service destroyed");main.removeCallbacks(tick);main.removeCallbacks(expirePause);final PhoneApi a=api;final String t=token;final int n=ordinal;token="";active=false;releasePlaybackPower();++run;releasePlayer();if(a!=null&&!t.isEmpty())network.submit(()->{saveSegment(a,t,n);safeStop(a,t);});network.shutdown();segmentLoader.shutdownNow();resumeGate.cancel();abandonFocus();try{unregisterReceiver(noisy);}catch(Exception ignored){}if(session!=null)session.release();snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);super.onDestroy();}
 }

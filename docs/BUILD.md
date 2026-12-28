@@ -6,7 +6,7 @@ From PowerShell inside the checkout:
 ```powershell
 py -3 prepare_toolchain.py
 py -3 build_apk.py
-py -3 -m unittest -v test_bridge test_phone_stream test_update_channel test_bridge_management test_background_audit
+py -3 -m unittest -v test_bridge test_phone_stream test_update_channel test_bridge_management test_background_audit test_library_pagination
 ```
 If your system uses python rather than py, substitute python for py -3.
 
