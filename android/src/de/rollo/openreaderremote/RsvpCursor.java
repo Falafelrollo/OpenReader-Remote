@@ -14,6 +14,7 @@ final class RsvpCursor {
     RsvpCursor(int ordinal,int offset,String hash){this.ordinal=ordinal;this.offset=Math.max(0,offset);this.hash=hash==null?"":hash;}
     static RsvpCursor sentence(int ordinal){return new RsvpCursor(ordinal,0,"");}
     static int speed(int wpm){return Math.max(MIN_WPM,Math.min(MAX_WPM,Math.round(wpm/(float)STEP)*STEP));}
+    static int adjustSpeed(int wpm,int direction){return speed(speed(wpm)+Integer.signum(direction)*STEP);}
     static long delay(int wpm){return Math.round(60000.0/speed(wpm));}
     // Android rejects the desktop-Java Unicode regex flag. Walk code points
     // directly instead, retaining exact UTF-16 offsets and Unicode White_Space.

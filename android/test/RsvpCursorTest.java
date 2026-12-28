@@ -33,6 +33,9 @@ public class RsvpCursorTest {
         yes(RsvpCursor.focus("\ud83d\ude00")==0,"surrogate safe focus");
         yes(RsvpCursor.focus("word")==1,"recognition point");
         yes(RsvpCursor.speed(1)==150&&RsvpCursor.speed(9999)==1200&&RsvpCursor.speed(419)==425,"WPM normalization");
+        yes(RsvpCursor.adjustSpeed(450,1)==475&&RsvpCursor.adjustSpeed(450,-1)==425,"25 WPM buttons");
+        yes(RsvpCursor.adjustSpeed(150,-1)==150&&RsvpCursor.adjustSpeed(1200,1)==1200,"WPM button limits");
+        yes(RsvpCursor.adjustSpeed(450,0)==450,"no direction leaves speed alone");
         yes(RsvpCursor.delay(150)==400&&RsvpCursor.delay(1200)==50&&RsvpCursor.delay(600)==100,"speed timer");
         System.out.println(checks+" RSVP cursor and timing checks passed");
     }

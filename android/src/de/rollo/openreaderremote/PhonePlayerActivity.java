@@ -66,7 +66,9 @@ public class PhonePlayerActivity extends Activity {
         settingsRoot=new LinearLayout(this);settingsRoot.setOrientation(1);settingsRoot.setPadding(dp(18),dp(16),dp(18),dp(14));optionsView.addView(settingsRoot);
         add(settingsRoot,text("Options",27,FG,true),-2,16);
         add(settingsRoot,text("APPEARANCE",12,ACCENT,true),-2,8);
-        Button appearanceButton=button("Appearance: "+appearance.palette.label,false);add(settingsRoot,appearanceButton,50,16);appearanceButton.setOnClickListener(v->showAppearance());
+        Button appearanceButton=button("Appearance: "+appearance.palette.label,false);add(settingsRoot,appearanceButton,50,8);appearanceButton.setOnClickListener(v->showAppearance());
+        Button rsvpAppearanceButton=button("RSVP text appearance",false);add(settingsRoot,rsvpAppearanceButton,50,16);rsvpAppearanceButton.setOnClickListener(v->new RsvpAppearanceDialog(this,appearance).show());
+        RsvpAppearance.load(this,appearance); // migrate the previous inherited style once
         add(settingsRoot,text("CONNECTION",12,ACCENT,true),-2,8);
         connectionStatus=text("",14,MUTED,false);add(settingsRoot,connectionStatus,-2,8);
         connectionButton=button("Connection settings",false);add(settingsRoot,connectionButton,50,16);connectionButton.setOnClickListener(v->configure());
@@ -532,7 +534,7 @@ public class PhonePlayerActivity extends Activity {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
-        ListView list;FrameLayout textViewport;LinearLayout rsvpPanel;RsvpWordView rsvpWord;TextView rsvpStatus,rsvpSpeedLabel;Button playerBack;SeekBar rsvpSpeed;
+        ListView list;FrameLayout textViewport;LinearLayout rsvpPanel;RsvpWordView rsvpWord;TextView rsvpStatus,rsvpSpeedLabel;Button playerBack;
         boolean rsvpMode,rsvpRunning,rsvpFinished;int wpm=RsvpCursor.speed(playerPreferences().getInt("rsvp_wpm",RsvpCursor.DEFAULT_WPM));RsvpCursor cursor;
         String tokenText;java.util.List<RsvpCursor.Word> tokenWords;int tokenOrdinal=-1,shownOrdinal=-1,shownOffset=-1;long shownAt,lastRsvpSave;
         final Runnable rsvpStep=new Runnable(){public void run(){if(!rsvpMode||!rsvpRunning||closed||!resumed)return;advanceRsvp();}};
@@ -552,20 +554,43 @@ public class PhonePlayerActivity extends Activity {
             list.setOnItemLongClickListener((parent,v,i,rowId)->{int at=indices.indexOf((int)rowId);if(at<0)return false;addSkipRule(contents.get(at),indices.get(at),false);return true;});
             list.setOnScrollListener(new AbsListView.OnScrollListener(){public void onScroll(AbsListView v,int first,int visible,int total){updateTextFade();if(!following&&!applyingPage)browseScroll(first,visible);}public void onScrollStateChanged(AbsListView v,int state){if(!rsvpMode&&state==SCROLL_STATE_TOUCH_SCROLL)setFollowing(false);}});
             playPause=transportButton(TransportButton.Icon.PLAY,"Play on phone",true,29);prev=transportButton(TransportButton.Icon.PREVIOUS,"Previous sentence",false,26);next=transportButton(TransportButton.Icon.NEXT,"Next sentence",false,26);
-            prev.setOnClickListener(v->{if(rsvpMode)seekRsvp(cursor.ordinal-1);else skip(-1);});next.setOnClickListener(v->{if(rsvpMode)seekRsvp(cursor.ordinal+1);else skip(1);});playPause.setOnClickListener(v->{if(rsvpMode){if(rsvpRunning)pauseRsvp();else startRsvp();}else if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
+            prev.setOnClickListener(v->{if(rsvpMode)setRsvpSpeed(RsvpCursor.adjustSpeed(wpm,-1));else skip(-1);});next.setOnClickListener(v->{if(rsvpMode)setRsvpSpeed(RsvpCursor.adjustSpeed(wpm,1));else skip(1);});playPause.setOnClickListener(v->{if(rsvpMode){if(rsvpRunning)pauseRsvp();else startRsvp();}else if(same()&&PhonePlaybackService.snapshot.active)send(PhonePlaybackService.PAUSE);else play();});
             chapterNav=button("Chapters",false);marks=button("Bookmarks",false);chapterNav.setOnClickListener(v->{pauseRsvp();locations(false);});marks.setOnClickListener(v->{pauseRsvp();showBookmarks();});
             layoutReader();dialog.setOnDismissListener(d->close());dialog.show();dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());update();startWordUpdates();
         }
         void buildRsvpPanel(){
             rsvpPanel=new LinearLayout(PhonePlayerActivity.this);rsvpPanel.setOrientation(1);rsvpPanel.setBackground(box(PANEL));rsvpPanel.setPadding(dp(12),dp(10),dp(12),dp(10));
             TextView heading=text("SILENT  /  RSVP",12,ACCENT,true);heading.setGravity(Gravity.CENTER);add(rsvpPanel,heading,-2,4);
-            rsvpWord=new RsvpWordView(PhonePlayerActivity.this,appearance);rsvpPanel.addView(rsvpWord,new LinearLayout.LayoutParams(-1,0,1));
+            rsvpWord=new RsvpWordView(PhonePlayerActivity.this,appearance,RsvpAppearance.load(PhonePlayerActivity.this,appearance));rsvpPanel.addView(rsvpWord,new LinearLayout.LayoutParams(-1,0,1));
             rsvpStatus=text("Ready to read",13,MUTED,false);rsvpStatus.setGravity(Gravity.CENTER);add(rsvpPanel,rsvpStatus,-2,6);
-            rsvpSpeedLabel=text(wpm+" words/min",16,FG,true);rsvpSpeedLabel.setGravity(Gravity.CENTER);add(rsvpPanel,rsvpSpeedLabel,-2,2);
-            rsvpSpeed=new SeekBar(PhonePlayerActivity.this);rsvpSpeed.setMax((RsvpCursor.MAX_WPM-RsvpCursor.MIN_WPM)/RsvpCursor.STEP);rsvpSpeed.setProgress((wpm-RsvpCursor.MIN_WPM)/RsvpCursor.STEP);rsvpSpeed.setContentDescription("Silent reading speed in words per minute");rsvpSpeed.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));rsvpSpeed.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-            rsvpSpeed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int progress,boolean user){if(!user)return;wpm=RsvpCursor.MIN_WPM+progress*RsvpCursor.STEP;rsvpSpeedLabel.setText(wpm+" words/min");playerPreferences().edit().putInt("rsvp_wpm",wpm).apply();if(rsvpRunning){shownAt=SystemClock.elapsedRealtime();h.removeCallbacks(rsvpStep);scheduleRsvp();}}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
-            add(rsvpPanel,rsvpSpeed,36,0);
+            rsvpSpeedLabel=button(wpm+" WPM",false);rsvpSpeedLabel.setTextSize(16);rsvpSpeedLabel.setGravity(Gravity.CENTER);rsvpSpeedLabel.setContentDescription("Reading speed, tap to choose WPM");tintButton(rsvpSpeedLabel,INSET_CONTROL);add(rsvpPanel,rsvpSpeedLabel,44,2);
+            rsvpSpeedLabel.setOnClickListener(v->chooseRsvpSpeed());
             rsvpWord.setOnClickListener(v->{if(rsvpRunning)pauseRsvp();else startRsvp();});
+        }
+        void setRsvpSpeed(int value){
+            int selected=RsvpCursor.speed(value);if(selected==wpm)return;wpm=selected;
+            playerPreferences().edit().putInt("rsvp_wpm",wpm).apply();updateRsvpSpeedControls();
+            if(rsvpRunning){shownAt=SystemClock.elapsedRealtime();scheduleRsvp();}
+        }
+        void updateRsvpSpeedControls(){
+            if(!rsvpMode)return;
+            prev.setIcon(TransportButton.Icon.MINUS,"Decrease reading speed by "+RsvpCursor.STEP+" WPM");
+            next.setIcon(TransportButton.Icon.PLUS,"Increase reading speed by "+RsvpCursor.STEP+" WPM");
+            prev.setEnabled(wpm>RsvpCursor.MIN_WPM);next.setEnabled(wpm<RsvpCursor.MAX_WPM);prev.setAlpha(prev.isEnabled()?1f:0.45f);next.setAlpha(next.isEnabled()?1f:0.45f);
+            if(rsvpSpeedLabel!=null){rsvpSpeedLabel.setText(wpm+" WPM");rsvpSpeedLabel.setContentDescription(wpm+" words per minute. Tap to choose speed.");}
+        }
+        void restoreReaderControls(){
+            prev.setIcon(TransportButton.Icon.PREVIOUS,"Previous sentence");next.setIcon(TransportButton.Icon.NEXT,"Next sentence");
+            prev.setEnabled(true);next.setEnabled(true);prev.setAlpha(1f);next.setAlpha(1f);
+        }
+        void chooseRsvpSpeed(){
+            if(!rsvpMode)return;boolean wasRunning=rsvpRunning;pauseRsvp();
+            LinearLayout content=new LinearLayout(PhonePlayerActivity.this);content.setOrientation(1);content.setPadding(dp(20),dp(8),dp(20),dp(12));
+            TextView label=text(wpm+" words per minute",16,FG,true);add(content,label,-2,8);
+            SeekBar slider=new SeekBar(PhonePlayerActivity.this);slider.setMax((RsvpCursor.MAX_WPM-RsvpCursor.MIN_WPM)/RsvpCursor.STEP);slider.setProgress((wpm-RsvpCursor.MIN_WPM)/RsvpCursor.STEP);slider.setContentDescription("Silent reading speed in words per minute");slider.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));slider.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));add(content,slider,48,0);
+            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int progress,boolean user){label.setText((RsvpCursor.MIN_WPM+progress*RsvpCursor.STEP)+" words per minute");}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
+            AlertDialog d=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Reading speed").setView(content).setPositiveButton("Apply",(v,i)->setRsvpSpeed(RsvpCursor.MIN_WPM+slider.getProgress()*RsvpCursor.STEP)).setNegativeButton("Cancel",null).create();
+            d.setOnDismissListener(v->{if(wasRunning&&rsvpMode&&!closed&&resumed)startRsvp();});d.show();
         }
         void toggleRsvp(){
             if(!rsvpMode){
@@ -585,10 +610,10 @@ public class PhonePlayerActivity extends Activity {
                 RsvpCursor entry=audio!=null?RsvpCursor.fromAudio(n,audio):saved!=null&&saved.ordinal==n?saved:RsvpCursor.sentence(n);
                 if(!PhonePlaybackService.stopForRsvp(id)){Toast.makeText(PhonePlayerActivity.this,"Stop other playback first.",Toast.LENGTH_SHORT).show();return;}
                 rsvpMode=true;rsvpFinished=false;rsvpRunning=false;shownOrdinal=-1;shownOffset=-1;cursor=entry;ordinal=n;phoneResume=n;stopWordUpdates();setFollowing(true);current=-1;retryAfter=0;
-                done.setText("Read along");playerBack.setVisibility(View.VISIBLE);follow.setText("Silent reading");follow.setEnabled(false);follow.setVisibility(View.GONE);list.setVisibility(View.GONE);rsvpPanel.setVisibility(View.VISIBLE);updateTextFade();
+                done.setText("Read along");playerBack.setVisibility(View.VISIBLE);follow.setText("Silent reading");follow.setEnabled(false);follow.setVisibility(View.GONE);list.setVisibility(View.GONE);rsvpPanel.setVisibility(View.VISIBLE);rsvpWord.style(RsvpAppearance.load(PhonePlayerActivity.this,appearance));updateRsvpSpeedControls();updateTextFade();
                 saveRsvp(true);updateRsvp();
             }else{
-                pauseRsvp();rsvpMode=false;done.setText("RSVP");playerBack.setVisibility(View.GONE);follow.setEnabled(true);follow.setVisibility(View.VISIBLE);rsvpPanel.setVisibility(View.GONE);list.setVisibility(View.VISIBLE);
+                pauseRsvp();rsvpMode=false;done.setText("RSVP");playerBack.setVisibility(View.GONE);follow.setEnabled(true);follow.setVisibility(View.VISIBLE);rsvpPanel.setVisibility(View.GONE);list.setVisibility(View.VISIBLE);restoreReaderControls();
                 setFollowing(true);wordOrdinal=-1;wordSpan=null;current=-1;jumpOnUpdate=true;retryAfter=0;adapter.notifyDataSetChanged();update();updateTextFade();startWordUpdates();
             }
         }

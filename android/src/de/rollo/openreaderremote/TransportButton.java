@@ -9,7 +9,7 @@ import android.widget.Button;
 
 /** Font-independent media icons; use normal Button semantics and touch feedback. */
 final class TransportButton extends Button {
-    enum Icon { PLAY, PAUSE, PREVIOUS, NEXT }
+    enum Icon { PLAY, PAUSE, PREVIOUS, NEXT, MINUS, PLUS }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path triangle=new Path();
     private final float size;
@@ -34,6 +34,8 @@ final class TransportButton extends Button {
             case PLAY:triangle(c,7,3,7,21,21,12);break;
             case PAUSE:c.drawRoundRect(5,3,10,21,1,1,paint);c.drawRoundRect(14,3,19,21,1,1,paint);break;
             case PREVIOUS:c.drawRoundRect(3,4,6,20,0.8f,0.8f,paint);triangle(c,19,4,19,20,7,12);break;
+            case MINUS:c.drawRoundRect(4,10.5f,20,13.5f,1.5f,1.5f,paint);break;
+            case PLUS:c.drawRoundRect(4,10.5f,20,13.5f,1.5f,1.5f,paint);c.drawRoundRect(10.5f,4,13.5f,20,1.5f,1.5f,paint);break;
             case NEXT:triangle(c,5,4,5,20,17,12);c.drawRoundRect(18,4,21,20,0.8f,0.8f,paint);break;
         }
         c.restore();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.39 (development preview)
+- In silent RSVP, replace previous/next sentence controls with minus/plus buttons for 25 WPM speed changes; tap the WPM display for direct speed selection. Read along and audiobook transport remain unchanged.
+- Separate Options > RSVP text appearance: adjustable 24-72 sp size, reading color and intensity, with a live focus-point preview and independent saved preferences. Preserve the existing RSVP look on migration.
+
 ## 2.38 (development preview)
 - Fix Read along failing to open on Android due to an unsupported desktop-Java regex flag in RSVP initialization. Use a Unicode code-point word splitter and initialize the optional RSVP view only on entry; normal audio and saved progress are unchanged.
 
