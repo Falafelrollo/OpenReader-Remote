@@ -1,0 +1,21 @@
+name: Publish signed Android v2.60
+on:
+  push:
+    branches:
+      - release/v2.60
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/192a60e14337b2c0e256d6a6b870730ee0c23e9d" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '83f1e296e47c40307b29dcc952ba7474d34acc3fee7a035fff9a51be874b398e  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==64 and m["versionName"]=="2.60" and m["commit"]=="047f0ae4b522a30d553386fb472b196981146dfd" and m["sha256"]=="83f1e296e47c40307b29dcc952ba7474d34acc3fee7a035fff9a51be874b398e" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.60 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "047f0ae4b522a30d553386fb472b196981146dfd" --title "OpenReader Remote v2.60 (development preview)" --notes "Retry temporary connection and book-preparing errors when advancing queued downloads; add privacy-safe download diagnostics. Reuse last verified Library status and progressively check visible books without misleading Download icons. No PC bridge update required." --latest
