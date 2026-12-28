@@ -8,7 +8,7 @@ import org.json.*;
 
 /** One user-started, resumable foreground download, separate from listening. */
 public final class PhoneDownloadService extends Service {
-    static final String START="download-start",QUEUE="download-queue",RECOVER="download-recover",CANCEL="download-cancel",PREFS="offline_download";
+    static final String START="download-start",QUEUE="download-queue",RECOVER="download-recover",CANCEL="download-cancel",PAUSE_OFFLINE="download-pause-offline",RESUME_ONLINE="download-resume-online",PREFS="offline_download";
     private static final String CHANNEL="openreader_downloads";private static final int NOTICE=732;
     static final class Snapshot {
         final boolean running,whole;final String title,status,doc,host,location,scope,book;final int done,total;
@@ -20,31 +20,43 @@ public final class PhoneDownloadService extends Service {
     static volatile Snapshot snapshot=new Snapshot(false,"","No active download",0,0);
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
-    private volatile boolean cancelled,destroyed;private PowerManager.WakeLock wake;
+    private volatile boolean cancelled,destroyed;private boolean offlinePause;private PowerManager.WakeLock wake;
     private DownloadRange range;private String title="",jobDoc="",jobHost="",jobLocation="",jobBook="";private volatile String jobScope="";private volatile boolean jobWhole;
     private NotificationManager notifications;
     @Override public void onCreate(){super.onCreate();notifications=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);notifications.createNotificationChannel(new NotificationChannel(CHANNEL,"Offline book downloads",NotificationManager.IMPORTANCE_LOW));}
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null)return START_NOT_STICKY;
-        if(CANCEL.equals(intent.getAction())){
-            cancelled=true;DownloadRecovery.clear(this);Snapshot s=snapshot;
-            diagnostic("Pause requested");
+        if(CANCEL.equals(intent.getAction())||PAUSE_OFFLINE.equals(intent.getAction())){
+            Snapshot s=snapshot;boolean byMode=PAUSE_OFFLINE.equals(intent.getAction());
+            if(byMode&&s.running&&!cancelled){
+                offlinePause=DownloadRecovery.suspendForOffline(this,s.host,s.location);
+                diagnostic(offlinePause?"Paused for Offline mode; will resume online":"Offline pause could not save resume intent");
+            }else if(!byMode){offlinePause=false;DownloadRecovery.clearOffline(this);diagnostic("Pause requested");}
+            cancelled=true;DownloadRecovery.clear(this);
             if(s.running){try{new DownloadQueueStore(this,s.host,s.location).pause();}catch(Exception ignored){}publish(true,"Stopping download...",s.done,s.total);}
             else stopSelf();
             return START_NOT_STICKY;
         }
-        boolean recovering=RECOVER.equals(intent.getAction());
+        boolean recovering=RECOVER.equals(intent.getAction()),returningOnline=RESUME_ONLINE.equals(intent.getAction());
         if(snapshot.running){if(recovering)DownloadRecovery.handled(this);return START_NOT_STICKY;}
-        if(!START.equals(intent.getAction())&&!QUEUE.equals(intent.getAction())&&!recovering)return START_NOT_STICKY;
+        if(!START.equals(intent.getAction())&&!QUEUE.equals(intent.getAction())&&!recovering&&!returningOnline)return START_NOT_STICKY;
         try{
-            if(recovering){
-                DownloadRecovery.Request r=DownloadRecovery.request(this);
-                if(r==null){DownloadRecovery.handled(this);stopSelf();return START_NOT_STICKY;}
-                if(r.queued!=null)beginQueued(r.api,r.location,r.queued,true);
-                else begin(r.api,r.job.getJSONObject("plan"),r.job.getString("book"),r.job.getString("label"),r.location,r.job.optBoolean("automatic"),false,true);
-                DownloadRecovery.handled(this);return START_NOT_STICKY;
+            if(recovering||returningOnline){
+                DownloadRecovery.Request r=DownloadRecovery.request(this,returningOnline);
+                if(r==null){if(recovering)DownloadRecovery.handled(this);stopSelf();return START_NOT_STICKY;}
+                if(r.queued!=null){
+                    DownloadQueueStore queue=new DownloadQueueStore(this,r.api.cacheHost,r.location);
+                    if(returningOnline&&!queue.resume())throw new Exception("Could not resume queue");
+                    try{
+                        if(returningOnline&&r.job!=null)begin(r.api,r.job.getJSONObject("plan"),r.job.getString("book"),r.job.getString("label"),r.location,r.job.optBoolean("automatic"),true,true);
+                        else beginQueued(r.api,r.location,r.queued,true);
+                    }catch(Exception e){if(returningOnline)queue.pause();throw e;}
+                }else begin(r.api,r.job.getJSONObject("plan"),r.job.getString("book"),r.job.getString("label"),r.location,r.job.optBoolean("automatic"),false,true);
+                if(returningOnline){DownloadRecovery.clearOffline(this);diagnostic("Automatically resumed on return online");}
+                if(recovering)DownloadRecovery.handled(this);return START_NOT_STICKY;
             }
+            DownloadRecovery.clearOffline(this);
             PhoneApi api=new PhoneApi(this,intent.getStringExtra("base"),intent.getStringExtra("key"),false);
             String location=intent.getStringExtra("location");
             if(location==null||!location.equals(api.cache.selectedLocation()))throw new Exception("Invalid download storage");
@@ -57,7 +69,7 @@ public final class PhoneDownloadService extends Service {
                 JSONObject plan=new JSONObject(intent.getStringExtra("plan"));
                 begin(api,plan,intent.getStringExtra("book"),intent.getStringExtra("label"),location,intent.getBooleanExtra("automatic",false),false,false);
             }
-        }catch(Exception e){diagnostic("Could not start: "+failureLabel(e));DownloadRecovery.clear(this);if(recovering)DownloadRecovery.handled(this);publish(false,"Download could not start",0,0);stopSelf();}
+        }catch(Exception e){diagnostic("Could not start: "+failureLabel(e));DownloadRecovery.clear(this);if(recovering)DownloadRecovery.handled(this);if(returningOnline)DownloadRecovery.clearOffline(this);publish(false,"Download could not start",0,0);stopSelf();}
         return START_NOT_STICKY;
     }
     private void beginQueued(PhoneApi api,String location,DownloadQueue.Item item,boolean recovering)throws Exception{
@@ -73,7 +85,7 @@ public final class PhoneDownloadService extends Service {
         title=label==null?book:label;jobBook=book;jobDoc=id;jobHost=api.cacheHost;jobLocation=location;jobScope=scope;
         jobWhole=automatic||range.start==0&&range.end==plan.getInt("count");
         if(!DownloadRecovery.remember(this,api,location,book,title,plan,automatic,queued))throw new Exception("Could not save download recovery state.");
-        cancelled=false;snapshot=new Snapshot(true,title,recovering?"Resuming download...":"Preparing download...",0,automatic?0:range.total(),jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole);
+        cancelled=false;offlinePause=false;snapshot=new Snapshot(true,title,recovering?"Resuming download...":"Preparing download...",0,automatic?0:range.total(),jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole);
         diagnostic(recovering?"Recovering download":queued?"Preparing queued book":"Preparing download");
         startForeground(NOTICE,notification(snapshot));
         if(wake==null||!wake.isHeld()){
@@ -109,8 +121,9 @@ public final class PhoneDownloadService extends Service {
                 if(api.cache.read(api.cacheHost,id,scope,n)==null){
                     if(!api.cache.canFetch(api.cacheHost,id,scope,n))throw new Exception("Storage limit reached. Increase the limit and resume.");
                     boolean saved=false;
-                    int attempts=background?DownloadRetryPolicy.ATTEMPTS:3;
-                    for(int attempt=0;attempt<attempts&&!cancelled&&!destroyed;attempt++){
+                    int attempts=DownloadRetryPolicy.ATTEMPTS,ordinaryFailures=0,outages=0,renewals=0,exportRestarts=0;
+                    while(!cancelled&&!destroyed&&!api.cache.offline()){
+                        if(!location.equals(api.cache.selectedLocation()))throw new Exception("Storage destination changed.");
                         try{
                             if(token.isEmpty())token=background?waitForBackground(api,id,scope,done):waitForSession(api,id,scope,n);
                             if(cancelled||destroyed||api.cache.offline()||token.isEmpty())break;
@@ -118,18 +131,23 @@ public final class PhoneDownloadService extends Service {
                             if(background)api.backgroundSegment(token,n,id,scope);else api.downloadSegment(token,n,id,scope);
                             saved=true;break;
                         }catch(PhoneApi.HttpError e){
-                            if(background&&DownloadRetryPolicy.retry(attempt,attempts,cancelled||destroyed,api.cache.offline(),
-                                    DownloadRetryPolicy.renewBackground(e.status,!token.isEmpty()))){
-                                token="";diagnostic("Reconnecting background transfer: HTTP "+e.status);publish(true,"Reconnecting to background render",done,range.total());Thread.sleep(3000);continue;
+                            if(DownloadRetryPolicy.keepWaiting(cancelled||destroyed,api.cache.offline(),location.equals(api.cache.selectedLocation()),DownloadRetryPolicy.waitForPc(e.status,e.getMessage()))){
+                                awaitPc(api,location,done,++outages,"HTTP "+e.status);continue;
+                            }
+                            if(DownloadRetryPolicy.renewBackground(e.status,!token.isEmpty())&&DownloadRetryPolicy.retry(renewals++,attempts,cancelled||destroyed,api.cache.offline(),true)){
+                                token="";diagnostic("Reconnecting transfer: HTTP "+e.status);publish(true,"Reconnecting to PC render",done,range.total());retrySleep(api,location,3000,false);continue;
+                            }
+                            if(background&&DownloadRetryPolicy.restartInterruptedExport(e.status,e.getMessage())&&exportRestarts++<3){
+                                token="";diagnostic("Restarting interrupted PC export");publish(true,"Resuming interrupted PC render",done,range.total());retrySleep(api,location,5000,false);continue;
                             }
                             if(!background&&(e.status==404||e.status==409||e.status==410))throw new Exception("Download interrupted by playback or PC restart. Resume when ready.");
                             boolean recoverable=DownloadRetryPolicy.http(e.status,e.getMessage(),background&&e.status==409);
-                            if(DownloadRetryPolicy.retry(attempt,attempts,cancelled||destroyed,api.cache.offline(),recoverable)){
-                                diagnostic("Segment retry "+(attempt+2)+"/"+attempts+": HTTP "+e.status);publish(true,"Retrying PC download",done,range.total());Thread.sleep(background?3000:1500);continue;
+                            if(DownloadRetryPolicy.retry(ordinaryFailures++,attempts,cancelled||destroyed,api.cache.offline(),recoverable)){
+                                diagnostic("Segment retry "+(ordinaryFailures+1)+"/"+attempts+": HTTP "+e.status);publish(true,"Retrying PC download",done,range.total());retrySleep(api,location,3000,false);continue;
                             }throw e;
                         }catch(java.io.IOException e){
-                            if(!DownloadRetryPolicy.retry(attempt,attempts,cancelled||destroyed,api.cache.offline(),background&&DownloadRetryPolicy.network(e)))throw e;
-                            diagnostic("Segment retry "+(attempt+2)+"/"+attempts+": "+failureLabel(e));publish(true,"Waiting for PC connection",done,range.total());Thread.sleep(5000);
+                            if(!DownloadRetryPolicy.keepWaiting(cancelled||destroyed,api.cache.offline(),location.equals(api.cache.selectedLocation()),DownloadRetryPolicy.network(e)))throw e;
+                            awaitPc(api,location,done,++outages,failureLabel(e));
                         }
                     }
                     if(!saved)break;
@@ -147,7 +165,7 @@ public final class PhoneDownloadService extends Service {
                     "PC connection lost; saved sentences retained":(e.getMessage()==null?"Download interrupted; saved sentences retained":e.getMessage());
         }
         finally{
-            if(!token.isEmpty())try{api.post(background?"/v1/phone/background-stop":"/v1/phone/stop",PhoneApi.data("token",token));}catch(Exception e){diagnostic("Transfer close not confirmed: "+failureLabel(e));}
+            if(!token.isEmpty())try{api.closeDownload(token,background);}catch(Exception e){diagnostic("Transfer close not confirmed: "+failureLabel(e));}
             if(done==range.total()&&"Download complete".equals(result)&&location.equals(api.cache.selectedLocation()))
                 api.cache.libraryStatus(api.cacheHost,id);
             final int completed=done,total=range.total();final String finalResult=result;final boolean whole=background;
@@ -166,6 +184,12 @@ public final class PhoneDownloadService extends Service {
             catch(Exception e){diagnostic("Queue handoff failed: "+failureLabel(e));result="Queue paused; could not start next book";}
         }
         if(!success||cancelled||!queue.items().isEmpty()){queue.pause();diagnostic("Queue paused; saved sentences retained");}
+        if(offlinePause){
+            // A transfer can finish while the mode confirmation is being
+            // processed. Never requeue the completed standalone job.
+            if(success&&(!DownloadRecovery.offlineQueued(this)||queue.items().isEmpty()))DownloadRecovery.clearOffline(this);
+            else result="Paused for Offline mode - resumes online";
+        }
         DownloadRecovery.clear(this);publish(false,result,completed,total);stopForeground(false);stopSelf();
     }
     private void diagnostic(String message){DiagnosticEvents.record(this,"Download: "+message);}
@@ -185,22 +209,46 @@ public final class PhoneDownloadService extends Service {
         return retryMetadata(api,"reading plan",()->api.post("/v1/phone/download-plan",PhoneApi.data("documentId",id,"start",automatic?JSONObject.NULL:range.start,"end",automatic?JSONObject.NULL:range.end)));
     }
     private JSONObject retryMetadata(PhoneApi api,String stage,Callable<JSONObject> request)throws Exception{
-        for(int i=0;i<DownloadRetryPolicy.ATTEMPTS;i++){
-            if(cancelled||destroyed||api.cache.offline())throw new Exception("Download paused");
+        int ordinary=0,outages=0;final String location=jobLocation;
+        while(!cancelled&&!destroyed&&!api.cache.offline()&&location.equals(api.cache.selectedLocation())){
             try{return request.call();}
             catch(PhoneApi.HttpError e){
-                if(!DownloadRetryPolicy.retry(i,DownloadRetryPolicy.ATTEMPTS,cancelled||destroyed,api.cache.offline(),DownloadRetryPolicy.http(e.status,e.getMessage(),true)))throw e;
-                diagnostic("Retry "+stage+" "+(i+2)+"/"+DownloadRetryPolicy.ATTEMPTS+": HTTP "+e.status);
+                if(DownloadRetryPolicy.keepWaiting(cancelled||destroyed,api.cache.offline(),location.equals(api.cache.selectedLocation()),DownloadRetryPolicy.waitForPc(e.status,e.getMessage()))){
+                    awaitPc(api,location,0,++outages,"HTTP "+e.status);continue;
+                }
+                if(!DownloadRetryPolicy.retry(ordinary++,DownloadRetryPolicy.ATTEMPTS,cancelled||destroyed,api.cache.offline(),DownloadRetryPolicy.http(e.status,e.getMessage(),true)))throw e;
+                diagnostic("Retry "+stage+" "+(ordinary+1)+"/"+DownloadRetryPolicy.ATTEMPTS+": HTTP "+e.status);
             }catch(java.io.IOException e){
-                // Here the retry covers only remote metadata; local writes and
-                // integrity/voice decisions happen outside it.
-                if(!DownloadRetryPolicy.retry(i,DownloadRetryPolicy.ATTEMPTS,cancelled||destroyed,api.cache.offline(),!(e instanceof javax.net.ssl.SSLException)))throw e;
-                diagnostic("Retry "+stage+" "+(i+2)+"/"+DownloadRetryPolicy.ATTEMPTS+": "+failureLabel(e));
+                if(DownloadRetryPolicy.keepWaiting(cancelled||destroyed,api.cache.offline(),location.equals(api.cache.selectedLocation()),DownloadRetryPolicy.network(e))){
+                    awaitPc(api,location,0,++outages,failureLabel(e));continue;
+                }
+                if(!DownloadRetryPolicy.retry(ordinary++,DownloadRetryPolicy.ATTEMPTS,cancelled||destroyed,api.cache.offline(),!(e instanceof javax.net.ssl.SSLException)))throw e;
+                diagnostic("Retry "+stage+" "+(ordinary+1)+"/"+DownloadRetryPolicy.ATTEMPTS+": "+failureLabel(e));
             }
-            publish(true,"Waiting for PC connection / "+stage,0,range.total());Thread.sleep(5000);
+            publish(true,"Preparing PC download / "+stage,0,range.total());retrySleep(api,location,5000,false);
         }
-        throw new Exception("Could not reconnect; saved sentences retained");
+        throw new Exception("Download paused");
     }
+    private void awaitPc(PhoneApi api,String location,int done,int failures,String reason)throws InterruptedException{
+        int seconds=DownloadRetryPolicy.backoffSeconds(failures);
+        diagnostic("PC unavailable: "+reason+"; retry in "+seconds+"s");
+        publish(true,"Waiting for PC connection - retry in "+seconds+"s",done,range.total());
+        // After sustained outages allow Android to sleep between the slower
+        // attempts rather than holding the processor awake indefinitely.
+        retrySleep(api,location,seconds*1000L,failures>8);
+    }
+    private void retrySleep(PhoneApi api,String location,long millis,boolean conserveBattery)throws InterruptedException{
+        if(conserveBattery)releaseWaitWake();
+        try{
+            long deadline=SystemClock.elapsedRealtime()+millis;
+            while(!cancelled&&!destroyed&&!api.cache.offline()&&location.equals(api.cache.selectedLocation())){
+                long remaining=deadline-SystemClock.elapsedRealtime();if(remaining<=0)break;
+                Thread.sleep(Math.min(remaining,500L));
+            }
+        }finally{if(conserveBattery&&!cancelled&&!destroyed&&!api.cache.offline())restoreWaitWake();}
+    }
+    private synchronized void releaseWaitWake(){if(wake!=null&&wake.isHeld())wake.release();}
+    private synchronized void restoreWaitWake(){if(!destroyed&&!cancelled&&wake!=null&&!wake.isHeld())wake.acquire(12L*60*60*1000);}
     private String waitForBackground(PhoneApi api,String id,String scope,int done)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+300000;
         while(!cancelled&&!destroyed&&!api.cache.offline()){
@@ -258,5 +306,5 @@ public final class PhoneDownloadService extends Service {
         }else b.setAutoCancel(true);
         return b.build();
     }
-    @Override public void onDestroy(){destroyed=true;cancelled=true;worker.shutdownNow();if(wake!=null&&wake.isHeld())wake.release();Snapshot s=snapshot;if(s.running)snapshot=new Snapshot(false,s.title,"Download paused; saved sentences retained",s.done,s.total,s.doc,s.host,s.location,s.scope,s.book,s.whole);super.onDestroy();}
+    @Override public void onDestroy(){destroyed=true;cancelled=true;worker.shutdownNow();releaseWaitWake();Snapshot s=snapshot;if(s.running)snapshot=new Snapshot(false,s.title,"Download paused; saved sentences retained",s.done,s.total,s.doc,s.host,s.location,s.scope,s.book,s.whole);super.onDestroy();}
 }

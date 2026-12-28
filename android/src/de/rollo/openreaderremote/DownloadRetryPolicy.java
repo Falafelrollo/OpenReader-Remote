@@ -16,6 +16,24 @@ final class DownloadRetryPolicy {
         return status==408||status==429||status==502||status==503||status==504||
             preparation&&(status==423||status==409&&PREPARING.equals(error));
     }
+    /** A gateway/network outage is not a manual pause or an integrity failure.
+     * Keep waiting for the PC; malformed verified upstream responses retain the bounded budget. */
+    static boolean waitForPc(int status,String error){
+        if(status==408||status==429||status==503||status==504)return true;
+        if(status!=502)return false;
+        String m=error==null?"":error.trim().toLowerCase(Locale.ROOT);
+        return m.isEmpty()||m.equals("server http 502")||m.equals("bad gateway")||m.equals("audio segment unavailable (http 502)");
+    }
+    static int backoffSeconds(int failures){
+        return new int[]{3,5,10,20,30,60}[Math.max(0,Math.min(5,failures-1))];
+    }
+    static boolean keepWaiting(boolean cancelled,boolean offline,boolean storageMatches,boolean outage){
+        return !cancelled&&!offline&&storageMatches&&outage;
+    }
+    static boolean restartInterruptedExport(int status,String error){
+        return status==409&&("OpenReader background rendering stopped. Resume the download.".equals(error)||
+            "Chapter export did not finish. Resume the download.".equals(error));
+    }
     static boolean renewBackground(int status,boolean hasToken){return hasToken&&(status==404||status==410);}
     static boolean network(IOException error){
         if(error instanceof SSLException)return false;

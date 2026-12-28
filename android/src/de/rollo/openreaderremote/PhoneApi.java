@@ -177,6 +177,7 @@ final class PhoneApi {
         }catch(Exception e){if(!connectionUnavailable(e))throw e;noteUnavailable();return cache.textWindow(cacheHost,documentId,ordinal);}
     }
     JSONObject heartbeat(JSONObject body)throws Exception{return req("/v1/phone/segment-tick",body,12000);}
+    void closeDownload(String token,boolean background)throws Exception{req(background?"/v1/phone/background-stop":"/v1/phone/stop",data("token",token),8000,4000);}
     JSONObject req(String path,JSONObject body)throws Exception{return req(path,body,75000);}
     private JSONObject req(String path,JSONObject body,int timeout)throws Exception{return req(path,body,timeout,10000);}
     private JSONObject req(String path,JSONObject body,int timeout,int connectTimeout)throws Exception{
@@ -233,7 +234,7 @@ final class PhoneApi {
         HttpURLConnection c=(HttpURLConnection)new URL(base+"/v1/phone/"+(background?"background-segment/":"segment/")+token+"/"+ordinal).openConnection();
         c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(background?120000:40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("X-OpenReader-Want-Word-Timing","1");if((explicit||cache.enabled())&&StoredAudio.validScope(scope))c.setRequestProperty("X-OpenReader-Want-Cache","1");
         try{
-            int status=c.getResponseCode();if(status!=200)throw new HttpError(status,"","Audio segment unavailable (HTTP "+status+")");
+            int status=c.getResponseCode();if(status!=200)throw segmentError(c,status);
             if(c.getContentType()==null||!c.getContentType().startsWith("audio/mpeg"))throw new IOException("Unexpected audio response");
             ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>3200000)throw new IOException("Audio segment too large");}}
             byte[] data=out.toByteArray();if(data.length<4)throw new IOException("Empty audio segment");WordTiming timing=decodeWordTiming(c.getHeaderField("X-OpenReader-Word-Timing"),ordinal);
@@ -254,6 +255,18 @@ final class PhoneApi {
             }else if(explicit)throw new IOException("The PC returned a different render identity. Choose the download again.");
             return new AudioSegment(data,timing,false);
         }finally{c.disconnect();}
+    }
+    private static HttpError segmentError(HttpURLConnection c,int status){
+        String fallback="Audio segment unavailable (HTTP "+status+")";
+        try(InputStream in=c.getErrorStream()){
+            if(in==null)return new HttpError(status,"",fallback);
+            ByteArrayOutputStream data=new ByteArrayOutputStream();byte[] b=new byte[2048];int n;
+            while((n=in.read(b))!=-1){if(data.size()+n>16384)return new HttpError(status,"",fallback);data.write(b,0,n);}
+            JSONObject j=new JSONObject(data.toString("UTF-8"));Object e=j.opt("error");
+            String code=e instanceof JSONObject?((JSONObject)e).optString("code",""):j.optString("code","");
+            String message=e instanceof JSONObject?((JSONObject)e).optString("message",fallback):j.optString("error",fallback);
+            return new HttpError(status,code,message);
+        }catch(Exception e){return new HttpError(status,"",fallback);}
     }
     static JSONObject data(Object... pairs)throws JSONException{JSONObject j=new JSONObject();for(int i=0;i<pairs.length;i+=2)j.put((String)pairs[i],pairs[i+1]);return j;}
     Map<String,String> headers(){return Collections.singletonMap("Authorization","Bearer "+key);}

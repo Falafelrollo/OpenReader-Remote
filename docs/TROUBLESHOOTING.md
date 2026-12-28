@@ -11,7 +11,7 @@
 | Cannot change voice | Renew authorization in the Windows manager to grant document-write permission. Only available local Kokoro voices are allowed. |
 | Update will not install | Verify identical package name and signing certificate. Do not uninstall before considering that saved settings, bookmarks and local audio may be lost. |
 | Offline playback stops at a sentence | That audio segment is missing or damaged. Switch online, resume the download or play the sentence again. The saved position is retained. |
-| Download stops or storage is full | Check available space and the app's storage limit under Saved audio & storage. Resume the queued book when ready; verified saved audio is reused. |
+| Download stops or storage is full | Check available space and the app's storage limit under Saved audio & storage. Temporary connection outages retry automatically; after a deliberate pause or storage error, resume the queued book when ready. Verified saved audio is reused. |
 | PC is unavailable after restart | Keep the PC awake and reopen OpenReader and the bridge; automatic unattended boot is not yet implemented. |
 
 When reporting problems, include app/Android/OpenReader versions, playback speed, Wi-Fi or cellular, whether the screen was locked, and visible error messages or the diagnostics log. Remove any personal addresses, book titles, private text or other identifying details before sharing. Do not share pairing keys, OAuth tokens, signed audio URLs or signing material.

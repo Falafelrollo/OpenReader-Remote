@@ -20,6 +20,20 @@ public class DownloadRetryPolicyTest {
         for(IOException error:new IOException[]{new IOException("Storage full"),new IOException("The PC returned a different render identity."),new SSLHandshakeException("invalid cert")})yes(!DownloadRetryPolicy.network(error));
         for(int i=0;i<DownloadRetryPolicy.ATTEMPTS;i++)yes(DownloadRetryPolicy.retry(i,DownloadRetryPolicy.ATTEMPTS,false,false,true)==(i<7));
         yes(!DownloadRetryPolicy.retry(0,8,true,false,true));yes(!DownloadRetryPolicy.retry(0,8,false,true,true));yes(!DownloadRetryPolicy.retry(0,8,false,false,false));
-        System.out.println(n+" bounded network, preparing-book, queue-handoff and pause safety checks passed");
+        yes(DownloadRetryPolicy.waitForPc(502,"Server HTTP 502"));
+        yes(DownloadRetryPolicy.waitForPc(502,"Audio segment unavailable (HTTP 502)"));
+        yes(!DownloadRetryPolicy.waitForPc(502,"Invalid audio timing"));
+        yes(!DownloadRetryPolicy.waitForPc(409,"Book or voice changed"));
+        yes(!DownloadRetryPolicy.waitForPc(401,"Unauthorized"));
+        for(int code:new int[]{408,429,503,504})yes(DownloadRetryPolicy.waitForPc(code,""));
+        for(int i=1;i<=200;i++){yes(DownloadRetryPolicy.backoffSeconds(i)>=3&&DownloadRetryPolicy.backoffSeconds(i)<=60);yes(DownloadRetryPolicy.keepWaiting(false,false,true,true));}
+        yes(!DownloadRetryPolicy.keepWaiting(true,false,true,true));
+        yes(!DownloadRetryPolicy.keepWaiting(false,true,true,true));
+        yes(!DownloadRetryPolicy.keepWaiting(false,false,false,true));
+        yes(!DownloadRetryPolicy.keepWaiting(false,false,true,false));
+        yes(DownloadRetryPolicy.restartInterruptedExport(409,"OpenReader background rendering stopped. Resume the download."));
+        yes(!DownloadRetryPolicy.restartInterruptedExport(409,"Export audio does not match the selected book and voice."));
+        yes(!DownloadRetryPolicy.restartInterruptedExport(409,"OpenReader background rendering made no progress for 10 minutes. Resume the download."));
+        System.out.println(n+" bounded integrity, sustained network recovery, queue-handoff and pause safety checks passed");
     }
 }

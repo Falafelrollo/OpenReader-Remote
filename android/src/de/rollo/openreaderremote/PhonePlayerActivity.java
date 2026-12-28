@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor(),libraryLoader=Executors.newSingleThreadExecutor();private LibraryPanel libraryPanel;
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
-    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved;private Toast errorToast;private Switch offlineButton;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
+    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved,offlineSwitchPending,resumeCancelledOffline;private Toast errorToast;private Switch offlineButton;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
     private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
     private PreviewSentenceView previewText;private PlayerIconButton playerMore;
@@ -33,7 +33,7 @@ public class PhonePlayerActivity extends Activity {
         else updatePreviewWord();
         h.removeCallbacks(this);h.postDelayed(this,PhonePlaybackService.snapshot.playing?32:180);
     }};private ProgressBar progress;private final ExecutorService previewLoader=Executors.newSingleThreadExecutor();private final PlayerScreenModel.Preview preview=new PlayerScreenModel.Preview();private PhoneApi previewApi;private boolean previewLoading;private long previewRetryAt;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
-    private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
+    private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){if(resumeCancelledOffline&&!PhoneDownloadService.snapshot.running&&!PhoneCache.get(PhonePlayerActivity.this).offline()){resumeCancelledOffline=false;DownloadRecovery.tryOfflineResume(PhonePlayerActivity.this);}render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
     @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=playerPreferences().getFloat("speed",1f);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
@@ -238,10 +238,12 @@ public class PhonePlayerActivity extends Activity {
         if(changingVoice||!PhonePlaybackService.canSwitchMode()){Toast.makeText(this,"Finish the voice change before switching modes.",Toast.LENGTH_LONG).show();return;}
         if(!storage.offline()&&PhoneDownloadService.snapshot.running){
             new AlertDialog.Builder(this).setTitle("Pause downloads and go offline?")
-                .setMessage("Only the download transfer needs to pause. Playback continues with available saved audio. Your saved audio and queue stay intact; resume the queue manually when online again.")
+                .setMessage("Only the download transfer needs to pause. Playback continues with available saved audio. Your download resumes automatically when you switch back online.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Pause and switch",(d,w)->{
-                    startService(new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL));
+                    offlineSwitchPending=true;resumeCancelledOffline=false;
+                    startService(new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.PAUSE_OFFLINE));
                     AlertDialog waiting=new AlertDialog.Builder(this).setTitle("Pausing downloads").setMessage("Waiting for the current transfer to close...").setNegativeButton("Cancel switch",null).create();
+                    waiting.setOnDismissListener(dismissed->{if(offlineSwitchPending){offlineSwitchPending=false;resumeCancelledOffline=true;}});
                     waiting.show();waitOffline(storage,waiting,SystemClock.elapsedRealtime()+150000);
                 }).show();return;
         }
@@ -250,7 +252,7 @@ public class PhonePlayerActivity extends Activity {
     private void waitOffline(PhoneCache storage,AlertDialog waiting,long deadline){
         if(isDestroyed()||isFinishing()||!waiting.isShowing())return;
         if(!PhoneDownloadService.snapshot.running){
-            waiting.dismiss();if(!storage.offline())applyOffline(storage,true);return;
+            offlineSwitchPending=false;waiting.dismiss();if(!storage.offline())applyOffline(storage,true);return;
         }
         if(SystemClock.elapsedRealtime()>=deadline){
             waiting.dismiss();Toast.makeText(this,"Download is still stopping. Offline mode has not changed.",Toast.LENGTH_LONG).show();return;
@@ -274,6 +276,7 @@ public class PhonePlayerActivity extends Activity {
         if(same())render();
         else if(api!=null&&!doc.isEmpty()){selectedReady=false;prepare(doc,name);}else render();
         if(offlineButton!=null){offlineButton.setChecked(storage.offline());offlineButton.setText(OfflineModePolicy.label(storage.offline()));}
+        if(!value)DownloadRecovery.tryOfflineResume(this);
         errorToast=Toast.makeText(this,OfflineModePolicy.message(storage.offline()),Toast.LENGTH_LONG);errorToast.show();
     }
     private void showStorageLocations(){
@@ -303,7 +306,12 @@ public class PhonePlayerActivity extends Activity {
         PhoneDownloadService.Snapshot s=PhoneDownloadService.snapshot;
         if(s.running){new AlertDialog.Builder(this).setTitle(s.title).setMessage(s.status+"\n"+s.done+" / "+s.total+" sentences saved. Progress is also shown in your notifications.")
             .setPositiveButton("Close",null).setNegativeButton("Pause",(d,w)->startService(new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL))).show();return;}
-        if(api==null||api.offline){Toast.makeText(this,"Switch to online mode to download more audio.",Toast.LENGTH_LONG).show();return;}
+        if(api==null||api.offline){
+            if(api!=null&&DownloadRecovery.offlinePending(this,api.cacheHost,api.cache.selectedLocation()))
+                new AlertDialog.Builder(this).setTitle("Download paused for Offline mode").setMessage("It will resume automatically when you switch online. Keep paused if you do not want that.")
+                    .setPositiveButton("Done",null).setNegativeButton("Keep paused",(d,w)->DownloadRecovery.clearOffline(this)).show();
+            else Toast.makeText(this,"Switch to online mode to download more audio.",Toast.LENGTH_LONG).show();return;
+        }
         JSONObject last=lastDownload();
         if(!selectedReady&&last==null){Toast.makeText(this,"Choose a book in Library first.",Toast.LENGTH_LONG).show();return;}
         ArrayList<String> options=new ArrayList<>();
@@ -637,7 +645,7 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;DownloadRecovery.tryStart(this,false);if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();refreshPreviewWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;h.removeCallbacks(previewWordTick);if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(libraryPanel!=null)libraryPanel.close();libraryLoader.shutdownNow();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();offlineWorker.shutdownNow();previewLoader.shutdownNow();if(errorToast!=null)errorToast.cancel();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;DownloadRecovery.tryStart(this,false);if(!offlineSwitchPending)DownloadRecovery.tryOfflineResume(this);if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();refreshPreviewWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;h.removeCallbacks(previewWordTick);if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(libraryPanel!=null)libraryPanel.close();libraryLoader.shutdownNow();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();offlineWorker.shutdownNow();previewLoader.shutdownNow();if(errorToast!=null)errorToast.cancel();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);layoutPlayer(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !(reader!=null&&reader.rsvpMode)&&!doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
@@ -1150,14 +1158,17 @@ public class PhonePlayerActivity extends Activity {
                 labels.add((i+1)+". "+item.title+(active?" (downloading)":""));
             }
             labels.add("Clear queued books");
-            AlertDialog d=new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle(activeHere(job)?"Download queue":"Download queue (paused)")
+            boolean autoResume=savedOnly&&source.offline&&DownloadRecovery.offlinePending(PhonePlayerActivity.this,source.cacheHost,location)&&DownloadRecovery.offlineQueued(PhonePlayerActivity.this);
+            AlertDialog d=new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle(activeHere(job)?"Download queue":autoResume?"Download queue (resumes online)":"Download queue (paused)")
                 .setItems(labels.toArray(new String[0]),(dialog,i)->{
                     if(i<items.size()){DownloadQueue.Item item=items.get(i);showQueuedBook(item.doc,item.title);}
                     else new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Clear queued books?").setMessage("Keep the active download and all saved audio. Remove the other books from this queue.")
                         .setNegativeButton("Cancel",null).setPositiveButton("Clear",(q,w)->{PhoneDownloadService.Snapshot now=PhoneDownloadService.snapshot;if(queue.clearPending(activeHere(now)?now.doc:""))refreshQueue();}).show();
-                }).setNeutralButton("Add books",(q,w)->pickQueueBooks())
-                .setPositiveButton(activeHere(job)?"Pause queue":"Resume queue",(q,w)->{
-                    if(activeHere(PhoneDownloadService.snapshot))startService(new Intent(PhonePlayerActivity.this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL));else startQueue();
+                 }).setNeutralButton("Add books",(q,w)->pickQueueBooks())
+                .setPositiveButton(activeHere(job)?"Pause queue":autoResume?"Keep paused":"Resume queue",(q,w)->{
+                    if(activeHere(PhoneDownloadService.snapshot))startService(new Intent(PhonePlayerActivity.this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL));
+                    else if(autoResume){DownloadRecovery.clearOffline(PhonePlayerActivity.this);queue.pause();refreshQueue();}
+                    else startQueue();
                 }).setNegativeButton("Close",null).create();d.show();
         }
         void refreshStorage(){

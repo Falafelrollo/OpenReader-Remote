@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.63 (development preview)
+- Download queues wait through temporary PC outages with progressively slower retries rather than pausing after eight quick HTTP errors. Restarted sessions reconnect and reuse verified saved audio; permanent render, authorization and storage errors retain bounded or terminal handling. Switching Offline mode ON remembers a download paused by that switch, and switching OFF resumes it automatically. User-paused downloads stay paused. No bridge update required.
+
 ## 2.62 (development preview)
 - Offline mode is a direct themed ON/OFF switch in Options, instead of a nested menu. Switch while listening: the current decoder, buffered audio, speed, word timing and reading position stay intact. Returning online reuses saved audio and connects to the PC at the first missing sentence. Active downloads still require pausing the transfer, but playback does not have to pause. No bridge update required.
 
