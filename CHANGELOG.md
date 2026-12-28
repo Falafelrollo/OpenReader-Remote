@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.49 (development preview)
+- Library > Queue books allows multi-selecting books to render and download in selection order, one whole book at a time. Queue state is stored per paired PC and destination and survives closing or updating the app. Existing downloads and saved audio are reused; the queue pauses on errors, storage limits or user pause, with resume and removal controls. No PC bridge update required.
+
 ## 2.48 (development preview)
 - Library now offers a separate download icon on every book, a live percentage of its locally stored audio, and a stored-phone icon when all its sentences are saved. Download or resume a whole book without opening it or interrupting the current book; tap active progress for details and Pause. Coverage is scoped to the selected storage location and cached book/voice render.
 

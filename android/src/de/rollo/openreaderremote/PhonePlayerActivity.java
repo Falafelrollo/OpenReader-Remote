@@ -580,6 +580,7 @@ public class PhonePlayerActivity extends Activity {
     private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);maybeAutoDownload();return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");maybeAutoDownload();}
     private void maybeAutoDownload(){
         if(api==null||api.offline||!selectedReady||!api.cache.autoWhole()||PhoneDownloadService.snapshot.running||count<=0)return;
+        if(!new DownloadQueueStore(this,api.cacheHost,api.cache.selectedLocation()).items().isEmpty())return;
         String request=api.cacheHost+":"+doc+":"+api.cache.selectedLocation();
         if(request.equals(lastAutomaticBook))return;
         try{
@@ -606,12 +607,12 @@ public class PhonePlayerActivity extends Activity {
     /** Book text selects playback; the trailing icon independently downloads
      * that book. Refresh only local file counts, not PC reading plans. */
     private final class LibraryPanel {
-        final PhoneApi source;final String[] ids,labels;final int selected;final String location;
-        final LibraryDownloadStatus[] stored;AlertDialog dialog;BaseAdapter adapter;ListView list;
+        final PhoneApi source;final String[] ids,labels;final int selected;final String location;final DownloadQueueStore queue;
+        final LibraryDownloadStatus[] stored;private ArrayList<DownloadQueue.Item> queued=new ArrayList<>();AlertDialog dialog;BaseAdapter adapter;ListView list;
         boolean closed,loading,initial=true;String lastJob="";PhoneDownloadService.Snapshot previous;
         final Runnable refresh=()->refreshStorage();
         LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected){
-            this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;location=a.cache.selectedLocation();
+            this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;location=a.cache.selectedLocation();queue=new DownloadQueueStore(PhonePlayerActivity.this,a.cacheHost,location);queued=queue.items();
             stored=new LibraryDownloadStatus[ids.length];java.util.Arrays.fill(stored,LibraryDownloadStatus.EMPTY);
         }
         void show(){
@@ -625,7 +626,7 @@ public class PhonePlayerActivity extends Activity {
                     final LibraryDownloadStatus local=stored[i];PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
                     boolean active=job.running&&job.matches(source.cacheHost,ids[i],location);
                     boolean matching=!active||job.scope.isEmpty()||local.scope.equals(job.scope);
-                    boolean complete=local.stored()&&!active;
+                    boolean complete=local.stored()&&!active;int queueIndex=queueIndex(ids[i]);
                     String progress=active&&job.scope.isEmpty()?"...":matching?local.label():"0%";
                     if(active&&local.stored()&&matching)progress="99%"; // icon appears only when transfer is finished
                     int fore=current?ON_ACCENT:FG;
@@ -633,18 +634,18 @@ public class PhonePlayerActivity extends Activity {
                     if(current)row.setBackground(box(ACCENT));
                     TextView nameView=text(labels[i]+(current?"  \u2022  Current":""),16,fore,current);nameView.setGravity(Gravity.CENTER_VERTICAL);nameView.setPadding(dp(4),dp(6),dp(8),dp(6));
                     nameView.setContentDescription((current?"Current book: ":"")+labels[i]);nameView.setOnClickListener(v->select(i));row.addView(nameView,new LinearLayout.LayoutParams(0,-2,1));
-                    String caption=complete?"":active||local.partial()?progress:"";
+                    String caption=complete?"":active?progress:queueIndex>=0?"Q"+(queueIndex+1):local.partial()?progress:"";
                     PlayerIconButton action=new PlayerIconButton(PhonePlayerActivity.this,complete?PlayerIconButton.Icon.STORED:PlayerIconButton.Icon.DOWNLOAD,caption,fore);
                     action.setTextSize(11);flatButton(action,current?ACCENT:BG);action.setIconColor(fore);action.setTextColor(fore);
-                    action.setContentDescription(complete?"Stored offline: "+labels[i]:active?"Download progress "+progress+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
+                    action.setContentDescription(complete?"Stored offline: "+labels[i]:active?"Download progress "+progress+": "+labels[i]:queueIndex>=0?"Queued "+(queueIndex+1)+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
                     action.setOnClickListener(v->download(i));row.addView(action,new LinearLayout.LayoutParams(dp(60),dp(56)));
                     row.setOnClickListener(v->select(i));return row;
                 }
             };
             dialog=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(source.offline?"Saved library":"Library")
-                .setAdapter(adapter,null).setNegativeButton("Close",null).create();
+                .setAdapter(adapter,null).setNeutralButton("Queue books",null).setNegativeButton("Close",null).create();
             dialog.setOnDismissListener(d->close());
-            dialog.setOnShowListener(v->{list=dialog.getListView();if(list!=null){list.setOnItemClickListener((parent,view,i,id)->select(i));if(selected>=0)list.post(()->{if(!closed)list.setSelectionFromTop(selected,dp(8));});}refreshStorage();});
+            dialog.setOnShowListener(v->{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->showQueue());updateQueueButton();list=dialog.getListView();if(list!=null){list.setOnItemClickListener((parent,view,i,id)->select(i));if(selected>=0)list.post(()->{if(!closed)list.setSelectionFromTop(selected,dp(8));});}refreshStorage();});
             dialog.show();
         }
         void select(int i){
@@ -664,9 +665,78 @@ public class PhonePlayerActivity extends Activity {
                 new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Stored offline").setMessage(labels[i]+"\n"+local.total+" / "+local.total+" sentences saved in "+source.cache.locationLabel()+(local.voice.isEmpty()?"":"\nSaved voice: "+local.voice)+". Switch to offline mode to listen without the PC.")
                     .setPositiveButton("Done",null).show();return;
             }
+            if(queueIndex(ids[i])>=0){showQueuedBook(ids[i],labels[i]);return;}
             if(source.offline){Toast.makeText(PhonePlayerActivity.this,"Switch to online mode to download more audio.",Toast.LENGTH_LONG).show();return;}
-            if(job.running){Toast.makeText(PhonePlayerActivity.this,"Another book is downloading. Pause it or wait until it finishes.",Toast.LENGTH_LONG).show();return;}
+            if(job.running||!queue.items().isEmpty()){
+                new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Add to download queue?").setMessage(labels[i]+" will download after the books ahead of it. Existing audio is reused.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Add",(d,w)->{
+                        ArrayList<DownloadQueue.Item> selected=new ArrayList<>();selected.add(new DownloadQueue.Item(ids[i],labels[i]));enqueue(selected);
+                    }).show();return;
+            }
             planDownload(ids[i],labels[i],labels[i],null,null);
+        }
+        int queueIndex(String id){for(int i=0;i<queued.size();i++)if(queued.get(i).doc.equals(id))return i;return -1;}
+        boolean activeHere(PhoneDownloadService.Snapshot s){return s.running&&s.host.equals(source.cacheHost)&&s.location.equals(location);}
+        void updateQueueButton(){if(dialog!=null&&dialog.isShowing()){Button b=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);if(b!=null)b.setText(queued.isEmpty()?"Queue books":"Queue ("+queued.size()+")");}}
+        void refreshQueue(){
+            queued=queue.items();updateQueueButton();if(adapter!=null)adapter.notifyDataSetChanged();
+        }
+        void enqueue(ArrayList<DownloadQueue.Item> chosen){
+            if(closed||source.offline||api!=source||!location.equals(source.cache.selectedLocation()))return;
+            PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;DownloadQueue.Item active=null;
+            if(activeHere(job)&&job.whole&&!job.book.isEmpty())try{active=new DownloadQueue.Item(job.doc,job.book);}catch(Exception ignored){}
+            if(!queue.enqueue(chosen,active)){Toast.makeText(PhonePlayerActivity.this,"Could not save queue (maximum 200 books).",Toast.LENGTH_LONG).show();return;}
+            refreshQueue();if(!job.running)startQueue();else Toast.makeText(PhonePlayerActivity.this,activeHere(job)?"Added to download queue":"Queue saved. Resume after the other download finishes.",Toast.LENGTH_LONG).show();
+        }
+        void startQueue(){
+            if(closed||api!=source||source.offline||!location.equals(source.cache.selectedLocation())){Toast.makeText(PhonePlayerActivity.this,"Switch online at the queue's storage location first.",Toast.LENGTH_LONG).show();return;}
+            if(PhoneDownloadService.snapshot.running){Toast.makeText(PhonePlayerActivity.this,"A download is already running.",Toast.LENGTH_SHORT).show();return;}
+            if(queue.items().isEmpty())return;
+            if(!queue.resume()){Toast.makeText(PhonePlayerActivity.this,"Could not resume queue.",Toast.LENGTH_LONG).show();return;}
+            Intent i=new Intent(PhonePlayerActivity.this,PhoneDownloadService.class).setAction(PhoneDownloadService.QUEUE).putExtra("base",source.base).putExtra("key",source.key).putExtra("location",location);
+            startForegroundService(i);Toast.makeText(PhonePlayerActivity.this,"Download queue started",Toast.LENGTH_SHORT).show();refreshQueue();
+        }
+        void pickQueueBooks(){
+            if(source.offline){Toast.makeText(PhonePlayerActivity.this,"Switch to online mode to add downloads.",Toast.LENGTH_LONG).show();return;}
+            refreshQueue();PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
+            ArrayList<Integer> available=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
+            for(int i=0;i<ids.length;i++)if(StoredAudio.validScope(ids[i])&&!stored[i].stored()&&queueIndex(ids[i])<0&&!(job.whole&&activeHere(job)&&job.doc.equals(ids[i]))){
+                available.add(i);names.add(labels[i]+(stored[i].partial()?" ("+stored[i].label()+" saved)":""));
+            }
+            if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No additional books to queue.",Toast.LENGTH_LONG).show();return;}
+            ArrayList<Integer> choices=new ArrayList<>();
+            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Select books to download")
+                .setMultiChoiceItems(names.toArray(new String[0]),new boolean[names.size()],(d,i,checked)->{if(checked)choices.add(i);else choices.remove(Integer.valueOf(i));})
+                .setNegativeButton("Cancel",null).setPositiveButton("Add to queue",(d,w)->{
+                    if(choices.isEmpty())return;ArrayList<DownloadQueue.Item> chosen=new ArrayList<>();
+                    for(int i:choices){int index=available.get(i);chosen.add(new DownloadQueue.Item(ids[index],labels[index]));}
+                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Queue "+chosen.size()+" books?").setMessage("Books will render and download in the order selected, one at a time, to "+source.cache.locationLabel()+". Existing saved audio is reused. Use Wi-Fi for large downloads. The queue pauses if storage is full or a download fails, and keeps your progress.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Start queue",(q,k)->enqueue(chosen)).show();
+                }).show();
+        }
+        void showQueuedBook(String id,String label){
+            PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
+            if(activeHere(job)&&job.doc.equals(id)){Toast.makeText(PhonePlayerActivity.this,"Pause the active download before removing it.",Toast.LENGTH_LONG).show();return;}
+            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(label).setMessage("Queued for offline download. Removing it does not delete any saved audio.")
+                .setPositiveButton("Done",null).setNegativeButton("Remove",(d,w)->{PhoneDownloadService.Snapshot now=PhoneDownloadService.snapshot;if(activeHere(now)&&now.doc.equals(id)){Toast.makeText(PhonePlayerActivity.this,"Pause the active download first.",Toast.LENGTH_LONG).show();return;}if(queue.remove(id))refreshQueue();}).show();
+        }
+        void showQueue(){
+            refreshQueue();PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
+            if(queued.isEmpty()){pickQueueBooks();return;}
+            final ArrayList<DownloadQueue.Item> items=new ArrayList<>(queued);ArrayList<String> labels=new ArrayList<>();
+            for(int i=0;i<items.size();i++){DownloadQueue.Item item=items.get(i);boolean active=activeHere(job)&&item.doc.equals(job.doc);
+                labels.add((i+1)+". "+item.title+(active?" (downloading)":""));
+            }
+            labels.add("Clear queued books");
+            AlertDialog d=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(activeHere(job)?"Download queue":"Download queue (paused)")
+                .setItems(labels.toArray(new String[0]),(dialog,i)->{
+                    if(i<items.size()){DownloadQueue.Item item=items.get(i);showQueuedBook(item.doc,item.title);}
+                    else new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Clear queued books?").setMessage("Keep the active download and all saved audio. Remove the other books from this queue.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Clear",(q,w)->{PhoneDownloadService.Snapshot now=PhoneDownloadService.snapshot;if(queue.clearPending(activeHere(now)?now.doc:""))refreshQueue();}).show();
+                }).setNeutralButton("Add books",(q,w)->pickQueueBooks())
+                .setPositiveButton(activeHere(job)?"Pause queue":"Resume queue",(q,w)->{
+                    if(activeHere(PhoneDownloadService.snapshot))startService(new Intent(PhonePlayerActivity.this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL));else startQueue();
+                }).setNegativeButton("Close",null).create();d.show();
         }
         void refreshStorage(){
             if(closed||loading||isDestroyed()||api!=source||libraryLoader.isShutdown())return;
@@ -674,12 +744,12 @@ public class PhonePlayerActivity extends Activity {
             final String active=job.running&&job.host.equals(source.cacheHost)&&job.location.equals(location)?job.doc:"";
             final String before=lastJob,playing=doc;final boolean all=initial;initial=false;lastJob=active;
             libraryLoader.submit(()->{
-                java.util.HashMap<Integer,LibraryDownloadStatus> updates=new java.util.HashMap<>();
+                java.util.HashMap<Integer,LibraryDownloadStatus> updates=new java.util.HashMap<>();final ArrayList<DownloadQueue.Item> nextQueue=queue.items();
                 if(location.equals(source.cache.selectedLocation()))for(int i=0;i<ids.length;i++){
                     if(all||ids[i].equals(active)||ids[i].equals(before)||ids[i].equals(playing))updates.put(i,source.cache.libraryStatus(source.cacheHost,ids[i]));
                 }
                 runOnUiThread(()->{
-                    loading=false;if(closed||api!=source||isDestroyed())return;boolean changed=previous!=job;previous=job;
+                    loading=false;if(closed||api!=source||isDestroyed())return;boolean changed=previous!=job||!queued.equals(nextQueue);previous=job;queued=nextQueue;updateQueueButton();
                     for(java.util.Map.Entry<Integer,LibraryDownloadStatus> e:updates.entrySet()){int i=e.getKey();if(!stored[i].same(e.getValue())){stored[i]=e.getValue();changed=true;}}
                     if(changed&&list!=null){int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();adapter.notifyDataSetChanged();list.setSelectionFromTop(first,top);}
                     h.postDelayed(refresh,1800);
