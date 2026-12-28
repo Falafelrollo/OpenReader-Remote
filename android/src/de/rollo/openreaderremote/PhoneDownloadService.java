@@ -104,7 +104,7 @@ public final class PhoneDownloadService extends Service {
                 if(cancelled||destroyed)break;
                 if(!location.equals(api.cache.selectedLocation()))throw new Exception("Storage destination changed.");
                 if(api.cache.read(api.cacheHost,id,scope,n)==null){
-                    if(api.cache.remaining()<4096)throw new Exception("Storage limit reached. Increase the limit and resume.");
+                    if(!api.cache.canFetch(api.cacheHost,id,scope,n))throw new Exception("Storage limit reached. Increase the limit and resume.");
                     boolean saved=false;
                     for(int attempt=0;attempt<(background?8:3)&&!cancelled&&!destroyed;attempt++){
                         try{

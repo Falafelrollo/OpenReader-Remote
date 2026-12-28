@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.53 (development preview)
+- Offline playback retains real reading checkpoints even beside gaps in saved audio; newly saved books start at the first available actual chapter rather than treating the intro as a saved position.
+- Library saved percentages count checksum-verified audio, not just filenames. Explicit repeat downloads verify completion markers and repair damaged records in place while reusing valid audio. Temporary offline decoder failures no longer delete valid saved records. No bridge update required.
+
 ## 2.52 (development preview)
 - Active book downloads and unpaused queues attempt automatic recovery after an APK update, reusing already stored sentences and the current PC render. If Android blocks background startup, opening the app retries recovery. Explicitly paused queues stay paused. No bridge update required.
 

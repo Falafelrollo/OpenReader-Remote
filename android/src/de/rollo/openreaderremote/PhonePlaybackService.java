@@ -87,6 +87,7 @@ public class PhonePlaybackService extends Service {
         }
         if(preparingPlayer!=null&&now-prepareSince>=PREPARE_DEADLINE){
             diagnostic("Media decoder preparation timed out; retrying same segment");
+            if(api.offline){fail(run,"Saved audio decoder timed out. Retry playback or switch online.");return;}
             final int bad=preparingOrdinal;final String id=doc,scope=renderScope;final PhoneApi a=api;
             segmentLoader.submit(()->a.invalidate(id,scope,bad));
             lookahead.remove(preparingOrdinal);cancelPrepare();nextLoadAt=now+1500;
@@ -331,6 +332,7 @@ public class PhonePlaybackService extends Service {
             });
             mp.setOnErrorListener((p,what,extra)->{
                 if(g!=run){try{p.release();}catch(Exception ignored){}return true;}
+                if(a.offline&&(p==player||p==readyNext||p==preparingPlayer)){fail(g,"Saved audio could not be decoded. Retry playback or switch online.");return true;}
                 if(p==player){
                     diagnostic("Current decoder error; retrying segment");
                     if(pausedPlayer){saveAndClose();return true;}

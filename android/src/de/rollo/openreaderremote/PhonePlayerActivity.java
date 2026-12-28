@@ -637,8 +637,8 @@ public class PhonePlayerActivity extends Activity {
         int size=r.getInt("count"),pc=r.optInt("ordinal",0),saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
         api.rememberBook(id,label,r);
         int local=api.offline?-1:api.savedPosition(id,r.optString("renderScope",""),size);if(local>=0){saved=local;r.put("phoneResume",saved);}
-        int updateResume=UpdateCheckpointStore.position(this,api.base,id,size);if(updateResume>=0&&(!api.offline||api.cache.read(api.cacheHost,id,r.optString("renderScope"),updateResume)!=null)){saved=updateResume;r.put("phoneResume",saved);}
-        RsvpCursor silent=RsvpProgressStore.load(this,api.base,id,size);if(silent!=null&&(!api.offline||api.cache.read(api.cacheHost,id,r.optString("renderScope"),silent.ordinal)!=null)){saved=silent.ordinal;r.put("phoneResume",saved);}
+        int updateResume=UpdateCheckpointStore.position(this,api.base,id,size);if(updateResume>=0){saved=updateResume;r.put("phoneResume",saved);}
+        RsvpCursor silent=RsvpProgressStore.load(this,api.base,id,size);if(silent!=null){saved=silent.ordinal;r.put("phoneResume",saved);}
         ArrayList<ChapterStart.Entry> starts=new ArrayList<>();
         if(!ChapterStart.valid(saved,size)||!api.offline){
             try{
@@ -648,7 +648,7 @@ public class PhonePlayerActivity extends Activity {
                 }
             }catch(Exception ignored){/* A book with no usable chapter metadata still opens normally. */}
         }
-        r.put("preferredOrdinal",ChapterStart.choose(pc,saved,size,starts));return r;
+        r.put("preferredOrdinal",api.offline?(ChapterStart.valid(saved,size)?saved:r.optInt("offlineStart",pc)):ChapterStart.choose(pc,saved,size,starts));return r;
     },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
     private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);maybeAutoDownload();return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");maybeAutoDownload();}
