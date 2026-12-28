@@ -22,6 +22,14 @@ public class PhonePlaybackService extends Service {
     private final TreeMap<Integer,WordTiming> wordTimings=new TreeMap<>();
     // Both the Activity UI and Service run on the main looper. Read actual decoder
     // media position, which already incorporates any selected playback speed.
+    // Activity and service share the main looper. Close the old session before
+    // the silent cursor can advance; no decoder or audio focus remains active.
+    static boolean stopForRsvp(String document){
+        PhonePlaybackService s=instance;
+        if(s==null||s.doc.isEmpty())return true;
+        if(!document.equals(s.doc)||s.releasingVoice)return false;
+        s.stopAll();return true;
+    }
     static WordTiming.Frame wordFrame(String document,int ordinal){
         if(Looper.myLooper()!=Looper.getMainLooper())return null;
         PhonePlaybackService s=instance;if(s==null||!document.equals(s.doc)||s.ordinal!=ordinal||s.player==null||(!s.playing&&!s.pausedPlayer))return null;
@@ -342,7 +350,7 @@ public class PhonePlaybackService extends Service {
     private void startSegment(int g,PhoneApi a,int n,MediaPlayer p){
         if(g!=run||!active){try{p.release();}catch(Exception ignored){}return;}
         player=p;ordinal=n;watchedPlayer=null;
-        try{if(audioSessionId<=0)releaseBoost();applyBoost();p.start();playing=true;status="Playing on phone";applySpeed();publish();}
+        try{if(audioSessionId<=0)releaseBoost();applyBoost();p.start();playing=true;RsvpProgressStore.audio(this,a.base,doc,count,n);status="Playing on phone";applySpeed();publish();}
         catch(Exception e){diagnostic("Decoder start failed; retrying same segment");releaseCurrent();status="Retrying audio segment...";nextLoadAt=SystemClock.elapsedRealtime()+1500;publish();}
     }
     private void heartbeat(){
@@ -434,6 +442,7 @@ public class PhonePlaybackService extends Service {
         if(releasingVoice)return;
         if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);
         if(count>0)target=Math.max(0,Math.min(count-1,target));
+        if(api!=null)RsvpProgressStore.audio(this,api.base,doc,count,target);
         if(active){
             if(lookahead.canSeekForward(ordinal,target,readyOrdinal,loading,preparingOrdinal,count)){
                 diagnostic("Forward seek reusing buffered session");moveForward(target);

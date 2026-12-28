@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.37 (development preview)
+- Silent RSVP mode in Read along, with a fixed recognition point, theme-aware reading text, adjustable 150-1200 WPM, pause/resume, previous/next sentence and shared chapters/bookmarks. Stop audio when entering RSVP, retain the current word when timing is available and save private per-PC/book progress locally. Returning to Read along/audio keeps the current sentence; audio starts at that sentence, so no unread words are skipped. Existing auto-skip rules apply. No bridge update required.
+
 ## 2.36 (development preview)
 - Four softer themes (Candlelight amber, Forest moss, Dusty rose and Soft slate), including matching native dialogs. Choose one of seven reading text colors independently and adjust text intensity with a live preview and a readable contrast floor. Saved preferences survive updates; default appearance and playback stay unchanged.
 
