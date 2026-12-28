@@ -1,0 +1,21 @@
+name: Publish signed Android v2.38
+on:
+  push:
+    branches:
+      - release/v2.38
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/0434340a6254c8a96aa8a41813bb7296b06b6155" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '0d24b53f557aada5f9fd3d8ab14a88bf4f246dc86f2d3c810387f3a2930cbbff  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==42 and m["versionName"]=="2.38" and m["commit"]=="3a9f3531ae0221ed6ba7322ca423c2f2aceedbfb" and m["sha256"]=="0d24b53f557aada5f9fd3d8ab14a88bf4f246dc86f2d3c810387f3a2930cbbff" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.38 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "3a9f3531ae0221ed6ba7322ca423c2f2aceedbfb" --title "OpenReader Remote v2.38 (development preview)" --notes "Fix Read along initialization crash on Android; replace unsupported Java regex flag, initialize RSVP on demand. No bridge update required." --latest
