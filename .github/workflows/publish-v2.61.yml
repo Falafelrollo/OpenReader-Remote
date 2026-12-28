@@ -1,0 +1,21 @@
+name: Publish signed Android v2.61
+on:
+  push:
+    branches:
+      - release/v2.61
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/a9feff46d96eb2f01b178ff2487b8001556fcdb0" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '7796c7a0711835ece34f0531f3896ce754e6db26e00ac4c5b88ab201fbe9dd87  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==65 and m["versionName"]=="2.61" and m["commit"]=="07020318710994b5b9ad0d8ac93718d3cdcc19b3" and m["sha256"]=="7796c7a0711835ece34f0531f3896ce754e6db26e00ac4c5b88ab201fbe9dd87" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.61 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "07020318710994b5b9ad0d8ac93718d3cdcc19b3" --title "OpenReader Remote v2.61 (development preview)" --notes "Automatic saved library/audio fallback when the PC is unreachable, retry at the next unsaved sentence, clearer Offline mode ON/OFF and stale request handling. No PC bridge update required." --latest
