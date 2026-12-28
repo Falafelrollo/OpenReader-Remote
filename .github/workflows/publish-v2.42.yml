@@ -1,0 +1,21 @@
+name: Publish signed Android v2.42
+on:
+  push:
+    branches:
+      - release/v2.42
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/f47e802264750cc4d05589414a74a46b09eb0833" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'e6c578edf0cf7a68a19178bbc83c87ab63b38adfc8504e6e75a53593e233f393  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==46 and m["versionName"]=="2.42" and m["commit"]=="f5363c89cd1058277969dd2403260d5c2079c9d8" and m["sha256"]=="e6c578edf0cf7a68a19178bbc83c87ab63b38adfc8504e6e75a53593e233f393" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.42 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "f5363c89cd1058277969dd2403260d5c2079c9d8" --title "OpenReader Remote v2.42 (development preview)" --notes "Fix live sentence preview refresh. Library now highlights and scrolls to the current book; tapping that book leaves playback running. No PC bridge update required." --latest
