@@ -1,0 +1,66 @@
+name: Publish signed Android and Windows bridge v2.54
+on:
+  push:
+    branches:
+      - release/v2.54
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Fetch exact signed assets, build and test Windows manager
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          function FetchBlob($sha,$dest) {
+            $data=gh api "repos/$($env:GITHUB_REPOSITORY)/git/blobs/$sha" --jq .content
+            if($LASTEXITCODE -ne 0){throw "Git blob download failed"}
+            [IO.File]::WriteAllBytes((Join-Path (Get-Location) $dest),[Convert]::FromBase64String(($data -join "")))
+          }
+          function FetchFile($path,$ref,$dest) {
+            $data=gh api "repos/$($env:GITHUB_REPOSITORY)/contents/${path}?ref=$ref" --jq .content
+            if($LASTEXITCODE -ne 0){throw "Git source download failed: $path"}
+            $full=Join-Path (Get-Location) $dest
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($full)) | Out-Null
+            [IO.File]::WriteAllBytes($full,[Convert]::FromBase64String(($data -join "")))
+          }
+          FetchBlob a9d12dcd5f2c200a5b0558738cb11d2604f98c4e 'OpenReader-Remote.apk'
+          FetchBlob e2462565bf5f71742fc2f93d6a0f8f1d953ba67a 'OpenReader-Bridge.zip'
+          FetchFile 'release-assets/update.json' $env:GITHUB_SHA 'update.json'
+          FetchFile 'release-assets/bridge-channel.json' $env:GITHUB_SHA 'bridge-channel.json'
+          if((Get-FileHash OpenReader-Remote.apk -Algorithm SHA256).Hash.ToLowerInvariant() -ne '2ea529a5404946ff19850dbd02effa31fe0f2fd4ec7b5b76960107a78f7bfa2d'){throw 'APK hash mismatch'}
+          if((Get-FileHash OpenReader-Bridge.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1089b2e7def65e9d6cc100f74585b321da2489b917b12a0454a188b08cc366b7'){throw 'Bridge hash mismatch'}
+          $m=Get-Content update.json -Raw|ConvertFrom-Json
+          if($m.versionCode -ne 58 -or $m.versionName -ne '2.54' -or $m.commit -ne '2acdcf76c83c4c794d0c1308091822876e6bea3e' -or $m.sha256 -ne '2ea529a5404946ff19850dbd02effa31fe0f2fd4ec7b5b76960107a78f7bfa2d' -or $m.size -ne (Get-Item OpenReader-Remote.apk).Length){throw 'APK metadata mismatch'}
+          $c=Get-Content bridge-channel.json -Raw|ConvertFrom-Json
+          $payload=[Convert]::FromBase64String($c.payload)
+          $sig=[Convert]::FromBase64String($c.signature)
+          $b=[Text.Encoding]::UTF8.GetString($payload)|ConvertFrom-Json
+          if($b.versionCode -ne 58 -or $b.version -ne '2.54' -or $b.tag -ne 'v2.54' -or $b.sha256 -ne '1089b2e7def65e9d6cc100f74585b321da2489b917b12a0454a188b08cc366b7' -or $b.size -ne (Get-Item OpenReader-Bridge.zip).Length){throw 'Bridge metadata mismatch'}
+          foreach($path in @('bridge.py','phone_stream.py','update_channel.py','build_windows_setup.py','windows/SetupWizard.cs','windows/BridgeManager.cs','windows/BridgeReleaseKey.cs')){
+            FetchFile $path '2acdcf76c83c4c794d0c1308091822876e6bea3e' $path
+          }
+          $publicText=Get-Content windows/BridgeReleaseKey.cs -Raw
+          if($publicText -notmatch 'CertificateBase64\s*=\s*"([A-Za-z0-9+/=]+)"'){throw 'Public signing certificate missing'}
+          $cert=[System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($Matches[1]))
+          $rsa=[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
+          if(-not $rsa.VerifyData($payload,$sig,[System.Security.Cryptography.HashAlgorithmName]::SHA256,[System.Security.Cryptography.RSASignaturePadding]::Pkcs1)){throw 'Invalid bridge signature'}
+          $rsa.Dispose();$cert.Dispose()
+          python build_windows_setup.py --self-test
+          if($LASTEXITCODE -ne 0){throw 'Windows manager build or self-test failed'}
+          $exe='android/build/windows-setup/OpenReader-Remote-Setup.exe'
+          $digest=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'OpenReader-Remote-Setup.exe.sha256'),"$digest  OpenReader-Remote-Setup.exe"+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+          gh release create v2.54 OpenReader-Remote.apk update.json OpenReader-Bridge.zip bridge-channel.json $exe OpenReader-Remote-Setup.exe.sha256 --repo $env:GITHUB_REPOSITORY --target '2acdcf76c83c4c794d0c1308091822876e6bea3e' --title 'OpenReader Remote v2.54 (development preview)' --notes 'Reliability audit fixes: active download leases protect bridge updates and voice changes, export watchdog reports stalled rendering, and offline mode pauses transfers before switching. Update phone and PC bridge. Automated tests passed; physical phone test pending.' --latest
+          if($LASTEXITCODE -ne 0){throw 'Versioned release failed'}
+          gh release view bridge-channel --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
+          if($LASTEXITCODE -eq 0){
+            gh release upload bridge-channel bridge-channel.json --repo $env:GITHUB_REPOSITORY --clobber
+          }else{
+            gh release create bridge-channel bridge-channel.json --repo $env:GITHUB_REPOSITORY --target '2acdcf76c83c4c794d0c1308091822876e6bea3e' --title 'Signed PC bridge update channel' --notes 'Stable authenticated update channel for Windows bridge managers. Android updates remain on the latest versioned release.' --latest=false
+          }
+          if($LASTEXITCODE -ne 0){throw 'Bridge channel publish failed'}
