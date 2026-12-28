@@ -25,6 +25,27 @@ public class PlayerScreenModelTest {
         yes(PlayerScreenModel.previewLines(true,320)==2);
         yes(PlayerScreenModel.previewLines(true,399)==2);
         yes(PlayerScreenModel.previewLines(true,400)==3);
+        yes(PlayerScreenModel.previewHeight(4,24,22,0)==94);
+        yes(PlayerScreenModel.previewHeight(2,24,22,4)==50);
+        yes(PlayerScreenModel.followPreview(0,80,240,40,60)==0);
+        yes(PlayerScreenModel.followPreview(0,80,240,80,100)==20);
+        yes(PlayerScreenModel.followPreview(20,80,240,100,120)==40);
+        yes(PlayerScreenModel.followPreview(40,80,240,100,120)==40);
+        yes(PlayerScreenModel.followPreview(40,80,240,-1,-1)==40);
+        yes(PlayerScreenModel.followPreview(40,80,240,0,20)==0);
+        yes(PlayerScreenModel.followPreview(160,80,240,220,240)==160);
+        yes(PlayerScreenModel.followPreview(160,80,100,0,20)==0);
+        yes(PlayerScreenModel.followPreview(0,80,240,60,160)==60);
+        // Verify every ordinary line remains fully visible across rotations,
+        // forward playback and reverse seeks, including the final line.
+        for(int viewport:new int[]{40,60,80,100,126})for(int start:new int[]{0,20,130,200,360}){
+            int scroll=start;
+            for(int direction:new int[]{1,-1})for(int i=0;i<20;i++){
+                int line=direction==1?i:19-i,top=line*20,bottom=top+20;
+                scroll=PlayerScreenModel.followPreview(scroll,viewport,400,top,bottom);
+                yes(scroll>=0&&scroll<=400-viewport&&top>=scroll&&bottom<=scroll+viewport);
+            }
+        }
         System.out.println(n+" player presentation and cache checks passed");
     }
 }

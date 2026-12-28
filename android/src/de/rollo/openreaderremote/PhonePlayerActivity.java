@@ -23,10 +23,10 @@ public class PhonePlayerActivity extends Activity {
     private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
-    private ReaderSentenceView previewText;private PlayerIconButton playerMore;
+    private PreviewSentenceView previewText;private PlayerIconButton playerMore;
     private boolean playerWide;
     private final WordTiming.Marker previewMarker=new WordTiming.Marker();
-    private WordTiming.Span paintedPreviewWord;
+    private WordTiming.Span paintedPreviewWord;private String previewDocument="";private int previewOrdinal=-1;
     private final Runnable previewWordTick=new Runnable(){public void run(){
         if(!resumed||currentTab!=0||reader!=null||!appearance.wordHighlight)return;
         if(same()&&!busy&&ordinal!=PhonePlaybackService.snapshot.ordinal)render();
@@ -55,7 +55,7 @@ public class PhonePlayerActivity extends Activity {
         status=text("Choose a book",14,ACCENT,true);add(root,status,-2,16);
         LinearLayout card=new LinearLayout(this);listeningCard=card;card.setOrientation(1);tintButton(card,PANEL);card.setPadding(dp(16),dp(12),dp(16),dp(6));card.setOnClickListener(v->openReader());card.setFocusable(true);card.setTooltipText("Read along");
         add(card,text("CURRENT SENTENCE",11,ACCENT,true),-2,6);
-        previewText=new ReaderSentenceView(this);previewText.setTextSize(Math.max(18,appearance.readingSize));previewText.setTextColor(appearance.readingColor);setPreviewText("Choose a book to begin.");previewText.setMaxLines(4);previewText.setEllipsize(android.text.TextUtils.TruncateAt.END);previewText.setMinLines(4);previewText.setLineSpacing(dp(2),1.05f);add(card,previewText,-2,0);
+        previewText=new PreviewSentenceView(this,appearance,dp(2));setPreviewText("Choose a book to begin.");add(card,previewText,-2,0);
         readAlong=button("Read along  \u2192",false);readAlong.setTextColor(ACCENT);readAlong.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);readAlong.setPadding(0,0,dp(8),0);flatButton(readAlong,PANEL);readAlong.setOnClickListener(v->openReader());add(card,readAlong,44,0);add(root,card,-2,18);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(10000);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(INSET_CONTROL));progress.setContentDescription("Book sentence progress");add(root,progress,7,5);
         LinearLayout metrics=new LinearLayout(this);playerMetrics=metrics;metrics.setGravity(Gravity.CENTER_VERTICAL);detail=text("No book selected",13,FG,false);detail.setMaxLines(1);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);metrics.addView(detail,new LinearLayout.LayoutParams(0,-2,1));percent=text("",13,FG,true);metrics.addView(percent,new LinearLayout.LayoutParams(-2,-2));add(root,metrics,-2,16);
@@ -148,7 +148,7 @@ public class PhonePlayerActivity extends Activity {
         title.setTextSize(wide?22:26);subtitle.setTextSize(wide?13:15);status.setTextSize(wide?13:14);
         playerMore.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(wide?40:48)));
         int lines=PlayerScreenModel.previewLines(wide,config.screenHeightDp);
-        previewText.setMinLines(lines);previewText.setMaxLines(lines);
+        previewText.setLines(lines);
         listeningCard.setPadding(dp(wide?12:16),dp(wide?8:12),dp(wide?12:16),dp(wide?2:6));
         readAlong.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(wide?40:44)));
         previous.setLayoutParams(new LinearLayout.LayoutParams(0,dp(wide?56:64),1));
@@ -178,8 +178,7 @@ public class PhonePlayerActivity extends Activity {
     }
     private void setPreviewText(String value){
         if(android.text.TextUtils.equals(previewText.getText(),value))return;
-        previewText.markWord(-1,-1,appearance);paintedPreviewWord=null;
-        previewText.setText(value,appearance.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);
+        paintedPreviewWord=null;previewText.setText(value);
     }
     private void updatePreviewWord(){
         if(previewText==null||!appearance.wordHighlight)return;
@@ -187,7 +186,7 @@ public class PhonePlayerActivity extends Activity {
         WordTiming.Frame frame=selectedReady&&!busy&&same()&&value!=null&&android.text.TextUtils.equals(value,previewText.getText())?PhonePlaybackService.wordFrame(doc,n):null;
         WordTiming.Span span=previewMarker.resolve(n,value,frame);
         if(span==paintedPreviewWord)return;
-        paintedPreviewWord=span;previewText.markWord(span==null?-1:span.first,span==null?-1:span.end,appearance);
+        paintedPreviewWord=span;previewText.markWord(span==null?-1:span.first,span==null?-1:span.end);
     }
     private void refreshPreviewWordUpdates(){
         h.removeCallbacks(previewWordTick);
@@ -610,9 +609,15 @@ public class PhonePlayerActivity extends Activity {
     }
     private void renderPreview(boolean ready){
         if(previewApi!=api||!preview.matches(doc,count)){previewApi=api;preview.reset(doc,count);previewRetryAt=0;}
-        if(!ready){setPreviewText(busy?"Preparing book...":"Choose a book to begin.");return;}
+        if(!ready){previewOrdinal=-1;setPreviewText(busy?"Preparing book...":"Choose a book to begin.");return;}
         final int n=currentOrdinal();String sentence=preview.get(n);
-        if(sentence!=null){setPreviewText(sentence);return;}
+        if(sentence!=null){
+            if(previewOrdinal!=n||!previewDocument.equals(doc)){
+                previewOrdinal=n;previewDocument=doc;previewText.resetPosition();paintedPreviewWord=null;
+            }
+            setPreviewText(sentence);return;
+        }
+        previewOrdinal=-1;
         setPreviewText(previewRetryAt>SystemClock.elapsedRealtime()?"Text unavailable. Tap to read along.":"Loading current sentence...");
         if(!resumed||previewLoading||SystemClock.elapsedRealtime()<previewRetryAt||n<0||n>=count||api==null)return;
         final PhoneApi a=api;final String id=doc;final int total=count;previewLoading=true;

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.51 (development preview)
+- The current-sentence preview now scrolls within its fixed-height card as the highlighted word reaches later lines. Each new sentence starts at the top; rotation, seeks and pauses use the actual audio position. Portrait and landscape both supported. No bridge update required.
+
 ## 2.50 (development preview)
 - The landscape Player uses a compact two-column layout: book, current sentence and progress on the left, playback, speed and library shortcuts on the right. Portrait retains its existing layout. Rotation keeps the same playback state.
 - The current sentence card highlights the spoken word using exact audio timing whenever Word highlight is enabled, in both orientations. No PC bridge update required.
