@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.50 (development preview)
+- The landscape Player uses a compact two-column layout: book, current sentence and progress on the left, playback, speed and library shortcuts on the right. Portrait retains its existing layout. Rotation keeps the same playback state.
+- The current sentence card highlights the spoken word using exact audio timing whenever Word highlight is enabled, in both orientations. No PC bridge update required.
+
 ## 2.49 (development preview)
 - Library > Queue books allows multi-selecting books to render and download in selection order, one whole book at a time. Queue state is stored per paired PC and destination and survives closing or updating the app. Existing downloads and saved audio are reused; the queue pauses on errors, storage limits or user pause, with resume and removal controls. No PC bridge update required.
 

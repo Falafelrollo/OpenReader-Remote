@@ -21,7 +21,18 @@ public class PhonePlayerActivity extends Activity {
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor(),libraryLoader=Executors.newSingleThreadExecutor();private LibraryPanel libraryPanel;
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
-    private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,previewText,speedLabel,boostLabel,batteryStatus;private ProgressBar progress;private final ExecutorService previewLoader=Executors.newSingleThreadExecutor();private final PlayerScreenModel.Preview preview=new PlayerScreenModel.Preview();private PhoneApi previewApi;private boolean previewLoading;private long previewRetryAt;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
+    private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
+    private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
+    private ReaderSentenceView previewText;private PlayerIconButton playerMore;
+    private boolean playerWide;
+    private final WordTiming.Marker previewMarker=new WordTiming.Marker();
+    private WordTiming.Span paintedPreviewWord;
+    private final Runnable previewWordTick=new Runnable(){public void run(){
+        if(!resumed||currentTab!=0||reader!=null||!appearance.wordHighlight)return;
+        if(same()&&!busy&&ordinal!=PhonePlaybackService.snapshot.ordinal)render();
+        else updatePreviewWord();
+        h.removeCallbacks(this);h.postDelayed(this,PhonePlaybackService.snapshot.playing?32:180);
+    }};private ProgressBar progress;private final ExecutorService previewLoader=Executors.newSingleThreadExecutor();private final PlayerScreenModel.Preview preview=new PlayerScreenModel.Preview();private PhoneApi previewApi;private boolean previewLoading;private long previewRetryAt;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
     @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=playerPreferences().getFloat("speed",1f);
@@ -35,20 +46,20 @@ public class PhonePlayerActivity extends Activity {
             nav.addView(b,new LinearLayout.LayoutParams(0,dp(58),1));tabs[i]=b;b.setOnClickListener(v->showTab(tab));
         }
         shell.addView(nav,new LinearLayout.LayoutParams(-1,-2));setContentView(shell);
-        playerView=new ScrollView(this);playerView.setFillViewport(true);playerView.setClipToPadding(false);LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(18),dp(8),dp(18),dp(12));playerView.addView(root);
-        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
+        playerView=new ScrollView(this);playerView.setFillViewport(true);playerView.setClipToPadding(false);LinearLayout root=new LinearLayout(this);playerRoot=root;root.setOrientation(1);root.setPadding(dp(18),dp(8),dp(18),dp(12));playerView.addView(root);
+        LinearLayout heading=new LinearLayout(this);playerHeading=heading;heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView headingText=text("Now listening",16,FG,true);heading.addView(headingText,new LinearLayout.LayoutParams(0,-2,1));
-        PlayerIconButton more=iconButton(PlayerIconButton.Icon.MORE,"");more.setContentDescription("More playback actions");more.setTooltipText("More playback actions");heading.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));more.setOnClickListener(v->playbackActions());add(root,heading,-2,12);
+        PlayerIconButton more=iconButton(PlayerIconButton.Icon.MORE,"");playerMore=more;more.setContentDescription("More playback actions");more.setTooltipText("More playback actions");heading.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));more.setOnClickListener(v->playbackActions());add(root,heading,-2,12);
         title=text("No book selected",26,FG,true);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);add(root,title,-2,2);
         subtitle=text("",15,MUTED,false);subtitle.setMaxLines(2);subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);add(root,subtitle,-2,8);
         status=text("Choose a book",14,ACCENT,true);add(root,status,-2,16);
         LinearLayout card=new LinearLayout(this);listeningCard=card;card.setOrientation(1);tintButton(card,PANEL);card.setPadding(dp(16),dp(12),dp(16),dp(6));card.setOnClickListener(v->openReader());card.setFocusable(true);card.setTooltipText("Read along");
         add(card,text("CURRENT SENTENCE",11,ACCENT,true),-2,6);
-        previewText=text("Choose a book to begin.",Math.max(18,appearance.readingSize),appearance.readingColor,false);previewText.setMaxLines(4);previewText.setEllipsize(android.text.TextUtils.TruncateAt.END);previewText.setMinLines(4);previewText.setLineSpacing(dp(2),1.05f);add(card,previewText,-2,0);
+        previewText=new ReaderSentenceView(this);previewText.setTextSize(Math.max(18,appearance.readingSize));previewText.setTextColor(appearance.readingColor);setPreviewText("Choose a book to begin.");previewText.setMaxLines(4);previewText.setEllipsize(android.text.TextUtils.TruncateAt.END);previewText.setMinLines(4);previewText.setLineSpacing(dp(2),1.05f);add(card,previewText,-2,0);
         readAlong=button("Read along  \u2192",false);readAlong.setTextColor(ACCENT);readAlong.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);readAlong.setPadding(0,0,dp(8),0);flatButton(readAlong,PANEL);readAlong.setOnClickListener(v->openReader());add(card,readAlong,44,0);add(root,card,-2,18);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(10000);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(INSET_CONTROL));progress.setContentDescription("Book sentence progress");add(root,progress,7,5);
-        LinearLayout metrics=new LinearLayout(this);metrics.setGravity(Gravity.CENTER_VERTICAL);detail=text("No book selected",13,FG,false);detail.setMaxLines(1);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);metrics.addView(detail,new LinearLayout.LayoutParams(0,-2,1));percent=text("",13,FG,true);metrics.addView(percent,new LinearLayout.LayoutParams(-2,-2));add(root,metrics,-2,16);
-        LinearLayout transport=new LinearLayout(this);transport.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);
+        LinearLayout metrics=new LinearLayout(this);playerMetrics=metrics;metrics.setGravity(Gravity.CENTER_VERTICAL);detail=text("No book selected",13,FG,false);detail.setMaxLines(1);detail.setEllipsize(android.text.TextUtils.TruncateAt.END);metrics.addView(detail,new LinearLayout.LayoutParams(0,-2,1));percent=text("",13,FG,true);metrics.addView(percent,new LinearLayout.LayoutParams(-2,-2));add(root,metrics,-2,16);
+        LinearLayout transport=new LinearLayout(this);playerTransport=transport;transport.setGravity(Gravity.CENTER_VERTICAL|Gravity.CENTER_HORIZONTAL);
         previous=transportButton(TransportButton.Icon.PREVIOUS,"Previous sentence",false,30);
         play=transportButton(TransportButton.Icon.PLAY,"Play on phone",true,34);
         next=transportButton(TransportButton.Icon.NEXT,"Next sentence",false,30);
@@ -57,17 +68,17 @@ public class PhonePlayerActivity extends Activity {
         transport.addView(play,new LinearLayout.LayoutParams(dp(82),dp(82)));
         transport.addView(next,new LinearLayout.LayoutParams(0,dp(64),1));
         add(root,transport,-2,12);
-        LinearLayout speedRow=new LinearLayout(this);speedRow.setGravity(Gravity.CENTER_VERTICAL);GradientDrawable pill=box(PANEL);pill.setCornerRadius(dp(24));pill.setStroke(dp(1),INSET_CONTROL);speedRow.setBackground(pill);
+        LinearLayout speedRow=new LinearLayout(this);playerSpeedRow=speedRow;speedRow.setGravity(Gravity.CENTER_VERTICAL);GradientDrawable pill=box(PANEL);pill.setCornerRadius(dp(24));pill.setStroke(dp(1),INSET_CONTROL);speedRow.setBackground(pill);
         slower=button("-",false);slower.setContentDescription("Slower playback");faster=button("+",false);faster.setContentDescription("Faster playback");
         for(Button b:new Button[]{slower,faster}){flatButton(b,PANEL);b.setTextSize(20);b.setPadding(0,0,0,0);b.setMinWidth(0);b.setTextColor(FG);}
         speedLabel=text("1.0x",19,FG,true);speedLabel.setGravity(Gravity.CENTER);
         speedRow.addView(slower,new LinearLayout.LayoutParams(dp(52),dp(48)));speedRow.addView(speedLabel,new LinearLayout.LayoutParams(dp(82),dp(48)));speedRow.addView(faster,new LinearLayout.LayoutParams(dp(52),dp(48)));
         LinearLayout.LayoutParams speedParams=new LinearLayout.LayoutParams(-2,-2);speedParams.gravity=Gravity.CENTER_HORIZONTAL;speedParams.bottomMargin=dp(12);root.addView(speedRow,speedParams);
         // Keep the tool row visually quiet; all three have full-size tap targets.
-        LinearLayout tools=new LinearLayout(this);tools.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout tools=new LinearLayout(this);playerTools=tools;tools.setGravity(Gravity.CENTER_VERTICAL);
         books=iconButton(PlayerIconButton.Icon.LIBRARY,"Library");chapters=iconButton(PlayerIconButton.Icon.CHAPTERS,"Chapters");bookmarks=iconButton(PlayerIconButton.Icon.BOOKMARK,"Bookmarks");
         for(Button b:new Button[]{books,chapters,bookmarks})tools.addView(b,new LinearLayout.LayoutParams(0,dp(64),1));
-        add(root,tools,-2,0);
+        add(root,tools,-2,0);layoutPlayer(getResources().getConfiguration());
         // Secondary settings live in one place, not in the playback controls.
         optionsView=new ScrollView(this);optionsView.setFillViewport(true);
         settingsRoot=new LinearLayout(this);settingsRoot.setOrientation(1);settingsRoot.setPadding(dp(18),dp(16),dp(18),dp(14));optionsView.addView(settingsRoot);
@@ -123,6 +134,64 @@ public class PhonePlayerActivity extends Activity {
         if(refreshed&&state.getBoolean("appearance_ready",false)&&api!=null){doc=state.getString("appearance_doc","");name=state.getString("appearance_name","");voice=state.getString("appearance_voice","");ordinal=state.getInt("appearance_ordinal");count=state.getInt("appearance_count");pcOrdinal=state.getInt("appearance_pc");phoneResume=state.getInt("appearance_resume",-1);selectedReady=!doc.isEmpty();}
         showTab(refreshed?2:api==null?2:0);if(api!=null&&!selectedReady)restoreBook();render();
         boolean openedNotes=releaseNotes.showOnUpgrade(api);if(api==null&&!openedNotes&&!refreshed)configure();
+    }
+    /** Reparent the existing controls, preserving all listeners, playback and preview state. */
+    private void layoutPlayer(Configuration config){
+        boolean wide=config.orientation==Configuration.ORIENTATION_LANDSCAPE;
+        if(playerRoot==null)return;
+        playerWide=wide;
+        View[] sections={playerHeading,title,subtitle,status,listeningCard,progress,playerMetrics,playerTransport,playerSpeedRow,playerTools};
+        for(View v:sections)if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
+        playerRoot.removeAllViews();
+        playerRoot.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        playerRoot.setPadding(dp(18),dp(wide?4:8),dp(18),dp(wide?6:12));
+        title.setTextSize(wide?22:26);subtitle.setTextSize(wide?13:15);status.setTextSize(wide?13:14);
+        playerMore.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(wide?40:48)));
+        int lines=PlayerScreenModel.previewLines(wide,config.screenHeightDp);
+        previewText.setMinLines(lines);previewText.setMaxLines(lines);
+        listeningCard.setPadding(dp(wide?12:16),dp(wide?8:12),dp(wide?12:16),dp(wide?2:6));
+        readAlong.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(wide?40:44)));
+        previous.setLayoutParams(new LinearLayout.LayoutParams(0,dp(wide?56:64),1));
+        next.setLayoutParams(new LinearLayout.LayoutParams(0,dp(wide?56:64),1));
+        int playSize=wide?64:82;play.setLayoutParams(new LinearLayout.LayoutParams(dp(playSize),dp(playSize)));
+        int speedHeight=wide?44:48;slower.setLayoutParams(new LinearLayout.LayoutParams(dp(52),dp(speedHeight)));
+        speedLabel.setLayoutParams(new LinearLayout.LayoutParams(dp(82),dp(speedHeight)));
+        faster.setLayoutParams(new LinearLayout.LayoutParams(dp(52),dp(speedHeight)));
+        for(Button b:new Button[]{books,chapters,bookmarks})b.setLayoutParams(new LinearLayout.LayoutParams(0,dp(wide?54:64),1));
+        LinearLayout info=playerRoot,controls=playerRoot;
+        if(wide){
+            info=new LinearLayout(this);info.setOrientation(1);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1.15f);lp.rightMargin=dp(18);lp.gravity=Gravity.CENTER_VERTICAL;playerRoot.addView(info,lp);
+            controls=new LinearLayout(this);controls.setOrientation(1);
+            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,-2,1f);rp.gravity=Gravity.CENTER_VERTICAL;playerRoot.addView(controls,rp);
+        }
+        add(info,playerHeading,-2,wide?2:12);add(info,title,-2,2);add(info,subtitle,-2,wide?2:8);add(info,status,-2,wide?6:16);
+        add(info,listeningCard,-2,wide?6:18);add(info,progress,7,wide?2:5);add(info,playerMetrics,-2,wide?0:16);
+        add(controls,playerTransport,-2,wide?8:12);
+        LinearLayout.LayoutParams speedParams=new LinearLayout.LayoutParams(-2,-2);speedParams.gravity=Gravity.CENTER_HORIZONTAL;speedParams.bottomMargin=dp(wide?6:12);controls.addView(playerSpeedRow,speedParams);
+        add(controls,playerTools,-2,0);
+        updatePlayerNav();playerView.scrollTo(0,0);
+    }
+    private void updatePlayerNav(){
+        if(tabs==null)return;
+        for(PlayerIconButton b:tabs)b.setLayoutParams(new LinearLayout.LayoutParams(0,dp(playerWide&&currentTab==0?48:58),1));
+    }
+    private void setPreviewText(String value){
+        if(android.text.TextUtils.equals(previewText.getText(),value))return;
+        previewText.markWord(-1,-1,appearance);paintedPreviewWord=null;
+        previewText.setText(value,appearance.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);
+    }
+    private void updatePreviewWord(){
+        if(previewText==null||!appearance.wordHighlight)return;
+        int n=currentOrdinal();String value=preview.matches(doc,count)?preview.get(n):null;
+        WordTiming.Frame frame=selectedReady&&!busy&&same()&&value!=null&&android.text.TextUtils.equals(value,previewText.getText())?PhonePlaybackService.wordFrame(doc,n):null;
+        WordTiming.Span span=previewMarker.resolve(n,value,frame);
+        if(span==paintedPreviewWord)return;
+        paintedPreviewWord=span;previewText.markWord(span==null?-1:span.first,span==null?-1:span.end,appearance);
+    }
+    private void refreshPreviewWordUpdates(){
+        h.removeCallbacks(previewWordTick);
+        if(resumed&&currentTab==0&&reader==null&&appearance.wordHighlight)h.post(previewWordTick);
     }
     private void showAppearance(){
         if(busy||changingVoice){Toast.makeText(this,"Wait for the current book operation to finish.",Toast.LENGTH_SHORT).show();return;}
@@ -270,7 +339,7 @@ public class PhonePlayerActivity extends Activity {
         for(int i=0;i<tabs.length;i++){
             boolean active=i==tab;flatButton(tabs[i],PANEL);tabs[i].setIconColor(active?ACCENT:FG);tabs[i].setTextColor(active?ACCENT:FG);tabs[i].setSelected(active);
         }
-        if(remote!=null)remote.setVisible(resumed&&tab==1);if(tab==2)refreshConnectionStatus();else if(tab==0)render();
+        updatePlayerNav();refreshPreviewWordUpdates();if(remote!=null)remote.setVisible(resumed&&tab==1);if(tab==2)refreshConnectionStatus();else if(tab==0)render();
     }
     private void restoreBook(){
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
@@ -516,8 +585,8 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(libraryPanel!=null)libraryPanel.close();libraryLoader.shutdownNow();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();previewLoader.shutdownNow();super.onDestroy();}
-    @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);if(reader!=null)reader.layoutReader();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();refreshPreviewWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;h.removeCallbacks(previewWordTick);if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(libraryPanel!=null)libraryPanel.close();libraryLoader.shutdownNow();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();previewLoader.shutdownNow();super.onDestroy();}
+    @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);layoutPlayer(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !(reader!=null&&reader.rsvpMode)&&!doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
         if(title==null)return;
@@ -537,14 +606,14 @@ public class PhonePlayerActivity extends Activity {
         slower.setEnabled(!changingVoice&&speed>0.51f);faster.setEnabled(!changingVoice&&speed<2.99f);connectionButton.setEnabled(!busy);
         for(Button b:new Button[]{play,previous,next,books,chapters,bookmarks,slower,faster,readAlong})b.setAlpha(b.isEnabled()?1f:0.45f);
         if(reader!=null)reader.update();
-        else if(currentTab==0)renderPreview(api!=null&&selectedReady);
+        else if(currentTab==0){renderPreview(api!=null&&selectedReady);updatePreviewWord();}
     }
     private void renderPreview(boolean ready){
         if(previewApi!=api||!preview.matches(doc,count)){previewApi=api;preview.reset(doc,count);previewRetryAt=0;}
-        if(!ready){previewText.setText(busy?"Preparing book...":"Choose a book to begin.");return;}
+        if(!ready){setPreviewText(busy?"Preparing book...":"Choose a book to begin.");return;}
         final int n=currentOrdinal();String sentence=preview.get(n);
-        if(sentence!=null){if(!android.text.TextUtils.equals(previewText.getText(),sentence))previewText.setText(sentence);return;}
-        previewText.setText(previewRetryAt>SystemClock.elapsedRealtime()?"Text unavailable. Tap to read along.":"Loading current sentence...");
+        if(sentence!=null){setPreviewText(sentence);return;}
+        setPreviewText(previewRetryAt>SystemClock.elapsedRealtime()?"Text unavailable. Tap to read along.":"Loading current sentence...");
         if(!resumed||previewLoading||SystemClock.elapsedRealtime()<previewRetryAt||n<0||n>=count||api==null)return;
         final PhoneApi a=api;final String id=doc;final int total=count;previewLoading=true;
         previewLoader.submit(()->{try{
@@ -851,7 +920,7 @@ public class PhonePlayerActivity extends Activity {
         });
         picker.show();
     }
-    private void openReader(){if(api==null||busy||!selectedReady||reader!=null)return;reader=new ReaderPanel();reader.show();}
+    private void openReader(){if(api==null||busy||!selectedReady||reader!=null)return;reader=new ReaderPanel();refreshPreviewWordUpdates();reader.show();}
     private final class ReaderPanel {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
@@ -1018,7 +1087,7 @@ public class PhonePlayerActivity extends Activity {
             if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());}
             list.post(()->{if(closed||rsvpMode)return;syncFollowSpacer();updateTextFade();int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,ReaderFollowMode.offset(following,appearance.followTop,dp(wide?24:72)));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
         }
-        void close(){if(closed)return;pauseRsvp();closed=true;stopWordUpdates();loader.shutdownNow();if(reader==this)reader=null;if(dialog.isShowing())dialog.dismiss();}
+        void close(){if(closed)return;pauseRsvp();closed=true;stopWordUpdates();loader.shutdownNow();if(reader==this){reader=null;refreshPreviewWordUpdates();}if(dialog.isShowing())dialog.dismiss();}
         void updateTextFade(){if(textFade!=null&&!closed)textFade.setVisibility(!rsvpMode&&!contents.isEmpty()&&(list.canScrollVertically(1)||indices.get(indices.size()-1)<count-1)?View.VISIBLE:View.INVISIBLE);}
         boolean pinned(){return ReaderFollowMode.pinned(following,appearance.followTop);}
         void syncFollowSpacer(){

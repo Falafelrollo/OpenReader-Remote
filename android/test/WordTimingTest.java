@@ -25,6 +25,14 @@ public class WordTimingTest{
         yes(split!=null&&!split.matches(astral),"UTF-16 surrogate split rejected");
         WordTiming whole=WordTiming.create(3,WordTiming.digest(astral),Collections.singletonList(new WordTiming.Span(1,3,10,20)));
         yes(whole!=null&&whole.matches(astral),"complete UTF-16 span accepted");
+        WordTiming.Marker marker=new WordTiming.Marker();
+        yes(marker.resolve(3,sentence,new WordTiming.Frame(t,a))==a,"matching preview first word");
+        yes(marker.resolve(3,sentence,new WordTiming.Frame(t,b))==b,"matching preview moves to next word");
+        yes(marker.resolve(3,sentence,new WordTiming.Frame(t,null))==null,"gap clears preview");
+        yes(marker.resolve(4,sentence,new WordTiming.Frame(t,a))==null,"same text but wrong ordinal");
+        yes(marker.resolve(3,"Wrong sentence",new WordTiming.Frame(t,a))==null,"mismatched preview text");
+        yes(marker.resolve(3,sentence,new WordTiming.Frame(t,b))==b,"valid text restored");
+        yes(marker.resolve(3,sentence,null)==null,"no active frame clears preview");
         System.out.println(n+" word timing checks passed");
     }
 }

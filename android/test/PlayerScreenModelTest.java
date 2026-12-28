@@ -20,6 +20,11 @@ public class PlayerScreenModelTest {
             yes(Math.abs(top-(h-(top+icon+gap+text)))<0.001f);
         }
         yes(PlayerScreenModel.iconGroupTop(10,24,5,15)==0);
+        yes(PlayerScreenModel.previewLines(false,320)==4);
+        yes(PlayerScreenModel.previewLines(false,800)==4);
+        yes(PlayerScreenModel.previewLines(true,320)==2);
+        yes(PlayerScreenModel.previewLines(true,399)==2);
+        yes(PlayerScreenModel.previewLines(true,400)==3);
         System.out.println(n+" player presentation and cache checks passed");
     }
 }

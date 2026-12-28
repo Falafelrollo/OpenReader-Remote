@@ -17,6 +17,17 @@ final class WordTiming {
         final WordTiming timing;final Span span;
         Frame(WordTiming timing,Span span){this.timing=timing;this.span=span;}
     }
+    /** Cache validation, not playback time. Reject stale or mismatched sentence frames. */
+    static final class Marker {
+        private WordTiming lastTiming;private String lastText;private boolean matched;
+        Span resolve(int ordinal,String text,Frame frame){
+            WordTiming timing=frame==null?null:frame.timing;
+            if(timing!=lastTiming||!java.util.Objects.equals(text,lastText)){
+                lastTiming=timing;lastText=text;matched=timing!=null&&timing.matches(text);
+            }
+            return matched&&timing!=null&&timing.ordinal==ordinal&&frame!=null?frame.span:null;
+        }
+    }
     final int ordinal;
     final String hash;
     final List<Span> spans;

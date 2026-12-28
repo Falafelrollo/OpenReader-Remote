@@ -29,6 +29,7 @@ final class PlayerScreenModel {
         }
         return new BookTitle(value,"");
     }
+    static int previewLines(boolean wide,int screenHeightDp){return wide?(screenHeightDp>=400?3:2):4;}
     static int progress(int ordinal,int count){return count<=0?0:(int)Math.round(10000d*Math.max(0,Math.min((long)count,(long)ordinal+1))/count);}
     static float iconGroupTop(float height,float icon,float gap,float text){return Math.max(0,(height-icon-gap-text)/2f);}
     static int currentBook(String[] ids,String id){if(ids==null||id==null||id.isEmpty())return -1;for(int i=0;i<ids.length;i++)if(id.equals(ids[i]))return i;return -1;}
