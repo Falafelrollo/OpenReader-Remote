@@ -1,0 +1,21 @@
+name: Publish signed Android v2.62
+on:
+  push:
+    branches:
+      - release/v2.62
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/2548748b0d6bb7d068637775660d0a7582cbb04c" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'd6192be0df073b3e522db659aba603267af7bb3063759a7cc0186fcaa849f443  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==66 and m["versionName"]=="2.62" and m["commit"]=="2b5f1a01b5e8b07dcb71a2d5fcc205f810f7bfe8" and m["sha256"]=="d6192be0df073b3e522db659aba603267af7bb3063759a7cc0186fcaa849f443" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.62 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "2b5f1a01b5e8b07dcb71a2d5fcc205f810f7bfe8" --title "OpenReader Remote v2.62 (development preview)" --notes "Switch Offline mode directly in Options without pausing playback. Preserve the current decoder, buffer, speed and sentence position. Resume PC streaming at the first unsaved sentence when online. No PC bridge update required." --latest
