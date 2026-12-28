@@ -1,0 +1,21 @@
+name: Publish signed Android v2.37
+on:
+  push:
+    branches:
+      - release/v2.37
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/54414383795cce352ee88946bf95e03ac118e19c" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'e8004800da967fc881cae657f42f6c0195a9b3468a30aefa616c8865bb4c5acf  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==41 and m["versionName"]=="2.37" and m["commit"]=="f90fe9ae6b97b3f87d6ec5da22302eb541e4b62f" and m["sha256"]=="e8004800da967fc881cae657f42f6c0195a9b3468a30aefa616c8865bb4c5acf" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.37 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "f90fe9ae6b97b3f87d6ec5da22302eb541e4b62f" --title "OpenReader Remote v2.37 (development preview)" --notes "Silent RSVP with 150-1200 WPM, fixed focus point, local per-book word checkpoint, shared chapter and bookmark navigation, and audio resume at the same sentence. No bridge update required." --latest
