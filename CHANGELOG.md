@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.42 (development preview)
+- Connect the player refresh loop to the live sentence preview so it follows the actual current audio sentence. Opening Library now highlights and scrolls to the selected book, matching the chapter picker; selecting the current book leaves playback running.
+
 ## 2.41 (development preview)
 - Redesigned phone player: clean title, current-sentence preview with Read along, progress bar, circular play/pause, compact speed adjustment, high-contrast theme-aware icons, flat navigation and overflow menu. Preview follows the audible sentence with a bounded background text cache; playback remains independent.
 

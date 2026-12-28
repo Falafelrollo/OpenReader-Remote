@@ -11,6 +11,9 @@ public class PlayerScreenModelTest {
         PlayerScreenModel.Preview p=new PlayerScreenModel.Preview();p.reset("a",12);Map<Integer,String> map=new TreeMap<>();map.put(1,"One");map.put(2,"Two");map.put(12,"out of range");
         p.replace("a",12,map);yes("One".equals(p.get(1)));yes(p.get(12)==null);yes(p.get(3)==null);
         p.reset("b",12);p.replace("a",12,map);yes(p.get(1)==null);p.replace("b",11,map);yes(p.get(1)==null);p.replace("b",12,map);yes("Two".equals(p.get(2)));
+        yes(PlayerScreenModel.currentBook(new String[]{"a","b","c"},"b")==1);yes(PlayerScreenModel.currentBook(new String[]{"a","b","c"},"c")==2);yes(PlayerScreenModel.currentBook(new String[]{"a","b","c"},"x")==-1);yes(PlayerScreenModel.currentBook(new String[]{"","b"},"")==-1);yes(PlayerScreenModel.currentBook(new String[]{null,"b"},"b")==1);yes(PlayerScreenModel.currentBook(null,"b")==-1);
+        // Current-book selection relies on stable IDs, not matching filenames or list order.
+        yes(PlayerScreenModel.currentBook(new String[]{"c","b","a"},"a")==2);
         System.out.println(n+" player presentation and cache checks passed");
     }
 }

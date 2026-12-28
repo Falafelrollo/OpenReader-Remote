@@ -167,7 +167,7 @@ public class PhonePlayerActivity extends Activity {
         for(int i=0;i<tabs.length;i++){
             boolean active=i==tab;flatButton(tabs[i],PANEL);tabs[i].setIconColor(active?ACCENT:FG);tabs[i].setTextColor(active?ACCENT:FG);tabs[i].setSelected(active);
         }
-        if(remote!=null)remote.setVisible(resumed&&tab==1);if(tab==2)refreshConnectionStatus();
+        if(remote!=null)remote.setVisible(resumed&&tab==1);if(tab==2)refreshConnectionStatus();else if(tab==0)render();
     }
     private void restoreBook(){
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
@@ -433,6 +433,7 @@ public class PhonePlayerActivity extends Activity {
         slower.setEnabled(!changingVoice&&speed>0.51f);faster.setEnabled(!changingVoice&&speed<2.99f);connectionButton.setEnabled(!busy);
         for(Button b:new Button[]{play,previous,next,books,chapters,bookmarks,slower,faster,readAlong})b.setAlpha(b.isEnabled()?1f:0.45f);
         if(reader!=null)reader.update();
+        else if(currentTab==0)renderPreview(api!=null&&selectedReady);
     }
     private void renderPreview(boolean ready){
         if(previewApi!=api||!preview.matches(doc,count)){previewApi=api;preview.reset(doc,count);previewRetryAt=0;}
@@ -475,7 +476,21 @@ public class PhonePlayerActivity extends Activity {
     private void skip(int n){if(same())send(n<0?PhonePlaybackService.PREVIOUS:PhonePlaybackService.NEXT);else selectPosition(ordinal+n);}
     private static String boostText(int db){return db==0?"Volume boost: off":"Volume boost: +"+db+" dB";}
     private void rate(float d){speed=Math.max(0.5f,Math.min(3f,Math.round((speed+d)*10f)/10f));playerPreferences().edit().putFloat("speed",speed).apply();if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SPEED).putExtra("speed",speed));else render();}
-    private void selectBooks(){task("Loading library...",()->api.get("/v1/books"),j->{JSONArray a=j.optJSONArray("data");if(a==null||a.length()==0)throw new Exception("No books");String[] names=new String[a.length()];for(int i=0;i<names.length;i++)names[i]=a.getJSONObject(i).optString("name","Untitled");new AlertDialog.Builder(this).setTitle("Choose a book").setItems(names,(d,i)->{String id=a.optJSONObject(i).optString("id");if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);prepare(id,names[i]);}).setNegativeButton("Cancel",null).show();});}
+    private void selectBooks(){
+        task("Loading library...",()->api.get("/v1/books"),j->{
+            JSONArray rows=j.optJSONArray("data");if(rows==null||rows.length()==0)throw new Exception("No books");
+            String[] ids=new String[rows.length()],labels=new String[rows.length()];
+            for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);ids[i]=row.optString("id");labels[i]=row.optString("name","Untitled");}
+            int selected=PlayerScreenModel.currentBook(ids,doc);
+            showCurrentList("Choose a book","book",labels,selected,(d,i)->{
+                String id=ids[i];
+                if(!id.matches("[a-f0-9]{64}"))return;
+                if(id.equals(doc)&&selectedReady)return; // current book tap must not restart playback
+                if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);
+                prepare(id,labels[i]);
+            });
+        });
+    }
     private int currentOrdinal(){return same()?PhonePlaybackService.snapshot.ordinal:ordinal;}
     private JSONArray localBookmarks(String id){try{return new JSONArray(getSharedPreferences("phone_bookmarks",MODE_PRIVATE).getString(id,"[]"));}catch(Exception e){return new JSONArray();}}
     private void bookmarkCurrent(){
@@ -548,6 +563,9 @@ public class PhonePlayerActivity extends Activity {
         String[] labels=new String[rows.length()];int[] starts=new int[rows.length()];
         for(int i=0;i<labels.length;i++){JSONObject x=rows.optJSONObject(i);labels[i]=x==null?"Chapter "+(i+1):x.optString("title","Chapter "+(i+1));starts[i]=x==null?-1:x.optInt("startOrdinal",-1);}
         final int selected=ChapterIndex.current(starts,currentOrdinal());
+        showCurrentList("Chapters","chapter",labels,selected,(d,i)->seekLocation(rows.optJSONObject(i),"startOrdinal"));
+    }
+    private void showCurrentList(String heading,String singular,String[] labels,int selected,DialogInterface.OnClickListener onClick){
         ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels){
             @Override public View getView(int position,View convertView,ViewGroup parent){
                 TextView item=convertView instanceof TextView?(TextView)convertView:text("",16,FG,false);
@@ -556,11 +574,11 @@ public class PhonePlayerActivity extends Activity {
                 item.setTextColor(current?ON_ACCENT:FG);item.setTypeface(Typeface.DEFAULT,current?Typeface.BOLD:Typeface.NORMAL);
                 item.setPadding(dp(18),dp(13),dp(18),dp(13));item.setMinHeight(dp(52));item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setBackground(current?box(ACCENT):null);
-                item.setContentDescription(current?"Current chapter: "+labels[position]:labels[position]);
+                item.setContentDescription(current?"Current "+singular+": "+labels[position]:labels[position]);
                 return item;
             }
         };
-        AlertDialog picker=new AlertDialog.Builder(this).setTitle("Chapters").setAdapter(adapter,(d,i)->seekLocation(rows.optJSONObject(i),"startOrdinal")).setNegativeButton("Close",null).create();
+        AlertDialog picker=new AlertDialog.Builder(this).setTitle(heading).setAdapter(adapter,onClick).setNegativeButton("Close",null).create();
         picker.setOnShowListener(v->{
             ListView list=picker.getListView();if(list!=null&&selected>=0)list.post(()->list.setSelectionFromTop(selected,dp(8)));
         });
