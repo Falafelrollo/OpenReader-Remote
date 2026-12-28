@@ -512,7 +512,7 @@ static partial class Setup {
         var release=FetchRelease();
         if(release.Version!=target||!IsNewer(release,old))throw new InvalidDataException("The confirmed release changed. Check again before installing.");
         string candidate=PrepareCandidate(release);
-        SetManagerState("waiting",target,"Waiting for phone playback to pause and the bridge session to close.");
+        SetManagerState("waiting",target,"Waiting for phone playback and background downloads to pause.");
         bool locked=false,stopped=false,committed=false;
         try{
             DateTime deadline=DateTime.UtcNow.AddMinutes(5);
@@ -521,7 +521,7 @@ static partial class Setup {
                 if(TryMaintenance("lock")){locked=true;break;}
                 Thread.Sleep(2000);
             }
-            if(!locked)throw new TimeoutException("Playback did not pause within five minutes. Check and confirm the update again.");
+            if(!locked)throw new TimeoutException("Playback or downloads did not become idle within five minutes. Check and confirm the update again.");
             if(!SameManaged(old,pid,started))throw new InvalidOperationException("The managed bridge changed; update cancelled.");
             SetManagerState("installing",target,"Restarting only the managed bridge.");
             if(!PublishManagerStatus())throw new InvalidOperationException("The managed bridge changed; update cancelled.");

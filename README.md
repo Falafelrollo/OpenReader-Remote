@@ -2,7 +2,7 @@
 
 A native Android companion for OpenReader Desktop on Windows. Listen on your phone to locally generated Kokoro narration from your PC, even away from home, using a private Tailscale connection.
 
-**Status:** public development preview, v2.53. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
+**Status:** public development preview, v2.54. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
 
 ## Features
 - A phone-first Player tab, separate Desktop Remote and Options tabs. Play/pause, skip, speed and book navigation stay together.
@@ -23,11 +23,11 @@ A native Android companion for OpenReader Desktop on Windows. Listen on your pho
 
 ## Getting started
 
-Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.47/OpenReader-Remote-Setup.exe). It bundles Python, guides authorization and private Tailscale Serve, and stays available in the Windows system tray for managing the PC bridge. Manager 2.6 can migrate a verified older wizard installation after you confirm and pause playback. The unsigned installer may prompt Windows SmartScreen; verify its source and checksum. Manual source setup remains available below.
+Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.54/OpenReader-Remote-Setup.exe). It bundles Python, guides authorization and private Tailscale Serve, and stays available in the Windows system tray for managing the PC bridge. Manager 2.7 can migrate a verified older wizard installation after you confirm and pause playback. The unsigned installer may prompt Windows SmartScreen; verify its source and checksum. Manual source setup remains available below.
 
 1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
 2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
-3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.47/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
+3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.54/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
 4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and open the **Player** tab.
 
 See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.

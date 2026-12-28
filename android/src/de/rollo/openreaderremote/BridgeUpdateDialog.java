@@ -60,14 +60,25 @@ final class BridgeUpdateDialog {
     private boolean canInstall(){
         return !inFlight&&!installRequested&&!confirmingInstall&&openingCheck.canOfferInstall(state);
     }
+    private boolean downloadingHere(){
+        PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;
+        return d.running&&api.cacheHost.equals(d.host);
+    }
+    private void pauseDownloadMessage(){
+        new AlertDialog.Builder(host).setTitle("Pause downloads first")
+            .setMessage("A book is downloading through this PC. Pause the download in Library or Options, then install the bridge update. Your saved audio and queue will stay intact.")
+            .setPositiveButton("OK",null).show();
+    }
     private void confirmInstall(){
         if(!canInstall())return;
+        if(downloadingHere()){pauseDownloadMessage();return;}
         final String version=state.available;
         confirmingInstall=true;ui.removeCallbacks(poll);
         AlertDialog confirm=new AlertDialog.Builder(host).setTitle("Install PC bridge v"+version+"?")
-            .setMessage("The PC manager verifies and installs the signed update. It waits until phone playback is stopped or paused, restarts only the bridge, and rolls back if the new bridge fails. You can close this dialog to pause playback. No Windows restart is required.")
+            .setMessage("The PC manager verifies and installs the signed update. It waits until phone playback and downloads are idle, restarts only the bridge, and rolls back if the new bridge fails. You can close this dialog to pause playback. No Windows restart is required.")
             .setNegativeButton("Cancel",null).setPositiveButton("Install",(d,w)->{
                 if(closed||inFlight||installRequested||!openingCheck.canOfferInstall(state)||!version.equals(state.available))return;
+                if(downloadingHere()){pauseDownloadMessage();return;}
                 try{
                     installRequested=true;installVersion=version;watchUntil=SystemClock.elapsedRealtime()+180000;
                     request(PhoneApi.data("action","install","version",version));
@@ -122,7 +133,7 @@ final class BridgeUpdateDialog {
             switch(next.state){
                 case "checking":summary="Checking GitHub Releases on the PC...";break;
                 case "available":summary=openingCheck.canOfferInstall(next)?"Update available: v"+next.available:"No confirmed newer bridge release.";break;
-                case "waiting":summary="Update queued. Pause or stop phone playback, then leave it paused until the bridge reconnects. You may close this dialog.";break;
+                case "waiting":summary="Update queued. Pause phone playback and book downloads, then leave them paused until the bridge reconnects. You may close this dialog.";break;
                 case "installing":summary="Installing on the PC. A short connection interruption is normal.";break;
                 case "complete":summary=next.completed(installVersion)?"Bridge update completed.":"Waiting for the requested bridge version to be confirmed.";break;
                 case "error":summary="Bridge manager reported a problem.";break;

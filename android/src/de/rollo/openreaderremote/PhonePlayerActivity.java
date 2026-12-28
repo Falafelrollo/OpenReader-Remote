@@ -215,13 +215,8 @@ public class PhonePlayerActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.47+ supports rendering and downloading the whole book while listening.")
             .setPositiveButton("Manage",(d,w)->new AlertDialog.Builder(this).setTitle("Manage saved audio").setItems(options,(dialog,i)->{
                 if(i==0){storage.enabled(!storage.enabled());showSavedAudio();}
-                else if(i==1){
-                    if(PhonePlaybackService.snapshot.active){Toast.makeText(this,"Pause playback before switching modes.",Toast.LENGTH_LONG).show();return;}
-                    if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);
-                    storage.offline(!storage.offline());loadApi();preview.reset(doc,count);selectedReady=false;
-                    if(api!=null&&!doc.isEmpty())prepare(doc,name);else render();
-                    Toast.makeText(this,storage.offline()?"Offline mode enabled":"Online mode enabled",Toast.LENGTH_SHORT).show();
-                }else if(i==2){showStorageLocations();}
+                else if(i==1){switchOffline(storage);}
+                else if(i==2){showStorageLocations();}
                 else if(i==3){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB","8 GB","16 GB","32 GB","64 GB","128 GB"};int[] values={256,512,1024,2048,4096,8192,16384,32768,65536,131072};new AlertDialog.Builder(this).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
                 else if(i==4){
                     if(storage.autoWhole()){storage.autoWhole(false);lastAutomaticBook="";showSavedAudio();}
@@ -230,6 +225,37 @@ public class PhonePlayerActivity extends Activity {
                 else{if(PhonePlaybackService.snapshot.active||PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause playback and downloads before clearing saved audio.",Toast.LENGTH_LONG).show();return;}new AlertDialog.Builder(this).setTitle("Clear saved audio?").setMessage("Remove saved audio and text from the selected storage location? Other locations and PC books are unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(q,k)->worker.submit(()->{boolean ok=storage.clear();runOnUiThread(()->{Toast.makeText(this,ok?"Saved audio cleared":"Some files could not be removed",Toast.LENGTH_SHORT).show();showSavedAudio();});})).show();}
             }).setNegativeButton("Close",null).show()).setNegativeButton("Close",null).show();
         });});
+    }
+    private void switchOffline(PhoneCache storage){
+        if(PhonePlaybackService.snapshot.active){Toast.makeText(this,"Pause playback before switching modes.",Toast.LENGTH_LONG).show();return;}
+        if(!storage.offline()&&PhoneDownloadService.snapshot.running){
+            new AlertDialog.Builder(this).setTitle("Pause downloads and go offline?")
+                .setMessage("Finish stopping the phone transfer before enabling offline mode. Your saved audio and queue stay intact; the PC may keep rendering. Resume the queue manually when online again.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Pause and switch",(d,w)->{
+                    if(PhonePlaybackService.snapshot.active)return;
+                    startService(new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL));
+                    AlertDialog waiting=new AlertDialog.Builder(this).setTitle("Pausing downloads").setMessage("Waiting for the current transfer to close...").setNegativeButton("Cancel switch",null).create();
+                    waiting.show();waitOffline(storage,waiting,SystemClock.elapsedRealtime()+150000);
+                }).show();return;
+        }
+        applyOffline(storage,!storage.offline());
+    }
+    private void waitOffline(PhoneCache storage,AlertDialog waiting,long deadline){
+        if(isDestroyed()||isFinishing()||!waiting.isShowing())return;
+        if(!PhoneDownloadService.snapshot.running){
+            waiting.dismiss();if(!storage.offline()&&!PhonePlaybackService.snapshot.active)applyOffline(storage,true);return;
+        }
+        if(SystemClock.elapsedRealtime()>=deadline){
+            waiting.dismiss();Toast.makeText(this,"Download is still stopping. Offline mode has not changed.",Toast.LENGTH_LONG).show();return;
+        }
+        h.postDelayed(()->waitOffline(storage,waiting,deadline),300);
+    }
+    private void applyOffline(PhoneCache storage,boolean value){
+        if(PhonePlaybackService.snapshot.active||value&&PhoneDownloadService.snapshot.running)return;
+        if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);
+        storage.offline(value);loadApi();preview.reset(doc,count);selectedReady=false;
+        if(api!=null&&!doc.isEmpty())prepare(doc,name);else render();
+        Toast.makeText(this,value?"Offline mode enabled":"Online mode enabled",Toast.LENGTH_SHORT).show();
     }
     private void showStorageLocations(){
         if(PhonePlaybackService.snapshot.active||PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause playback and downloads before switching storage.",Toast.LENGTH_LONG).show();return;}
@@ -332,7 +358,7 @@ public class PhonePlayerActivity extends Activity {
         });
     }
     private void showTab(int tab){
-        if(tabs==null)return;currentTab=tab;content.removeAllViews();
+        if(tabs==null)return;if(tab==1&&PhoneCache.get(this).offline()){Toast.makeText(this,"Switch online to control the PC.",Toast.LENGTH_SHORT).show();return;}currentTab=tab;content.removeAllViews();
         View page=tab==0?playerView:tab==1?remote.view:optionsView;
         content.addView(page,new FrameLayout.LayoutParams(-1,-1));
         for(int i=0;i<tabs.length;i++){
@@ -359,7 +385,7 @@ public class PhonePlayerActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Playback actions").setItems(labels.toArray(new String[0]),(d,i)->actions.get(i).run()).setNegativeButton("Cancel",null).show();
     }
     private void openBridgeUpdates(){
-        if(api==null){Toast.makeText(this,"Set your PC connection first",Toast.LENGTH_SHORT).show();return;}
+        if(api==null){Toast.makeText(this,"Set your PC connection first",Toast.LENGTH_SHORT).show();return;}if(api.offline){Toast.makeText(this,"Switch online to update the PC bridge.",Toast.LENGTH_SHORT).show();return;}
         if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();
         bridgeUpdateDialog=new BridgeUpdateDialog(this,api);bridgeUpdateDialog.show();
     }
@@ -409,6 +435,10 @@ public class PhonePlayerActivity extends Activity {
     }
     private void changeVoice(PhoneApi a,String id,String choice,Object expectedOverride){
         if(busy||api!=a||!doc.equals(id)||!selectedReady)return;
+        PhoneDownloadService.Snapshot download=PhoneDownloadService.snapshot;
+        if(download.running&&download.host.equals(a.cacheHost)&&download.doc.equals(id)){
+            Toast.makeText(this,"Pause this book's download before changing its voice.",Toast.LENGTH_LONG).show();return;
+        }
         PhonePlaybackService.Snapshot snapshot=PhonePlaybackService.snapshot;
         final boolean hasSession=id.equals(snapshot.doc);
         final int selected=hasSession?snapshot.ordinal:ordinal;
@@ -459,7 +489,8 @@ public class PhonePlayerActivity extends Activity {
                 if(applied&&voiceResult!=null)voice=voiceLabel(voiceResult);
                 selectedReady=true;render();
                 if(problem!=null){
-                    String message=applied?"Voice saved but preparation failed. Press Play to retry.":problem instanceof PhoneApi.HttpError&&((PhoneApi.HttpError)problem).status==409
+                    String message=applied?"Voice saved but preparation failed. Press Play to retry.":problem instanceof PhoneApi.HttpError&&"BACKGROUND_TRANSFER_ACTIVE".equals(((PhoneApi.HttpError)problem).code)
+                        ?"Pause this book's background download before changing the voice. Your reading position is kept.":problem instanceof PhoneApi.HttpError&&((PhoneApi.HttpError)problem).status==409
                         ?"Voice change could not be completed. Reload the voice list and try again. Your sentence position is kept."
                         :problem instanceof PhoneApi.HttpError&&"VOICE_AUTH_REQUIRED".equals(((PhoneApi.HttpError)problem).code)
                         ?"Open the Windows manager and Authorize OpenReader again to grant document voice changes."
@@ -486,7 +517,9 @@ public class PhonePlayerActivity extends Activity {
             if(!ConnectionStore.validBase(b)){address.setError("Use a private https://.ts.net address");return;}
             if(!k.matches("[A-Za-z0-9_-]{32,128}")){password.setError("Enter the full PC pairing key");return;}
             if(b.equals(base)&&k.equals(key)){dialog.dismiss();return;}
+            if(PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause downloads before changing the paired PC.",Toast.LENGTH_LONG).show();return;}
             Runnable apply=()->{try{
+                if(PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause downloads before changing the paired PC.",Toast.LENGTH_LONG).show();return;}
                 boolean wasPlaying=!PhonePlaybackService.snapshot.doc.isEmpty();
                 connection.save(b,k);loadApi();if(wasPlaying)send(PhonePlaybackService.STOP);
                 playerPreferences().edit().remove("last_base").remove("last_doc").remove("last_title").apply();

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.54 (development preview)
+- Background transfers hold a short renewable lease so bridge upgrades and same-book voice changes wait until transfers are idle. Expired phone transfers release only local relay state, leaving OpenReader rendering intact.
+- Completed but incomplete or malformed exports report an actionable error. A watchdog detects genuine no-progress rendering and chapter assembly without penalizing jobs whose progress advances.
+- Enabling Offline mode offers to pause an active download, waits for it to stop, and keeps saved audio and queue entries. PC Remote and bridge updates are unavailable offline; voice changes and pairing changes respect active transfers. The tray manager and phone update dialog explain download conflicts. Update the PC bridge to v2.54 for server-side guards.
+
 ## 2.53 (development preview)
 - Offline playback retains real reading checkpoints even beside gaps in saved audio; newly saved books start at the first available actual chapter rather than treating the intro as a saved position.
 - Library saved percentages count checksum-verified audio, not just filenames. Explicit repeat downloads verify completion markers and repair damaged records in place while reusing valid audio. Temporary offline decoder failures no longer delete valid saved records. No bridge update required.

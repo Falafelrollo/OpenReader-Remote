@@ -65,6 +65,7 @@ public final class PhoneDownloadService extends Service {
     }
     private void begin(PhoneApi api,JSONObject plan,String book,String label,String location,boolean automatic,boolean queued,boolean recovering)throws Exception{
         if(destroyed||!location.equals(api.cache.selectedLocation()))throw new Exception("Storage destination changed.");
+        if(api.cache.offline())throw new Exception("Switch online before downloading.");
         final String id=plan.getString("documentId"),scope=plan.getString("renderScope");
         if(!StoredAudio.validScope(id)||!automatic&&!StoredAudio.validScope(scope)||book==null)throw new Exception("Invalid download selection");
         range=new DownloadRange(plan.getInt("start"),plan.getInt("end"),plan.getInt("count"));
@@ -101,7 +102,7 @@ public final class PhoneDownloadService extends Service {
             JSONObject chapters=api.get("/v1/chapters/"+id);
             if(!api.cache.rememberChapters(api.cacheHost,id,chapters,true))throw new Exception("Could not save chapter information.");
             for(int n=range.start;n<range.end;n++){
-                if(cancelled||destroyed)break;
+                if(cancelled||destroyed||api.cache.offline())break;
                 if(!location.equals(api.cache.selectedLocation()))throw new Exception("Storage destination changed.");
                 if(api.cache.read(api.cacheHost,id,scope,n)==null){
                     if(!api.cache.canFetch(api.cacheHost,id,scope,n))throw new Exception("Storage limit reached. Increase the limit and resume.");
@@ -109,7 +110,7 @@ public final class PhoneDownloadService extends Service {
                     for(int attempt=0;attempt<(background?8:3)&&!cancelled&&!destroyed;attempt++){
                         try{
                             if(token.isEmpty())token=background?waitForBackground(api,id,scope,done):waitForSession(api,id,scope,n);
-                            if(cancelled||destroyed||token.isEmpty())break;
+                            if(cancelled||destroyed||api.cache.offline()||token.isEmpty())break;
                             if(background&&!waitForRendered(api,token,n,done))break;
                             if(background)api.backgroundSegment(token,n,id,scope);else api.downloadSegment(token,n,id,scope);
                             saved=true;break;
@@ -143,7 +144,7 @@ public final class PhoneDownloadService extends Service {
         DownloadQueueStore queue=new DownloadQueueStore(this,api.cacheHost,location);
         boolean success=completed==total&&"Download complete".equals(result);
         if(success&&whole&&!queue.remove(id)){queue.pause();result="Download complete; could not update the queue";}
-        else if(DownloadQueue.shouldAdvance(success,cancelled,queue.paused())&&location.equals(api.cache.selectedLocation())){
+        else if(DownloadQueue.shouldAdvance(success,cancelled,queue.paused())&&!api.cache.offline()&&location.equals(api.cache.selectedLocation())){
             DownloadQueue.Item next=queue.next();
             if(next!=null)try{beginQueued(api,location,next,false);return;}
             catch(Exception e){result="Queue paused; could not start next book";}
@@ -154,7 +155,7 @@ public final class PhoneDownloadService extends Service {
     private JSONObject readPlan(PhoneApi api,String id,boolean automatic,boolean recovering)throws Exception{
         int tries=recovering?8:1;
         for(int i=0;i<tries;i++){
-            if(cancelled||destroyed)throw new Exception("Download paused");
+            if(cancelled||destroyed||api.cache.offline())throw new Exception("Download paused");
             try{return api.post("/v1/phone/download-plan",PhoneApi.data("documentId",id,"start",automatic?JSONObject.NULL:range.start,"end",automatic?JSONObject.NULL:range.end));}
             catch(PhoneApi.HttpError e){if(i+1==tries||(e.status!=423&&e.status!=429&&e.status!=503))throw e;}
             catch(java.io.IOException e){if(i+1==tries)throw e;}
@@ -164,7 +165,7 @@ public final class PhoneDownloadService extends Service {
     }
     private String waitForBackground(PhoneApi api,String id,String scope,int done)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+300000;
-        while(!cancelled&&!destroyed){
+        while(!cancelled&&!destroyed&&!api.cache.offline()){
             try{
                 JSONObject r=api.post("/v1/phone/background-start",PhoneApi.data("documentId",id,"renderScope",scope));
                 String token=r.getString("token");if(!token.matches("[A-Za-z0-9_-]{32}")||!scope.equals(r.optString("renderScope")))throw new Exception("Invalid background render session");
@@ -178,7 +179,7 @@ public final class PhoneDownloadService extends Service {
         return "";
     }
     private boolean waitForRendered(PhoneApi api,String token,int ordinal,int done)throws Exception{
-        while(!cancelled&&!destroyed){
+        while(!cancelled&&!destroyed&&!api.cache.offline()){
             JSONObject r=api.post("/v1/phone/background-ready",PhoneApi.data("token",token,"ordinal",ordinal));
             if(r.optBoolean("ready"))return true;
             publish(true,"PC rendered "+r.optInt("rendered",0)+"/"+range.total()+"; saving when ready",done,range.total());
@@ -188,7 +189,7 @@ public final class PhoneDownloadService extends Service {
     }
     private String waitForSession(PhoneApi api,String id,String scope,int start)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+300000;
-        while(!cancelled&&!destroyed){
+        while(!cancelled&&!destroyed&&!api.cache.offline()){
             try{
                 JSONObject r=api.post("/v1/phone/download-start",PhoneApi.data("documentId",id,"start",start,"end",range.end,"renderScope",scope));
                 String token=r.getString("token");

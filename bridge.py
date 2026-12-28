@@ -4,8 +4,8 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
 PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-BRIDGE_VERSION = "2.47"
-BRIDGE_VERSION_CODE = 51
+BRIDGE_VERSION = "2.54"
+BRIDGE_VERSION_CODE = 58
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -176,7 +176,8 @@ def background_export_stream(ident,url):
         return response
     except (OSError,ValueError) as e:raise APIError(503,{"error":"Could not read the local audiobook."}) from None
 
-BACKGROUND=BackgroundBook(PHONE,api,APIError,background_read_session,background_export_stream)
+BACKGROUND=BackgroundBook(PHONE,api,APIError,background_read_session,background_export_stream,
+    gate=MAINTENANCE_LOCK,ensure_available=lambda:ensure_not_maintaining())
 
 def manager_dir():
     return STATE/"bridge-manager"
@@ -210,7 +211,7 @@ def manager_status():
         "idle":"PC bridge is ready.",
         "checking":"The PC is checking GitHub Releases.",
         "available":"A verified bridge update is available.",
-        "waiting":"Pause phone playback and wait for the connection to become idle.",
+        "waiting":"Pause phone playback and background downloads, then wait for the connection to become idle.",
         "installing":"The PC is installing and verifying the bridge update.",
         "complete":"The bridge update completed.",
         "error":"Bridge update failed or rolled back. Check the Windows manager."
@@ -270,6 +271,7 @@ def maintenance(body):
             MAINTENANCE_UNTIL=0
             return {"locked":False}
         if phone_busy():raise APIError(409,{"error":{"code":"PHONE_SESSION_ACTIVE","message":"Phone playback is active. Pause and wait for the connection to close."}})
+        if BACKGROUND.busy():raise APIError(409,{"error":{"code":"BACKGROUND_TRANSFER_ACTIVE","message":"A background book download is active. Pause it and wait for the transfer to become idle."}})
         # Keep the maintenance gate across the actual bridge process restart.
         # It expires if the manager crashes before it can unlock the new process.
         save_json(manager_dir()/"maintenance.json",{"until":time.time()+60})
@@ -344,6 +346,8 @@ def change_voice(ident,body):
         ensure_not_maintaining()
         if phone_busy(ident):
             raise APIError(409,{"error":{"code":"PHONE_SESSION_ACTIVE","message":"Phone playback session active. Stop it before changing voice."}})
+        if BACKGROUND.busy(ident):
+            raise APIError(409,{"error":{"code":"BACKGROUND_TRANSFER_ACTIVE","message":"This book is being downloaded in the background. Pause that download before changing its voice."}})
         current=voice_details(ident)
         if current["needsAuthorization"]:
             raise APIError(403,{"error":{"code":"VOICE_AUTH_REQUIRED","message":"Authorize OpenReader in the Windows manager to grant document voice changes."}})
@@ -380,7 +384,6 @@ def dispatch(method,path,body=None):
     if path in ("/v1/phone/background-start","/v1/phone/background-ready","/v1/phone/background-stop"):
         if method!="POST" or not isinstance(body,dict):raise APIError(400,{"error":"Invalid background request"})
         if path.endswith("background-start"):
-            ensure_not_maintaining()
             return BACKGROUND.start(doc_id(body.get("documentId")),body.get("renderScope"))
         if path.endswith("background-ready"):return BACKGROUND.ready(body.get("token"),PHONE.ordinal(body.get("ordinal")))
         return BACKGROUND.stop(body.get("token"))
@@ -478,6 +481,7 @@ def main():
         key()
         print("OpenReader Remote bridge: http://127.0.0.1:8770 (loopback only)")
         threading.Thread(target=PHONE.sweep,daemon=True).start()
+        threading.Thread(target=BACKGROUND.sweep,daemon=True).start()
         http.server.ThreadingHTTPServer(("127.0.0.1",8770),Handler).serve_forever()
 if __name__=="__main__": main()
 

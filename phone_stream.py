@@ -1,5 +1,6 @@
 from __future__ import annotations
 import base64, gzip, hashlib, io, json, math, re, secrets, tempfile, threading, time, urllib.parse, urllib.request, urllib.error
+from contextlib import contextmanager
 
 TOKEN=re.compile(r"[A-Za-z0-9_-]{32}\Z")
 SID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
@@ -368,10 +369,75 @@ class BackgroundBook:
     or activates the live playback session. Completed export chapter MP3s are
     losslessly split using verified canonical timeline frame counts.
     """
-    def __init__(self,phone,api,api_error,read_session,open_export):
+    LEASE_SECONDS=120
+    RENDER_STALL_SECONDS=600
+    EXPORT_STALL_SECONDS=900
+    OBSERVATION_GAP_SECONDS=120
+    FAILURE_STATES=frozenset(("failed","cancelled","stopped","usage_limited","interrupted"))
+    COMPLETED_STATES=frozenset(("complete","ready"))
+    PROGRESS_STATES=frozenset(("idle","preparing","queued","generating","complete","building","waiting","ready","none"))
+    def __init__(self,phone,api,api_error,read_session,open_export,*,gate=None,ensure_available=None,clock=time.monotonic):
         self.phone,self.api,self.error=phone,api,api_error
         self.read_session,self.open_export=read_session,open_export
         self.lock=threading.RLock();self.job=None
+        self.gate=gate if gate is not None else threading.RLock()
+        self.ensure_available=ensure_available or (lambda:None)
+        self.clock=clock
+        self.activity_lock=threading.RLock();self.lease=None;self.requests={}
+    # Lock order at admission: bridge gate -> activity_lock; release both
+    # BEFORE taking the job lock. Job methods may call read_session (bridge
+    # gate) while holding the job lock, so maintenance/voice must never take
+    # that lock. An admitted request reserves its document through completion.
+    def _live_lease(self,token=None):
+        lease=self.lease
+        if not lease or (token is not None and lease["token"]!=token):return False
+        return lease["until"]>self.clock() or any(t==lease["token"] for _,t in self.requests.values())
+    def busy(self,ident=None):
+        with self.activity_lock:
+            return (any(ident is None or d==ident for d,_ in self.requests.values()) or
+                bool(self._live_lease() and (ident is None or self.lease["doc"]==ident)))
+    @contextmanager
+    def operation(self,*,ident=None,token=None):
+        marker=object()
+        with self.gate:
+            self.ensure_available()
+            with self.activity_lock:
+                if token is not None or ident is None:
+                    if not isinstance(token,str) or not TOKEN.fullmatch(token) or not self._live_lease(token):
+                        self.fail(404,"Background transfer ended; resume the download.")
+                    ident=self.lease["doc"]
+                    self.lease["until"]=self.clock()+self.LEASE_SECONDS
+                self.requests[marker]=(ident,token)
+        try:
+            yield
+        finally:
+            with self.activity_lock:
+                self.requests.pop(marker,None)
+                if token is not None and self.lease and self.lease["token"]==token:
+                    self.lease["until"]=self.clock()+self.LEASE_SECONDS
+    def _publish_lease(self,j):
+        with self.activity_lock:
+            self.lease={"token":j["token"],"doc":j["doc"],"until":self.clock()+self.LEASE_SECONDS}
+    def _retire(self,j):
+        # Called under the job lock. Retire only our local relay/temp file,
+        # never cancel the OpenReader render or another upstream audiobook.
+        if self.job is not j:return
+        try:self.drop_group(j)
+        finally:
+            self.job=None
+            with self.activity_lock:
+                if self.lease and self.lease["token"]==j["token"]:self.lease=None
+    def expire(self):
+        with self.lock:
+            j=self.job
+            with self.activity_lock:
+                expired=j is not None and not self._live_lease(j["token"])
+            if expired:self._retire(j)
+    def sweep(self):
+        while True:
+            time.sleep(5)
+            try:self.expire()
+            except OSError:pass
     def fail(self,status,msg):raise self.error(status,{"error":msg})
     def current(self,token):
         j=self.job
@@ -382,7 +448,12 @@ class BackgroundBook:
         if j.get("file") is not None:j["file"].close()
         j["file"]=None;j["index"]={};j["loaded"]=-1
     def start(self,ident,expected):
-        with self.lock:
+        with self.operation(ident=ident),self.lock:
+            old=self.job
+            if old:
+                with self.activity_lock:leased=self._live_lease(old["token"])
+                if leased and (old["doc"]!=ident or old["scope"]!=expected):
+                    self.fail(423,"Another background book download is active. Pause it or wait for it to finish.")
             plan,keys,voice=self.phone.plan(ident)
             texts={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
             scope=render_scope(ident,keys,texts,voice)
@@ -390,7 +461,10 @@ class BackgroundBook:
             count=max(keys)+1;self.phone.download_range(keys,0,count)
             old=self.job
             if old and old["doc"]==ident and old["scope"]==scope:
-                return {"token":old["token"],"renderScope":scope,"count":count}
+                with self.activity_lock:reuse=self._live_lease(old["token"])
+                if reuse:
+                    self._publish_lease(old)
+                    return {"token":old["token"],"renderScope":scope,"count":count}
             # Derive the released export session id from the authorized live
             # canonical id; never guess a storage key or mint a worker token.
             sid=self.read_session(ident,plan,scope)
@@ -406,7 +480,8 @@ class BackgroundBook:
             if old:self.drop_group(old)
             self.job={"token":secrets.token_urlsafe(24),"doc":ident,"scope":scope,"count":count,"keys":keys,"texts":texts,
                 "plan":plan,"sid":"tts-export-document-"+match[1],"settings":settings,"path":path,"aid":aid,
-                "groups":{},"artifacts":{},"file":None,"index":{},"loaded":-1,"rendered":0}
+                "groups":{},"artifacts":{},"file":None,"index":{},"loaded":-1,"rendered":0,"watches":{}}
+            self._publish_lease(self.job)
             return {"token":self.job["token"],"renderScope":scope,"count":count}
     def group_for(self,j,segments,n):
         if not isinstance(segments,dict):return None
@@ -415,6 +490,7 @@ class BackgroundBook:
         if segments.get("plannedSegments")!=j["count"]:self.fail(409,"Export and playback plans differ.")
         cursor=0;selected=None
         for i,row in enumerate(chapters):
+            if not isinstance(row,dict):self.fail(502,"Invalid audiobook chapter list")
             planned=row.get("plannedSegments")
             if row.get("index")!=i or type(planned) is not int or planned<=0:self.fail(502,"Invalid audiobook chapter list")
             end=cursor+planned
@@ -422,39 +498,107 @@ class BackgroundBook:
             cursor=end
         if cursor!=j["count"] or selected is None:self.fail(409,"Export chapter boundaries do not match the reading plan.")
         return selected
+    def _terminal(self,j,message,status=409):
+        self._retire(j)
+        self.fail(status,message)
+    @staticmethod
+    def _state(row,field):
+        value=row.get(field)
+        state=value.get("state") if isinstance(value,dict) else None
+        return state if isinstance(state,str) else None
+    def _get_render(self,j,*args):
+        try:return self.api(*args)
+        except self.error as e:
+            # Lost upstream jobs require a new background-start, not repeated
+            # polling of the same now-invalid locally cached audiobook id.
+            if e.status in (404,410):self._retire(j)
+            raise
+    def _watch(self,j,key,row,count,timeout,message):
+        now=self.clock()
+        fraction=row.get("progress")
+        if type(fraction) not in (int,float) or not math.isfinite(fraction) or not 0<=fraction<=1:fraction=0
+        # Both published total and per-chapter completed counts may advance.
+        # Counts/fraction are high-water marks; regressions and oscillation
+        # cannot keep a stalled operation alive. Finite phase changes count
+        # once each, including transition into artifact assembly.
+        phases={(k,v) for k,v in (("job",row.get("status")),("generation",self._state(row,"generation")),
+            ("artifact",self._state(row,"artifact"))) if isinstance(v,str) and v in self.PROGRESS_STATES}
+        previous=j["watches"].get(key)
+        if previous is None:
+            j["watches"][key]={"count":count,"fraction":fraction,"phases":phases,"advanced":now,"seen":now}
+            return
+        if count>previous["count"] or fraction>previous["fraction"] or phases-previous["phases"]:
+            previous["advanced"]=now
+        elif now-previous["seen"]>self.OBSERVATION_GAP_SECONDS:
+            # Don't charge time not actually observed (for example while the
+            # phone was saving a previously completed chapter).
+            previous["advanced"]=now
+        previous["seen"]=now
+        previous["count"]=max(count,previous["count"]);previous["fraction"]=max(fraction,previous["fraction"]);previous["phases"].update(phases)
+        if now-previous["advanced"]>=timeout:self._terminal(j,message)
     def ready(self,token,n):
-        with self.lock:
+        with self.operation(token=token),self.lock:
             j=self.current(token)
             if type(n) is not int or not 0<=n<j["count"]:self.fail(400,"Invalid background sentence")
             if any(start<=n<end for start,end,_ in j["groups"].values()):
                 return {"ready":True,"rendered":j["rendered"],"count":j["count"]}
-            whole=self.api(j["path"]+"/"+j["aid"]);segments=whole.get("segments")
-            group=self.group_for(j,segments,n)
+            whole=self._get_render(j,j["path"]+"/"+j["aid"])
+            if not isinstance(whole,dict):self._terminal(j,"Invalid audiobook job response",502)
+            segments=whole.get("segments")
+            status=whole.get("status");generation=self._state(whole,"generation")
+            if not isinstance(status,str):self._terminal(j,"Invalid audiobook job status",502)
+            if status in self.FAILURE_STATES or generation in self.FAILURE_STATES:
+                self._terminal(j,"OpenReader background rendering stopped. Resume the download.")
+            try:group=self.group_for(j,segments,n)
+            except self.error:
+                self._retire(j)
+                raise
             progress=segments.get("completedSegments",0) if isinstance(segments,dict) else 0
             rendered=max(0,min(j["count"],progress)) if type(progress) is int else 0
             j["rendered"]=rendered
             report={"ready":False,"rendered":rendered,"count":j["count"]}
+            complete=status in self.COMPLETED_STATES or generation in self.COMPLETED_STATES
             if group is None:
-                if whole.get("status") in ("failed","cancelled","stopped","usage_limited","interrupted"):self.fail(409,"OpenReader background rendering stopped. Resume the download.")
+                if complete:self._terminal(j,"OpenReader completed the export without a usable chapter plan. Resume the download.")
+                self._watch(j,"whole",whole,rendered,self.RENDER_STALL_SECONDS,
+                    "OpenReader background rendering made no progress for 10 minutes. Resume the download.")
                 return report
             i,start,end,g=group
             skipped=g.get("skippedSegments",0)
-            if type(skipped) is int and skipped>0:self.fail(409,"OpenReader skipped audio in this chapter. The book is not fully saved.")
+            if type(skipped) is int and skipped>0:self._terminal(j,"OpenReader skipped audio in this chapter. The book is not fully saved.")
             if g.get("completedSegments")!=end-start:
-                if whole.get("status") in ("failed","cancelled","stopped","usage_limited","interrupted"):self.fail(409,"OpenReader background rendering stopped. Resume the download.")
+                if complete:self._terminal(j,"OpenReader completed the export with incomplete chapter audio. Resume the download.")
+                # Some upstream versions expose per-chapter progress before
+                # updating the whole-book total; either is genuine movement.
+                chapters=segments["chapters"]
+                chapter_progress=sum(min(r["plannedSegments"],max(0,r.get("completedSegments",0))) for r in chapters
+                    if type(r.get("completedSegments")) is int)
+                self._watch(j,"whole",whole,max(rendered,chapter_progress),self.RENDER_STALL_SECONDS,
+                    "OpenReader background rendering made no progress for 10 minutes. Resume the download.")
                 return report
             artifact=j["artifacts"].get(i)
             if artifact is None:
-                artifact=self.api(j["path"],{**j["settings"],"chapter":i})
-            elif artifact.get("status")!="ready":
+                artifact=self._get_render(j,j["path"],{**j["settings"],"chapter":i})
+            elif artifact.get("status")!="ready" and self._state(artifact,"artifact")!="ready":
                 aid=artifact.get("id","")
-                if not isinstance(aid,str) or not SID.fullmatch(aid):self.fail(502,"Invalid chapter export job")
-                artifact=self.api(j["path"]+"/"+aid)
+                if not isinstance(aid,str) or not SID.fullmatch(aid):self._terminal(j,"Invalid chapter export job",502)
+                artifact=self._get_render(j,j["path"]+"/"+aid)
+            if not isinstance(artifact,dict):self._terminal(j,"Invalid chapter export response",502)
             j["artifacts"][i]=artifact
-            if artifact.get("status") in ("failed","cancelled","stopped","usage_limited","interrupted"):self.fail(409,"Chapter export did not finish. Resume the download.")
-            if artifact.get("status")!="ready":return report
-            if not isinstance(artifact.get("downloadUrl"),str):self.fail(502,"Chapter audio URL unavailable")
-            j["groups"][i]=(start,end,artifact["downloadUrl"])
+            artifact_state=self._state(artifact,"artifact")
+            if not isinstance(artifact.get("status"),str):self._terminal(j,"Invalid chapter export status",502)
+            if artifact.get("status") in self.FAILURE_STATES or artifact_state in ("failed","stale") or self._state(artifact,"generation") in self.FAILURE_STATES:
+                self._terminal(j,"Chapter export did not finish. Resume the download.")
+            if artifact.get("status")!="ready" and artifact_state!="ready":
+                aid=artifact.get("id","")
+                if not isinstance(aid,str) or not SID.fullmatch(aid):self._terminal(j,"Invalid chapter export job",502)
+                self._watch(j,("chapter",i),artifact,0,self.EXPORT_STALL_SECONDS,
+                    "Chapter audio export made no progress for 15 minutes. Resume the download.")
+                return report
+            url=artifact.get("downloadUrl")
+            if not isinstance(url,str) or not url.strip():self._terminal(j,"Chapter audio URL unavailable. Resume the download.",502)
+            j["groups"][i]=(start,end,url)
+            j["watches"].pop(("chapter",i),None)
             return {**report,"ready":True}
     def timeline(self,j,start,end):
         sid=j["sid"];rows=[]
@@ -491,7 +635,7 @@ class BackgroundBook:
             tmp.close();self.fail(409,"Export MP3 frames did not match the sentence timeline.")
         except Exception:
             tmp.close();raise
-    def segment(self,token,n):
+    def _segment(self,token,n):
         with self.lock:
             j=self.current(token)
             match=next(((i,*g) for i,g in j["groups"].items() if g[0]<=n<g[1]),None)
@@ -501,18 +645,31 @@ class BackgroundBook:
             offset,length,timing=j["index"][n];j["file"].seek(offset)
             data=read_exact(j["file"],length)
             return data,timing,j["scope"],sentence_header(j["texts"].get(n))
+    def segment(self,token,n):
+        with self.operation(token=token):
+            return self._segment(token,n)
     def relay(self,handler,token,n):
-        raw,timing,scope,text=self.segment(token,n)
-        handler.send_response(200);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Content-Length",str(len(raw)));handler.send_header("Cache-Control","no-store")
-        handler.send_header("X-OpenReader-Render-Scope",scope)
-        if timing:handler.send_header("X-OpenReader-Word-Timing",timing)
-        if text:handler.send_header("X-OpenReader-Sentence",text)
-        handler.end_headers()
-        try:handler.wfile.write(raw)
-        except OSError:pass
+        # Cover the full HTTP relay, not only local chapter preparation. Bound
+        # downstream socket inactivity so a vanished phone cannot keep an
+        # in-flight maintenance reservation indefinitely.
+        with self.operation(token=token):
+            raw,timing,scope,text=self._segment(token,n)
+            connection=getattr(handler,"connection",None)
+            timeout=connection.gettimeout() if connection is not None else None
+            try:
+                if connection is not None:connection.settimeout(30)
+                handler.send_response(200);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Content-Length",str(len(raw)));handler.send_header("Cache-Control","no-store");handler.send_header("X-OpenReader-Render-Scope",scope)
+                if timing:handler.send_header("X-OpenReader-Word-Timing",timing)
+                if text:handler.send_header("X-OpenReader-Sentence",text)
+                handler.end_headers();handler.wfile.write(raw)
+            except OSError:pass
+            finally:
+                if connection is not None:
+                    try:connection.settimeout(timeout)
+                    except OSError:pass
     def stop(self,token):
         with self.lock:
-            j=self.current(token);self.drop_group(j);self.job=None
+            j=self.current(token);self._retire(j)
         # The requested OpenReader whole-book generation continues; the
         # same cached export can be resumed later without rendering twice.
         return {"stopped":True}
