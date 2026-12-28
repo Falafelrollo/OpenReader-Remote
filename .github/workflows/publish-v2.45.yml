@@ -1,0 +1,21 @@
+name: Publish signed Android v2.45
+on:
+  push:
+    branches:
+      - release/v2.45
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/7d09e4fd0c55284072e91fd936a24a79327011d2" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'd516f2554079195db8d963b8d74b569316274cb1bb156131d51d65beec0188eb  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==49 and m["versionName"]=="2.45" and m["commit"]=="fa80c6ec28520cb29e6944040312dc1b94b3a16f" and m["sha256"]=="d516f2554079195db8d963b8d74b569316274cb1bb156131d51d65beec0188eb" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.45 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "fa80c6ec28520cb29e6944040312dc1b94b3a16f" --title "OpenReader Remote v2.45 (development preview)" --notes "Bridge update popup changes Install to Done after verified completion. No PC bridge update required; bridge 2.44 remains current." --latest
