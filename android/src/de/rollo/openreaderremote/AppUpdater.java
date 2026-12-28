@@ -56,7 +56,7 @@ final class AppUpdater {
     private void click(){if(running)return;if(verified!=null){install(verified);return;}if(latest!=null){promptDownload(latest);return;}check(true);}
     private void promptDownload(Release r){
         if(!alive())return;
-        new AlertDialog.Builder(host).setTitle("Update to "+r.name).setMessage("Download the signed update from GitHub Releases? Playback continues during the download, then pauses and saves your sentence before installation. Your connection settings and bookmarks stay.")
+        new AlertDialog.Builder(host).setTitle("Update to "+r.name).setMessage("Download the signed update from GitHub Releases? Playback continues during the download, then pauses and saves your sentence before installation. Your connection settings and bookmarks stay. Active book downloads resume after installation; paused downloads stay paused.")
             .setPositiveButton("Download",(d,w)->download(r)).setNegativeButton("Cancel",null).show();
     }
     private void download(Release r){

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.52 (development preview)
+- Active book downloads and unpaused queues attempt automatic recovery after an APK update, reusing already stored sentences and the current PC render. If Android blocks background startup, opening the app retries recovery. Explicitly paused queues stay paused. No bridge update required.
+
 ## 2.51 (development preview)
 - The current-sentence preview now scrolls within its fixed-height card as the highlighted word reaches later lines. Each new sentence starts at the top; rotation, seeks and pauses use the actual audio position. Portrait and landscape both supported. No bridge update required.
 

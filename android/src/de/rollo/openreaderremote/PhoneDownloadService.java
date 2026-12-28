@@ -8,7 +8,7 @@ import org.json.*;
 
 /** One user-started, resumable foreground download, separate from listening. */
 public final class PhoneDownloadService extends Service {
-    static final String START="download-start",QUEUE="download-queue",CANCEL="download-cancel",PREFS="offline_download";
+    static final String START="download-start",QUEUE="download-queue",RECOVER="download-recover",CANCEL="download-cancel",PREFS="offline_download";
     private static final String CHANNEL="openreader_downloads";private static final int NOTICE=732;
     static final class Snapshot {
         final boolean running,whole;final String title,status,doc,host,location,scope,book;final int done,total;
@@ -28,13 +28,22 @@ public final class PhoneDownloadService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         if(intent==null)return START_NOT_STICKY;
         if(CANCEL.equals(intent.getAction())){
-            cancelled=true;Snapshot s=snapshot;
+            cancelled=true;DownloadRecovery.clear(this);Snapshot s=snapshot;
             if(s.running){try{new DownloadQueueStore(this,s.host,s.location).pause();}catch(Exception ignored){}publish(true,"Stopping download...",s.done,s.total);}
             else stopSelf();
             return START_NOT_STICKY;
         }
-        if((!START.equals(intent.getAction())&&!QUEUE.equals(intent.getAction()))||snapshot.running)return START_NOT_STICKY;
+        boolean recovering=RECOVER.equals(intent.getAction());
+        if(snapshot.running){if(recovering)DownloadRecovery.handled(this);return START_NOT_STICKY;}
+        if(!START.equals(intent.getAction())&&!QUEUE.equals(intent.getAction())&&!recovering)return START_NOT_STICKY;
         try{
+            if(recovering){
+                DownloadRecovery.Request r=DownloadRecovery.request(this);
+                if(r==null){DownloadRecovery.handled(this);stopSelf();return START_NOT_STICKY;}
+                if(r.queued!=null)beginQueued(r.api,r.location,r.queued,true);
+                else begin(r.api,r.job.getJSONObject("plan"),r.job.getString("book"),r.job.getString("label"),r.location,r.job.optBoolean("automatic"),false,true);
+                DownloadRecovery.handled(this);return START_NOT_STICKY;
+            }
             PhoneApi api=new PhoneApi(this,intent.getStringExtra("base"),intent.getStringExtra("key"),false);
             String location=intent.getStringExtra("location");
             if(location==null||!location.equals(api.cache.selectedLocation()))throw new Exception("Invalid download storage");
@@ -42,43 +51,49 @@ public final class PhoneDownloadService extends Service {
                 DownloadQueueStore queue=new DownloadQueueStore(this,api.cacheHost,location);
                 if(!queue.resume())throw new Exception("Could not save queue");
                 DownloadQueue.Item first=queue.next();if(first==null){stopSelf();return START_NOT_STICKY;}
-                beginQueued(api,location,first);
+                beginQueued(api,location,first,false);
             }else{
                 JSONObject plan=new JSONObject(intent.getStringExtra("plan"));
-                begin(api,plan,intent.getStringExtra("book"),intent.getStringExtra("label"),location,intent.getBooleanExtra("automatic",false));
+                begin(api,plan,intent.getStringExtra("book"),intent.getStringExtra("label"),location,intent.getBooleanExtra("automatic",false),false,false);
             }
-        }catch(Exception e){publish(false,"Download could not start",0,0);stopSelf();}
+        }catch(Exception e){DownloadRecovery.clear(this);if(recovering)DownloadRecovery.handled(this);publish(false,"Download could not start",0,0);stopSelf();}
         return START_NOT_STICKY;
     }
-    private void beginQueued(PhoneApi api,String location,DownloadQueue.Item item)throws Exception{
+    private void beginQueued(PhoneApi api,String location,DownloadQueue.Item item,boolean recovering)throws Exception{
         JSONObject placeholder=PhoneApi.data("documentId",item.doc,"start",0,"end",1,"count",1,"renderScope","");
-        begin(api,placeholder,item.title,item.title,location,true);
+        begin(api,placeholder,item.title,item.title,location,true,true,recovering);
     }
-    private void begin(PhoneApi api,JSONObject plan,String book,String label,String location,boolean automatic)throws Exception{
+    private void begin(PhoneApi api,JSONObject plan,String book,String label,String location,boolean automatic,boolean queued,boolean recovering)throws Exception{
         if(destroyed||!location.equals(api.cache.selectedLocation()))throw new Exception("Storage destination changed.");
         final String id=plan.getString("documentId"),scope=plan.getString("renderScope");
         if(!StoredAudio.validScope(id)||!automatic&&!StoredAudio.validScope(scope)||book==null)throw new Exception("Invalid download selection");
         range=new DownloadRange(plan.getInt("start"),plan.getInt("end"),plan.getInt("count"));
         title=label==null?book:label;jobBook=book;jobDoc=id;jobHost=api.cacheHost;jobLocation=location;jobScope=scope;
         jobWhole=automatic||range.start==0&&range.end==plan.getInt("count");
-        cancelled=false;snapshot=new Snapshot(true,title,"Preparing download...",0,automatic?0:range.total(),jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole);
+        if(!DownloadRecovery.remember(this,api,location,book,title,plan,automatic,queued))throw new Exception("Could not save download recovery state.");
+        cancelled=false;snapshot=new Snapshot(true,title,recovering?"Resuming download...":"Preparing download...",0,automatic?0:range.total(),jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole);
         startForeground(NOTICE,notification(snapshot));
         if(wake==null||!wake.isHeld()){
             PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);wake=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OpenReaderRemote:OfflineDownload");wake.setReferenceCounted(false);wake.acquire(12L*60*60*1000);
         }
-        worker.submit(()->runDownload(api,plan,id,scope,book,location,automatic));
+        worker.submit(()->runDownload(api,plan,id,scope,book,location,automatic,queued,recovering));
     }
-    private void runDownload(PhoneApi api,JSONObject plan,String id,String scope,String book,String location,boolean automatic){
+    private void runDownload(PhoneApi api,JSONObject plan,String id,String scope,String book,String location,boolean automatic,boolean queued,boolean recovering){
         int done=0;String token="",result="Download paused";long lastUpdate=0;boolean background=false;
         try{
             // A saved request must still match the same plan/render after a restart.
-            JSONObject fresh=api.post("/v1/phone/download-plan",PhoneApi.data("documentId",id,"start",automatic?JSONObject.NULL:range.start,"end",automatic?JSONObject.NULL:range.end));
+            JSONObject fresh=readPlan(api,id,automatic,recovering);
             if(!automatic&&(!scope.equals(fresh.optString("renderScope"))||fresh.optInt("count")!=plan.getInt("count")||fresh.optInt("start")!=range.start||fresh.optInt("end")!=range.end))throw new Exception("Book or voice changed. Choose the download again.");
             scope=fresh.getString("renderScope");jobScope=scope;if(!StoredAudio.validScope(scope))throw new Exception("Invalid download identity.");
             range=new DownloadRange(fresh.getInt("start"),fresh.getInt("end"),fresh.getInt("count"));
             background=range.start==0&&range.end==fresh.getInt("count");jobWhole=background;publish(true,"Preparing download...",0,range.total());
             JSONObject savedRequest=PhoneApi.data("host",api.cacheHost,"location",location,"book",book,"label",title,"plan",fresh);
             getSharedPreferences(PREFS,MODE_PRIVATE).edit().putString("last",savedRequest.toString()).apply();
+            // After the canonical plan is known, keep the exact rendered voice
+            // and range for a standalone job. Main-thread ordering prevents
+            // a worker from rewriting recovery state after a manual Pause.
+            final JSONObject canonical=fresh;
+            main.post(()->{if(!cancelled&&!destroyed&&snapshot.running&&jobDoc.equals(id)&&jobLocation.equals(location))DownloadRecovery.remember(this,api,location,book,title,canonical,false,queued);});
             if(api.cache.complete(api.cacheHost,id,scope,range.start,range.end)){
                 done=range.total();result="Download complete";getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove("last").apply();return;
             }
@@ -130,11 +145,22 @@ public final class PhoneDownloadService extends Service {
         if(success&&whole&&!queue.remove(id)){queue.pause();result="Download complete; could not update the queue";}
         else if(DownloadQueue.shouldAdvance(success,cancelled,queue.paused())&&location.equals(api.cache.selectedLocation())){
             DownloadQueue.Item next=queue.next();
-            if(next!=null)try{beginQueued(api,location,next);return;}
+            if(next!=null)try{beginQueued(api,location,next,false);return;}
             catch(Exception e){result="Queue paused; could not start next book";}
         }
         if(!success||cancelled||!queue.items().isEmpty())queue.pause();
-        publish(false,result,completed,total);stopForeground(false);stopSelf();
+        DownloadRecovery.clear(this);publish(false,result,completed,total);stopForeground(false);stopSelf();
+    }
+    private JSONObject readPlan(PhoneApi api,String id,boolean automatic,boolean recovering)throws Exception{
+        int tries=recovering?8:1;
+        for(int i=0;i<tries;i++){
+            if(cancelled||destroyed)throw new Exception("Download paused");
+            try{return api.post("/v1/phone/download-plan",PhoneApi.data("documentId",id,"start",automatic?JSONObject.NULL:range.start,"end",automatic?JSONObject.NULL:range.end));}
+            catch(PhoneApi.HttpError e){if(i+1==tries||(e.status!=423&&e.status!=429&&e.status!=503))throw e;}
+            catch(java.io.IOException e){if(i+1==tries)throw e;}
+            publish(true,"Waiting for PC connection after update",0,range.total());Thread.sleep(5000);
+        }
+        throw new Exception("Could not reconnect; saved sentences retained");
     }
     private String waitForBackground(PhoneApi api,String id,String scope,int done)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+300000;

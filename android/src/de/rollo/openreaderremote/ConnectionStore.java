@@ -11,9 +11,9 @@ import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 
 final class ConnectionStore {
-    private final Activity host;
+    private final Context host;
     String base="",pairKey="";
-    ConnectionStore(Activity host){this.host=host;load();}
+    ConnectionStore(Context host){this.host=host;load();}
     static boolean validBase(String value){try{URI u=new URI(value);return "https".equals(u.getScheme())&&u.getHost()!=null&&u.getHost().toLowerCase(java.util.Locale.ROOT).endsWith(".ts.net")&&u.getUserInfo()==null&&u.getQuery()==null&&u.getFragment()==null&&(u.getPath()==null||u.getPath().isEmpty()||u.getPath().equals("/"))&&(u.getPort()==-1||u.getPort()==443);}catch(Exception e){return false;}}
     private SecretKey secret() throws Exception {KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);java.security.Key k=ks.getKey("openreader.pair",null);if(k!=null)return (SecretKey)k;KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");gen.init(new KeyGenParameterSpec.Builder("openreader.pair",KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());return gen.generateKey();}
     void load(){try{android.content.SharedPreferences prefs=host.getSharedPreferences("connection",Context.MODE_PRIVATE);String b=prefs.getString("base",""),s=prefs.getString("cipher",""),i=prefs.getString("iv","");if(!validBase(b)||s.isEmpty()||i.isEmpty())return;Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,secret(),new GCMParameterSpec(128,android.util.Base64.decode(i,android.util.Base64.NO_WRAP)));pairKey=new String(c.doFinal(android.util.Base64.decode(s,android.util.Base64.NO_WRAP)),StandardCharsets.UTF_8);base=b;}catch(Exception e){base="";pairKey="";}}
