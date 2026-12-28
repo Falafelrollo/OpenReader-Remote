@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.56 (development preview)
+- New adaptive book-and-audio launcher icon with a teal background, high-contrast waveform and Android themed-icon support. Fits the launcher's chosen icon shape; no bridge update required.
+
 ## 2.55 (development preview)
 - Library supports paginated PC books and search, separate phone reading and verified download progress, and explicit storage management per saved book or voice version. Older saved renders stay until explicitly removed. Hold a book or use its stored icon to manage space; removal preserves reading progress, bookmarks and PC originals.
 - Rename and delete local phone bookmarks with confirmation; desktop bookmarks remain read-only and offline uses phone bookmarks only.
