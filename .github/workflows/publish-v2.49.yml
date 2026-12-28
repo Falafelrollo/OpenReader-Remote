@@ -1,0 +1,21 @@
+name: Publish signed Android v2.49
+on:
+  push:
+    branches:
+      - release/v2.49
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/906eba459820ddf8edef8ad215400cacd40bef19" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'd38c3bd2b17b1902b4dcc9b1018fefbbf050704054ca612bcda9c6b7e15a9b6f  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==53 and m["versionName"]=="2.49" and m["commit"]=="67282e119173838fa3941180381091c7a109bee9" and m["sha256"]=="d38c3bd2b17b1902b4dcc9b1018fefbbf050704054ca612bcda9c6b7e15a9b6f" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.49 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "67282e119173838fa3941180381091c7a109bee9" --title "OpenReader Remote v2.49 (development preview)" --notes "Persistent multi-book download queue in Library with sequential rendering and saving, per-book queue positions, pause/resume and removal. Queue pauses on failures or storage limits; saved audio is retained. No PC bridge update required; bridge 2.47 remains current." --latest
