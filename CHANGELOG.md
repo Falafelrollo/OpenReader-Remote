@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.62 (development preview)
+- Offline mode is a direct themed ON/OFF switch in Options, instead of a nested menu. Switch while listening: the current decoder, buffered audio, speed, word timing and reading position stay intact. Returning online reuses saved audio and connects to the PC at the first missing sentence. Active downloads still require pausing the transfer, but playback does not have to pause. No bridge update required.
+
 ## 2.61 (development preview)
 - When the PC connection is unavailable, Library opens the saved books instead of showing an HTTPS error. Phone playback falls back to saved audio automatically, including after a lost heartbeat, and tries the PC again at the first unsaved sentence. Explicit Offline mode still never connects to the PC. Your queued downloads and listening mode are not changed by temporary fallback.
 - Offline mode has explicit ON/OFF wording and a visible switch in Options. Old online requests cannot display stale errors after a mode change; offline Library work does not wait behind those requests. Missing saved information has a local-storage explanation, and switching modes can pause playback without losing its position. No bridge update required.

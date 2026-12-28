@@ -8,7 +8,7 @@ import javax.net.ssl.SSLException;
 /** Mode is explicit, never inferred from whether the HTTPS connection works. */
 final class OfflineModePolicy {
     static String label(boolean offline){return offline?"Offline mode: ON":"Offline mode: OFF";}
-    static String message(boolean offline){return offline?"Offline mode ON - saved audio only":"Offline mode OFF - PC connection required";}
+    static String message(boolean offline){return offline?"Offline mode ON - saved audio only":"Offline mode OFF - PC used when needed";}
     static boolean current(long request,long latest,boolean sameApi,boolean requestedOffline,boolean actualOffline){
         return request==latest&&sameApi&&requestedOffline==actualOffline;
     }

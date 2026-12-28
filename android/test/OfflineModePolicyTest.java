@@ -8,7 +8,7 @@ public final class OfflineModePolicyTest {
         check(OfflineModePolicy.label(true).endsWith("ON"));
         check(OfflineModePolicy.label(false).endsWith("OFF"));
         check(OfflineModePolicy.message(true).contains("saved audio only"));
-        check(OfflineModePolicy.message(false).contains("PC connection required"));
+        check(OfflineModePolicy.message(false).contains("PC used when needed"));
         check(OfflineModePolicy.current(2,2,true,true,true));
         check(OfflineModePolicy.current(2,2,true,false,false));
         check(!OfflineModePolicy.current(1,2,true,false,true));

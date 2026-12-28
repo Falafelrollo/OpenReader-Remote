@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor(),libraryLoader=Executors.newSingleThreadExecutor();private LibraryPanel libraryPanel;
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
-    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved;private Toast errorToast;private Button offlineButton;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
+    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved;private Toast errorToast;private Switch offlineButton;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
     private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
     private PreviewSentenceView previewText;private PlayerIconButton playerMore;
@@ -103,8 +103,16 @@ public class PhonePlayerActivity extends Activity {
         });add(settingsRoot,boost,48,2);add(settingsRoot,text("Default +12 dB. Adjust from 0 to +18 dB; lower if too loud or distorted.",13,MUTED,false),-2,16);
         skipButton=button("Auto-skip rules",false);add(settingsRoot,skipButton,50,16);skipButton.setOnClickListener(v->manageSkipRules());refreshSkipRules();
         add(settingsRoot,text("SAVED AUDIO",12,ACCENT,true),-2,8);
-        Button savedAudio=button("Saved audio & offline mode",false);add(settingsRoot,savedAudio,50,8);savedAudio.setOnClickListener(v->showSavedAudio());
-        offlineButton=button(OfflineModePolicy.label(PhoneCache.get(this).offline()),false);add(settingsRoot,offlineButton,48,8);offlineButton.setOnClickListener(v->switchOffline(PhoneCache.get(this)));
+        offlineButton=new Switch(this);offlineButton.setText(OfflineModePolicy.label(PhoneCache.get(this).offline()));
+        offlineButton.setTextColor(FG);offlineButton.setTextSize(15);offlineButton.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        offlineButton.setPadding(dp(16),0,dp(16),0);offlineButton.setGravity(Gravity.CENTER_VERTICAL);
+        offlineButton.setBackground(appearance.box(this,PANEL,14));
+        int[][] switchStates={{android.R.attr.state_checked},{}};
+        offlineButton.setThumbTintList(new android.content.res.ColorStateList(switchStates,new int[]{ACCENT,MUTED}));
+        offlineButton.setTrackTintList(new android.content.res.ColorStateList(switchStates,new int[]{INSET_CONTROL,BG}));
+        offlineButton.setChecked(PhoneCache.get(this).offline());add(settingsRoot,offlineButton,54,8);
+        offlineButton.setOnClickListener(v->{PhoneCache storage=PhoneCache.get(this);offlineButton.setChecked(storage.offline());switchOffline(storage);});
+        Button savedAudio=button("Saved audio & storage",false);add(settingsRoot,savedAudio,50,8);savedAudio.setOnClickListener(v->showSavedAudio());
         downloadButton=button("Download chapters or book",false);add(settingsRoot,downloadButton,50,16);downloadButton.setOnClickListener(v->showDownloadOptions());
         add(settingsRoot,text("BACKGROUND PLAYBACK",12,ACCENT,true),-2,8);
         batteryStatus=text("",13,MUTED,false);add(settingsRoot,batteryStatus,-2,8);
@@ -212,14 +220,13 @@ public class PhonePlayerActivity extends Activity {
         worker.submit(()->{long bytes=storage.usage();runOnUiThread(()->{
             if(isDestroyed()||isFinishing())return;
             String summary=String.format(Locale.US,"%s: %.1f MB saved / %d MB limit",storage.locationLabel(),bytes/(double)PhoneCache.MB,storage.limit());
-            String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off",storage.offline()?"Offline mode: On":"Offline mode: Off","Storage location","Storage limit",storage.autoWhole()?"Auto-download whole book: On":"Auto-download whole book: Off","Clear saved audio"};
+            String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off","Storage location","Storage limit",storage.autoWhole()?"Auto-download whole book: On":"Auto-download whole book: Off","Clear saved audio"};
             new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.47+ supports rendering and downloading the whole book while listening.")
             .setPositiveButton("Manage",(d,w)->new PopupLists.Builder(this,appearance).setTitle("Manage saved audio").setItems(options,(dialog,i)->{
                 if(i==0){storage.enabled(!storage.enabled());showSavedAudio();}
-                else if(i==1){switchOffline(storage);}
-                else if(i==2){showStorageLocations();}
-                else if(i==3){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB","8 GB","16 GB","32 GB","64 GB","128 GB"};int[] values={256,512,1024,2048,4096,8192,16384,32768,65536,131072};new PopupLists.Builder(this,appearance).current(java.util.Arrays.binarySearch(values,storage.limit())).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
-                else if(i==4){
+                else if(i==1){showStorageLocations();}
+                else if(i==2){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB","8 GB","16 GB","32 GB","64 GB","128 GB"};int[] values={256,512,1024,2048,4096,8192,16384,32768,65536,131072};new PopupLists.Builder(this,appearance).current(java.util.Arrays.binarySearch(values,storage.limit())).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
+                else if(i==3){
                     if(storage.autoWhole()){storage.autoWhole(false);lastAutomaticBook="";showSavedAudio();}
                     else new AlertDialog.Builder(this).setTitle("Automatically save whole books?").setMessage("When you start listening online, the PC will render the entire selected book as fast as OpenReader allows and the phone will save completed chapters. This may use substantial storage, PC resources and mobile data, so use Wi-Fi and set a suitable storage limit. Only one phone download runs at a time. Pausing the download keeps the PC render running.").setNegativeButton("Cancel",null).setPositiveButton("Enable",(q,k)->{storage.autoWhole(true);lastAutomaticBook="";if(same()&&PhonePlaybackService.snapshot.active)maybeAutoDownload();showSavedAudio();}).show();
                 }
@@ -228,13 +235,11 @@ public class PhonePlayerActivity extends Activity {
         });});
     }
     private void switchOffline(PhoneCache storage){
-        if(changingVoice){Toast.makeText(this,"Finish the voice change before switching modes.",Toast.LENGTH_LONG).show();return;}
-        if(PhonePlaybackService.snapshot.active){new AlertDialog.Builder(this).setTitle("Pause playback and switch mode?").setMessage("Your current sentence and saved audio will be kept.").setNegativeButton("Cancel",null).setPositiveButton("Pause and switch",(d,w)->{if(PhonePlaybackService.stopForMode())switchOffline(storage);}).show();return;}
+        if(changingVoice||!PhonePlaybackService.canSwitchMode()){Toast.makeText(this,"Finish the voice change before switching modes.",Toast.LENGTH_LONG).show();return;}
         if(!storage.offline()&&PhoneDownloadService.snapshot.running){
             new AlertDialog.Builder(this).setTitle("Pause downloads and go offline?")
-                .setMessage("Finish stopping the phone transfer before enabling offline mode. Your saved audio and queue stay intact; the PC may keep rendering. Resume the queue manually when online again.")
+                .setMessage("Only the download transfer needs to pause. Playback continues with available saved audio. Your saved audio and queue stay intact; resume the queue manually when online again.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Pause and switch",(d,w)->{
-                    if(PhonePlaybackService.snapshot.active)return;
                     startService(new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL));
                     AlertDialog waiting=new AlertDialog.Builder(this).setTitle("Pausing downloads").setMessage("Waiting for the current transfer to close...").setNegativeButton("Cancel switch",null).create();
                     waiting.show();waitOffline(storage,waiting,SystemClock.elapsedRealtime()+150000);
@@ -245,7 +250,7 @@ public class PhonePlayerActivity extends Activity {
     private void waitOffline(PhoneCache storage,AlertDialog waiting,long deadline){
         if(isDestroyed()||isFinishing()||!waiting.isShowing())return;
         if(!PhoneDownloadService.snapshot.running){
-            waiting.dismiss();if(!storage.offline()&&!PhonePlaybackService.snapshot.active)applyOffline(storage,true);return;
+            waiting.dismiss();if(!storage.offline())applyOffline(storage,true);return;
         }
         if(SystemClock.elapsedRealtime()>=deadline){
             waiting.dismiss();Toast.makeText(this,"Download is still stopping. Offline mode has not changed.",Toast.LENGTH_LONG).show();return;
@@ -253,14 +258,22 @@ public class PhonePlayerActivity extends Activity {
         h.postDelayed(()->waitOffline(storage,waiting,deadline),300);
     }
     private void applyOffline(PhoneCache storage,boolean value){
-        if(PhonePlaybackService.snapshot.active||value&&PhoneDownloadService.snapshot.running)return;
-        if(!PhonePlaybackService.stopForMode())return;
+        if(changingVoice||!PhonePlaybackService.canSwitchMode()||value&&PhoneDownloadService.snapshot.running)return;
+        boolean previousMode=storage.offline();if(previousMode==value)return;
         if(!storage.offline(value)){new AlertDialog.Builder(this).setTitle("Mode not changed").setMessage("Could not save your listening mode. Please try again.").setPositiveButton("OK",null).show();return;}
+        if(!PhonePlaybackService.switchMode(value)){
+            storage.offline(previousMode);render();Toast.makeText(this,"Could not switch listening mode. Try again.",Toast.LENGTH_LONG).show();return;
+        }
         ++taskGeneration;busy=false;if(errorToast!=null)errorToast.cancel();
         if(libraryPanel!=null)libraryPanel.close();
-        loadApi();preview.reset(doc,count);selectedReady=false;
+        loadApi();preview.reset(doc,count);preparedFromSaved=false;
         refreshConnectionStatus();
-        if(api!=null&&!doc.isEmpty())prepare(doc,name);else render();
+        // Keep the live or paused service snapshot; don't reprepare or seek the
+        // book just because its transport changed. A different selection can be
+        // prepared independently without touching the service.
+        if(same())render();
+        else if(api!=null&&!doc.isEmpty()){selectedReady=false;prepare(doc,name);}else render();
+        if(offlineButton!=null){offlineButton.setChecked(storage.offline());offlineButton.setText(OfflineModePolicy.label(storage.offline()));}
         errorToast=Toast.makeText(this,OfflineModePolicy.message(storage.offline()),Toast.LENGTH_LONG);errorToast.show();
     }
     private void showStorageLocations(){
@@ -337,7 +350,7 @@ public class PhonePlayerActivity extends Activity {
         });});
     }
     private void loadApi(){
-        base=connection.base;key=connection.pairKey;try{api=new PhoneApi(this,base,key,PhoneCache.get(this).offline());}catch(Exception e){api=null;}
+        if(api!=null)api.retire();base=connection.base;key=connection.pairKey;try{api=new PhoneApi(this,base,key,PhoneCache.get(this).offline());}catch(Exception e){api=null;}
     }
     private void refreshConnectionStatus(){
         final PhoneApi a=api;long now=SystemClock.elapsedRealtime();
@@ -633,7 +646,7 @@ public class PhonePlayerActivity extends Activity {
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;boolean same=same(),active=same&&s.active;
         if(same&&!busy){ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;bookFinished=s.finished;if(!s.scope.isEmpty())renderScope=s.scope;if(!s.voice.isEmpty())voice=s.voice;status.setText(s.status);}
         else if(!busy)status.setText(api==null?"Connect your PC in Options":selectedReady?(bookFinished?"Finished":api.offline?"Ready to listen offline":preparedFromSaved?"Ready to play saved audio":"Ready to listen"):(api.offline?"Choose a saved book":"Choose a book"));
-        if(offlineButton!=null)offlineButton.setText(OfflineModePolicy.label(PhoneCache.get(this).offline()));
+        if(offlineButton!=null){boolean mode=PhoneCache.get(this).offline();offlineButton.setChecked(mode);offlineButton.setText(OfflineModePolicy.label(mode));}
         if(api!=null&&api.offline&&!status.getText().toString().startsWith("Offline mode ON"))status.setText("Offline mode ON  \u00b7  "+status.getText());
         PlayerScreenModel.BookTitle book=PlayerScreenModel.title(name);
         title.setText(book.title);subtitle.setText(book.subtitle+(voice.isEmpty()?"":(book.subtitle.isEmpty()?"":"  \u00b7  ")+voice));subtitle.setVisibility(subtitle.getText().length()==0?View.GONE:View.VISIBLE);
