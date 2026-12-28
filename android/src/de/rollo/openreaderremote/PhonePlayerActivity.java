@@ -213,11 +213,11 @@ public class PhonePlayerActivity extends Activity {
             String summary=String.format(Locale.US,"%s: %.1f MB saved / %d MB limit",storage.locationLabel(),bytes/(double)PhoneCache.MB,storage.limit());
             String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off",storage.offline()?"Offline mode: On":"Offline mode: Off","Storage location","Storage limit",storage.autoWhole()?"Auto-download whole book: On":"Auto-download whole book: Off","Clear saved audio"};
             new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.47+ supports rendering and downloading the whole book while listening.")
-            .setPositiveButton("Manage",(d,w)->new AlertDialog.Builder(this).setTitle("Manage saved audio").setItems(options,(dialog,i)->{
+            .setPositiveButton("Manage",(d,w)->new PopupLists.Builder(this,appearance).setTitle("Manage saved audio").setItems(options,(dialog,i)->{
                 if(i==0){storage.enabled(!storage.enabled());showSavedAudio();}
                 else if(i==1){switchOffline(storage);}
                 else if(i==2){showStorageLocations();}
-                else if(i==3){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB","8 GB","16 GB","32 GB","64 GB","128 GB"};int[] values={256,512,1024,2048,4096,8192,16384,32768,65536,131072};new AlertDialog.Builder(this).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
+                else if(i==3){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB","8 GB","16 GB","32 GB","64 GB","128 GB"};int[] values={256,512,1024,2048,4096,8192,16384,32768,65536,131072};new PopupLists.Builder(this,appearance).current(java.util.Arrays.binarySearch(values,storage.limit())).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
                 else if(i==4){
                     if(storage.autoWhole()){storage.autoWhole(false);lastAutomaticBook="";showSavedAudio();}
                     else new AlertDialog.Builder(this).setTitle("Automatically save whole books?").setMessage("When you start listening online, the PC will render the entire selected book as fast as OpenReader allows and the phone will save completed chapters. This may use substantial storage, PC resources and mobile data, so use Wi-Fi and set a suitable storage limit. Only one phone download runs at a time. Pausing the download keeps the PC render running.").setNegativeButton("Cancel",null).setPositiveButton("Enable",(q,k)->{storage.autoWhole(true);lastAutomaticBook="";if(same()&&PhonePlaybackService.snapshot.active)maybeAutoDownload();showSavedAudio();}).show();
@@ -261,7 +261,7 @@ public class PhonePlayerActivity extends Activity {
         if(PhonePlaybackService.snapshot.active||PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause playback and downloads before switching storage.",Toast.LENGTH_LONG).show();return;}
         PhoneCache storage=PhoneCache.get(this);ArrayList<PhoneCache.Location> locations=storage.locations();String[] labels=new String[locations.size()];int selected=0;
         for(int i=0;i<locations.size();i++){PhoneCache.Location l=locations.get(i);labels[i]=l.label+" ("+String.format(Locale.US,"%.1f GB free",l.root.getParentFile().getUsableSpace()/(1024.0*PhoneCache.MB))+")";if(l.id.equals(storage.selectedLocation()))selected=i;}
-        new AlertDialog.Builder(this).setTitle("Storage location").setSingleChoiceItems(labels,selected,(d,i)->{
+        new PopupLists.Builder(this,appearance).setTitle("Storage location").setSingleChoiceItems(labels,selected,(d,i)->{
             PhoneCache.Location chosen=locations.get(i);if(chosen.id.equals(storage.selectedLocation())){d.dismiss();return;}
             d.dismiss();new AlertDialog.Builder(this).setTitle("Use "+chosen.label+"?").setMessage("New audio will be saved here. Existing audio stays in its original location. Switch back to access it. App-specific files are removed if the app is uninstalled.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Use location",(q,w)->{
@@ -290,7 +290,7 @@ public class PhonePlayerActivity extends Activity {
         ArrayList<String> options=new ArrayList<>();
         if(selectedReady){options.add("Download current chapter");options.add("Choose chapter to download");options.add("Download whole book");}
         if(last!=null)options.add("Resume last download");
-        new AlertDialog.Builder(this).setTitle("Download for offline listening").setItems(options.toArray(new String[0]),(d,i)->{
+        new PopupLists.Builder(this,appearance).setTitle("Download for offline listening").setItems(options.toArray(new String[0]),(d,i)->{
             String option=options.get(i);
             if(option.equals("Resume last download")){try{JSONObject plan=last.getJSONObject("plan");confirmDownload(last.getString("book"),last.getString("label"),plan);}catch(Exception e){error(e);}return;}
             final String id=doc,book=name;final int total=count,current=currentOrdinal();
@@ -382,7 +382,7 @@ public class PhonePlayerActivity extends Activity {
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
         if(!s.doc.isEmpty()&&!changingVoice){if(s.interrupted){labels.add("Stay paused");actions.add(()->send(PhonePlaybackService.PAUSE));}labels.add("Stop phone playback");actions.add(()->send(PhonePlaybackService.STOP));}
         if(labels.isEmpty()){Toast.makeText(this,"Choose a book first",Toast.LENGTH_SHORT).show();return;}
-        new AlertDialog.Builder(this).setTitle("Playback actions").setItems(labels.toArray(new String[0]),(d,i)->actions.get(i).run()).setNegativeButton("Cancel",null).show();
+        new PopupLists.Builder(this,appearance).setTitle("Playback actions").setItems(labels.toArray(new String[0]),(d,i)->actions.get(i).run()).setNegativeButton("Cancel",null).show();
     }
     private void openBridgeUpdates(){
         if(api==null){Toast.makeText(this,"Set your PC connection first",Toast.LENGTH_SHORT).show();return;}if(api.offline){Toast.makeText(this,"Switch online to update the PC bridge.",Toast.LENGTH_SHORT).show();return;}
@@ -418,7 +418,7 @@ public class PhonePlayerActivity extends Activity {
             }
             if(ids.isEmpty()){Toast.makeText(this,"No local voices returned",Toast.LENGTH_SHORT).show();return;}
             final Object override=j.isNull("override")?JSONObject.NULL:j.opt("override");
-            new AlertDialog.Builder(this).setTitle("Voice for this book")
+            new PopupLists.Builder(this,appearance).current(ids.indexOf(current)).setTitle("Voice for this book")
                 .setItems(labels.toArray(new String[0]),(d,n)->{
                     String choice=ids.get(n);if(choice.equals(current))return;
                     if(api!=a||!doc.equals(id)||busy)return;
@@ -565,11 +565,11 @@ public class PhonePlayerActivity extends Activity {
     private void manageSkipRules(){
         ArrayList<SkipRuleStore.Rule> rules=skipStore.read();String[] labels=new String[rules.size()];
         for(int i=0;i<labels.length;i++)labels[i]=rules.get(i).prefix+(rules.get(i).enabled?" (on)":" (off)");
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(skipStore.enabled()?"Auto-skip rules":"Auto-skip rules (paused)");
+        AlertDialog.Builder builder=new PopupLists.Builder(this,appearance).setTitle(skipStore.enabled()?"Auto-skip rules":"Auto-skip rules (paused)");
         if(labels.length==0)builder.setMessage("Long-press a sentence in Read along to create a rule, or add a prefix, #number or #separator here.");
         else builder.setItems(labels,(d,i)->{
             SkipRuleStore.Rule rule=rules.get(i);
-            new AlertDialog.Builder(this).setTitle(rule.prefix).setItems(new String[]{rule.enabled?"Disable rule":"Enable rule","Delete rule"},(which,j)->{
+            new PopupLists.Builder(this,appearance).setTitle(rule.prefix).setItems(new String[]{rule.enabled?"Disable rule":"Enable rule","Delete rule"},(which,j)->{
                 try{skipStore.change(rule.prefix,j==1?null:!rule.enabled);refreshSkipRules();manageSkipRules();}catch(Exception e){error(e);}
             }).setNegativeButton("Cancel",(d2,w)->manageSkipRules()).show();
         });
@@ -757,9 +757,7 @@ public class PhonePlayerActivity extends Activity {
                     // Separate each book from the dialog surface, as in the Library preview.
                     // Keep the full label and grow for long titles; the download target stays independent.
                     LinearLayout row=new LinearLayout(PhonePlayerActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setOrientation(0);row.setPadding(dp(12),dp(3),dp(6),dp(3));row.setMinimumHeight(dp(62));
-                    GradientDrawable card=appearance.box(PhonePlayerActivity.this,current?ACCENT:BG,10);
-                    if(!current)card.setStroke(dp(1),AppearancePalette.mix(BG,appearance.palette.border,55));
-                    row.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(appearance.ripple(current)),card,null));
+                    row.setBackground(PopupLists.card(PhonePlayerActivity.this,appearance,current,0,0));
                     LinearLayout nameColumn=new LinearLayout(PhonePlayerActivity.this);nameColumn.setOrientation(1);nameColumn.setPadding(0,dp(6),dp(8),dp(6));
                     TextView nameView=text(labels[i],16,fore,current);nameView.setGravity(Gravity.CENTER_VERTICAL);
                     nameView.setContentDescription((current?"Current book: ":"")+labels[i]);nameColumn.addView(nameView);
@@ -793,9 +791,7 @@ public class PhonePlayerActivity extends Activity {
             int nextPart=bookFinished?PlayerScreenModel.nextPart(name,labels):-1;
             if(nextPart>=0){Button suggestion=button("Next part: "+labels[nextPart],true);suggestion.setSingleLine(true);suggestion.setEllipsize(android.text.TextUtils.TruncateAt.END);add(panel,suggestion,48,6);suggestion.setOnClickListener(v->select(nextPart));}
             list=new ListView(PhonePlayerActivity.this);list.setAdapter(adapter);
-            list.setBackgroundColor(Color.TRANSPARENT);list.setCacheColorHint(Color.TRANSPARENT);
-            list.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-            list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));list.setDividerHeight(dp(6));
+            PopupLists.configure(list);
             int height=Math.max(100,Math.min(420,getResources().getConfiguration().screenHeightDp-220-(more&&!source.offline?46:0)-(nextPart>=0?54:0)));add(panel,list,height,0);
             list.setOnItemClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())select(visibleBooks.get(i));});
             list.setOnItemLongClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())showStorage(visibleBooks.get(i));return true;});
@@ -833,7 +829,7 @@ public class PhonePlayerActivity extends Activity {
                     String[] entries=new String[renders.size()+(renders.size()>1?1:0)];long totalBytes=0;
                     for(int k=0;k<renders.size();k++){PhoneCache.RenderStorage r=renders.get(k);totalBytes+=r.bytes;entries[k]=(r.voice.isEmpty()?"Older render (voice unknown)":r.voice)+(r.current?"  |  Current":"")+"  |  "+String.format(Locale.US,"%.1f MB",r.bytes/(double)PhoneCache.MB);}
                     if(entries.length>renders.size())entries[renders.size()]="Remove all saved versions  |  "+String.format(Locale.US,"%.1f MB",totalBytes/(double)PhoneCache.MB);
-                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Saved audio: "+title).setItems(entries,(d,k)->{
+                    new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle("Saved audio: "+title).setItems(entries,(d,k)->{
                         if(storageBlocked(id)){Toast.makeText(PhonePlayerActivity.this,"Stop this book's playback and remove it from any active queue before deleting saved audio.",Toast.LENGTH_LONG).show();return;}
                         final boolean all=k>=renders.size();final ArrayList<PhoneCache.RenderStorage> remove=new ArrayList<>();
                         if(all)remove.addAll(renders);else remove.add(renders.get(k));
@@ -910,8 +906,12 @@ public class PhonePlayerActivity extends Activity {
             }
             if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No additional books to queue.",Toast.LENGTH_LONG).show();return;}
             ArrayList<Integer> choices=new ArrayList<>();
-            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Select books to download")
-                .setMultiChoiceItems(names.toArray(new String[0]),new boolean[names.size()],(d,i,checked)->{if(checked)choices.add(i);else choices.remove(Integer.valueOf(i));})
+            ListView selectList=PopupLists.multiChoice(PhonePlayerActivity.this,appearance,names.toArray(new String[0]),new boolean[names.size()]);
+            LinearLayout selectPanel=new LinearLayout(PhonePlayerActivity.this);selectPanel.setOrientation(1);
+            int height=Math.max(100,Math.min(420,getResources().getConfiguration().screenHeightDp-180));
+            selectPanel.addView(selectList,new LinearLayout.LayoutParams(-1,dp(height)));
+            selectList.setOnItemClickListener((parent,view,i,id)->{if(selectList.isItemChecked(i)){if(!choices.contains(i))choices.add(i);}else choices.remove(Integer.valueOf(i));});
+            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Select books to download").setView(selectPanel)
                 .setNegativeButton("Cancel",null).setPositiveButton("Add to queue",(d,w)->{
                     if(choices.isEmpty())return;ArrayList<DownloadQueue.Item> chosen=new ArrayList<>();
                     for(int i:choices){int index=available.get(i);chosen.add(new DownloadQueue.Item(ids[index],labels[index]));}
@@ -933,7 +933,7 @@ public class PhonePlayerActivity extends Activity {
                 labels.add((i+1)+". "+item.title+(active?" (downloading)":""));
             }
             labels.add("Clear queued books");
-            AlertDialog d=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(activeHere(job)?"Download queue":"Download queue (paused)")
+            AlertDialog d=new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle(activeHere(job)?"Download queue":"Download queue (paused)")
                 .setItems(labels.toArray(new String[0]),(dialog,i)->{
                     if(i<items.size()){DownloadQueue.Item item=items.get(i);showQueuedBook(item.doc,item.title);}
                     else new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Clear queued books?").setMessage("Keep the active download and all saved audio. Remove the other books from this queue.")
@@ -1055,7 +1055,7 @@ public class PhonePlayerActivity extends Activity {
     }
     private void phoneBookmarkActions(String id,BookmarkEntry entry,Runnable changed){
         if(entry==null||!entry.local||entry.row==null)return;
-        new AlertDialog.Builder(this).setTitle(entry.label()).setItems(new String[]{"Rename phone bookmark","Delete phone bookmark"},(d,i)->{
+        new PopupLists.Builder(this,appearance).setTitle(entry.label()).setItems(new String[]{"Rename phone bookmark","Delete phone bookmark"},(d,i)->{
             if(i==0)renamePhoneBookmark(id,entry,changed);else if(i==1)deletePhoneBookmark(id,entry,changed);
         }).setNegativeButton("Cancel",null).show();
     }
@@ -1068,7 +1068,7 @@ public class PhonePlayerActivity extends Activity {
         for(int i=0;i<labels.length;i++){
             BookmarkEntry entry=entries.get(i);labels[i]=entry.label()+(entry.ordinal()>=0?"  \u00b7  Sentence "+(entry.ordinal()+1):"");
         }
-        new AlertDialog.Builder(this).setTitle("Manage phone bookmarks").setItems(labels,(d,i)->phoneBookmarkActions(id,entries.get(i),changed)).setNegativeButton("Close",null).show();
+        new PopupLists.Builder(this,appearance).setTitle("Manage phone bookmarks").setItems(labels,(d,i)->phoneBookmarkActions(id,entries.get(i),changed)).setNegativeButton("Close",null).show();
     }
     private void showBookmarks(){
         if(!selectedReady||doc.isEmpty()||changingVoice)return;
@@ -1080,15 +1080,16 @@ public class PhonePlayerActivity extends Activity {
             @Override public boolean areAllItemsEnabled(){return false;}
             @Override public boolean isEnabled(int position){BookmarkEntry entry=position>=0&&position<getCount()?getItem(position):null;return entry!=null&&entry.row!=null;}
             @Override public View getView(int position,View convertView,ViewGroup parent){
-                BookmarkEntry entry=getItem(position);LinearLayout item=new LinearLayout(PhonePlayerActivity.this);item.setOrientation(1);item.setPadding(dp(18),dp(10),dp(18),dp(10));
-                item.setMinimumHeight(dp(52));item.setGravity(Gravity.CENTER_VERTICAL);
+                BookmarkEntry entry=getItem(position);LinearLayout item=new LinearLayout(PhonePlayerActivity.this);item.setOrientation(1);item.setGravity(Gravity.CENTER_VERTICAL);
+                if(entry!=null&&entry.row!=null)PopupLists.row(item,appearance,false);
+                else{item.setMinimumHeight(dp(52));item.setPadding(dp(28),dp(12),dp(28),dp(12));}
                 if(entry==null)return item;
                 item.addView(text(entry.label(),16,entry.row==null?MUTED:FG,entry.row!=null));
                 if(entry.row!=null){TextView origin=text(entry.origin(),12,entry.local?ACCENT:MUTED,false);origin.setPadding(0,dp(3),0,0);item.addView(origin);}
                 return item;
             }
         };
-        final AlertDialog picker=new AlertDialog.Builder(this).setTitle("Bookmarks").setAdapter(adapter,null)
+        final AlertDialog picker=new PopupLists.Builder(this,appearance).setTitle("Bookmarks").setAdapter(adapter,null)
             .setPositiveButton("Add bookmark",null).setNeutralButton("Manage",null).setNegativeButton("Close",null).create();
         final Runnable refresh=()->{
             if(isFinishing()||isDestroyed()||!picker.isShowing()||!id.equals(doc)||api!=source)return;
@@ -1165,13 +1166,12 @@ public class PhonePlayerActivity extends Activity {
                 boolean current=position==selected;
                 item.setText(labels[position]+(current?"  \u2022  Current":""));
                 item.setTextColor(current?ON_ACCENT:FG);item.setTypeface(Typeface.DEFAULT,current?Typeface.BOLD:Typeface.NORMAL);
-                item.setPadding(dp(18),dp(13),dp(18),dp(13));item.setMinHeight(dp(52));item.setGravity(Gravity.CENTER_VERTICAL);
-                item.setBackground(current?box(ACCENT):null);
+                PopupLists.row(item,appearance,current);item.setGravity(Gravity.CENTER_VERTICAL);
                 item.setContentDescription(current?"Current "+singular+": "+labels[position]:labels[position]);
                 return item;
             }
         };
-        AlertDialog picker=new AlertDialog.Builder(this).setTitle(heading).setAdapter(adapter,onClick).setNegativeButton("Close",null).create();
+        AlertDialog picker=new PopupLists.Builder(this,appearance).setTitle(heading).setAdapter(adapter,onClick).setNegativeButton("Close",null).create();
         picker.setOnShowListener(v->{
             ListView list=picker.getListView();if(list!=null&&selected>=0)list.post(()->list.setSelectionFromTop(selected,dp(8)));
         });
@@ -1364,7 +1364,7 @@ public class PhonePlayerActivity extends Activity {
             follow.setContentDescription(follow.getText()+". Hold to choose follow position.");syncFollowSpacer();
         }
         void chooseFollowMode(){
-            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Follow audio position").setSingleChoiceItems(new String[]{"Natural scrolling","Current sentence at top"},appearance.followTop?1:0,(d,i)->{
+            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle("Follow audio position").setSingleChoiceItems(new String[]{"Natural scrolling","Current sentence at top"},appearance.followTop?1:0,(d,i)->{
                 appearance=appearance.withFollowTop(i==1);appearance.save(PhonePlayerActivity.this);d.dismiss();setFollowing(following);if(following){current=-1;jumpOnUpdate=true;retryAfter=0;update();}
             }).setNegativeButton("Cancel",null).show();
         }

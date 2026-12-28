@@ -261,7 +261,7 @@ final class RemotePanel {
         task("Loading desktop library...",()->new PhoneApi(host,base,pairKey,cache.offline()).library(),j->{
             JSONArray a=j.optJSONArray("data");if(a==null||a.length()==0){status.setText("Library empty");return;}
             String[] labels=new String[a.length()];for(int i=0;i<a.length();i++)labels[i]=a.getJSONObject(i).optString("name","Untitled");
-            pickerOpen=true;AlertDialog picker=new AlertDialog.Builder(host).setTitle(j.optBoolean("more")?"Desktop books (partial list)":"Choose a book").setItems(labels,(d,i)->{
+            pickerOpen=true;AlertDialog picker=new PopupLists.Builder(host,appearance).setTitle(j.optBoolean("more")?"Desktop books (partial list)":"Choose a book").setItems(labels,(d,i)->{
                 JSONObject row=a.optJSONObject(i);if(row!=null)command("goto",row.optString("id"),null,null);
             }).setNegativeButton("Cancel",null).create();
             picker.setOnDismissListener(d->{pickerOpen=false;enable();});picker.show();status.setText("Library loaded");
@@ -274,7 +274,7 @@ final class RemotePanel {
             JSONArray a=j.optJSONArray("data");if(a==null||a.length()==0){status.setText("No "+name.toLowerCase(Locale.ROOT));return;}
             String[] labels=new String[a.length()];
             for(int i=0;i<labels.length;i++){JSONObject x=a.getJSONObject(i);labels[i]=bm?x.optString("label","Bookmark at sentence "+(x.optInt("segmentOrdinal",-1)+1)):x.optString("title","Chapter "+(i+1));if(labels[i].equals("null")||labels[i].isEmpty())labels[i]="Bookmark "+(i+1);}
-            pickerOpen=true;AlertDialog picker=new AlertDialog.Builder(host).setTitle(name).setItems(labels,(d,i)->{
+            pickerOpen=true;AlertDialog picker=new PopupLists.Builder(host,appearance).setTitle(name).setItems(labels,(d,i)->{
                 JSONObject x=a.optJSONObject(i);if(x==null)return;
                 String at=x.isNull("segmentKey")?null:x.optString("segmentKey",null);Integer page=x.isNull("page")?null:x.optInt("page");
                 if(at==null&&(page==null||page<1)){Toast.makeText(host,"This location is not available",Toast.LENGTH_SHORT).show();return;}

@@ -21,8 +21,7 @@ final class RsvpAppearanceDialog {
         ColorStateList color=ColorStateList.valueOf(appearance.palette.accent);s.setThumbTintList(color);s.setProgressTintList(color);return s;
     }
     private Spinner choices(String[] values,int selection,String description){
-        Spinner spinner=new Spinner(host);ArrayAdapter<String> a=new ArrayAdapter<>(host,android.R.layout.simple_spinner_item,values);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);spinner.setAdapter(a);spinner.setSelection(selection);spinner.setContentDescription(description);return spinner;
+        Spinner spinner=new Spinner(host);spinner.setAdapter(PopupLists.spinner(host,appearance,values,spinner));spinner.setSelection(selection);spinner.setContentDescription(description);return spinner;
     }
     private RsvpStyle selected(){return new RsvpStyle(RsvpStyle.MIN_SIZE+size.getProgress(),colors.getSelectedItemPosition(),strength.getProgress(),focus.getSelectedItemPosition(),background.getSelectedItemPosition());}
     private void refresh(){

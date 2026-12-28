@@ -24,8 +24,7 @@ final class AppearanceDialog {
     private TextView label(String value,int sp,boolean bold){TextView t=new TextView(host);t.setText(value);t.setTextSize(sp);t.setTextColor(original.palette.fg);if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD);return t;}
     private void add(LinearLayout root,View view,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(gap);root.addView(view,lp);}
     private Spinner choices(String[] values){
-        Spinner s=new Spinner(host);ArrayAdapter<String> a=new ArrayAdapter<>(host,android.R.layout.simple_spinner_item,values);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);return s;
+        Spinner s=new Spinner(host);s.setAdapter(PopupLists.spinner(host,original,values,s));return s;
     }
     private AppearanceSettings selected(){return new AppearanceSettings(AppearancePalette.ALL[Math.max(0,themes.getSelectedItemPosition())],shape.getSelectedItemPosition()==1,16+size.getProgress(),systemBrightness.isChecked()?BrightnessLevel.SYSTEM:BrightnessLevel.MIN+brightness.getProgress(),followMode.getSelectedItemPosition()==1,wordHighlight.isChecked(),textColors.getSelectedItemPosition(),textStrength.getProgress());}
     private void refresh(){

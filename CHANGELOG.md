@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.58 (development preview)
+- The Library card style now carries through chapters, bookmarks, voice, skip-rule, download, storage, desktop Remote and appearance selection lists. Separate rounded rows use the chosen theme, with clear selected states and native radio/check controls; existing selection and queue ordering remain intact. No bridge update required.
+
 ## 2.57 (development preview)
 - Library styling now matches the documentation preview: individual rounded book cards, inset search field, clear current-book highlight and centered download/queue indicators. Long titles remain readable and all selection, read progress, storage management, search and download behavior is preserved. No bridge update required.
 
