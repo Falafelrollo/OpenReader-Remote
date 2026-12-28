@@ -1,0 +1,21 @@
+name: Publish signed Android v2.52
+on:
+  push:
+    branches:
+      - release/v2.52
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/90c71ffe990ef62b6484516308fae23984be96ee" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '9ed45b305aadf601a945a2c9edd2264ef16a566c760774532708f45ada652c2c  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==56 and m["versionName"]=="2.52" and m["commit"]=="11c998f556289273064dda8ac75cb6965383ee81" and m["sha256"]=="9ed45b305aadf601a945a2c9edd2264ef16a566c760774532708f45ada652c2c" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.52 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "11c998f556289273064dda8ac75cb6965383ee81" --title "OpenReader Remote v2.52 (development preview)" --notes "Recover active book downloads and unpaused queues after APK replacement; reuse saved sentences. Explicit pauses stay paused. No bridge update required." --latest
