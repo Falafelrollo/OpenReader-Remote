@@ -153,6 +153,13 @@ final class PhoneCache {
         try{String render=info(host,id).getString("renderScope");return write(new File(scope(host,id,render),"chapters.json"),result.toString().getBytes(StandardCharsets.UTF_8),true);}catch(Exception ignored){return false;}
     }
     synchronized JSONObject chapters(String host,String id)throws Exception{return json(new File(scope(host,id,info(host,id).getString("renderScope")),"chapters.json"));}
+    synchronized LibraryDownloadStatus libraryStatus(String host,String id){
+        try{
+            JSONObject j=info(host,id);String render=j.getString("renderScope");int total=j.getInt("count");
+            File folder=scope(host,id,render);String[] files=folder.list();
+            return new LibraryDownloadStatus(LibraryDownloadStatus.countFiles(files,total),total,j.optString("voice",""),render);
+        }catch(Exception e){return LibraryDownloadStatus.EMPTY;}
+    }
     synchronized JSONObject library(String host)throws Exception{
         JSONArray rows=new JSONArray();File folderRoot=activeRoot();if(folderRoot==null)throw new IOException("Selected storage unavailable");File[] books=new File(folderRoot,host).listFiles();
         if(books!=null)for(File book:books)try{

@@ -18,7 +18,7 @@ public class PhonePlayerActivity extends Activity {
     // Keep the original activity preference file independent of the launcher class.
     private SharedPreferences playerPreferences(){return getSharedPreferences("PhonePlayerActivity",MODE_PRIVATE);}
     private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
-    private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor(),libraryLoader=Executors.newSingleThreadExecutor();private LibraryPanel libraryPanel;
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
     private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,previewText,speedLabel,boostLabel,batteryStatus;private ProgressBar progress;private final ExecutorService previewLoader=Executors.newSingleThreadExecutor();private final PlayerScreenModel.Preview preview=new PlayerScreenModel.Preview();private PhoneApi previewApi;private boolean previewLoading;private long previewRetryAt;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
@@ -516,7 +516,7 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();previewLoader.shutdownNow();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(libraryPanel!=null)libraryPanel.close();libraryLoader.shutdownNow();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();previewLoader.shutdownNow();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !(reader!=null&&reader.rsvpMode)&&!doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
@@ -598,15 +598,95 @@ public class PhonePlayerActivity extends Activity {
             JSONArray rows=j.optJSONArray("data");if(rows==null||rows.length()==0)throw new Exception("No books");
             String[] ids=new String[rows.length()],labels=new String[rows.length()];
             for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);ids[i]=row.optString("id");labels[i]=row.optString("name","Untitled");}
-            int selected=PlayerScreenModel.currentBook(ids,doc);
-            showCurrentList("Choose a book","book",labels,selected,(d,i)->{
-                String id=ids[i];
-                if(!id.matches("[a-f0-9]{64}"))return;
-                if(id.equals(doc)&&selectedReady)return; // current book tap must not restart playback
-                if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);
-                prepare(id,labels[i]);
-            });
+            if(libraryPanel!=null)libraryPanel.close();
+            libraryPanel=new LibraryPanel(api,ids,labels,PlayerScreenModel.currentBook(ids,doc));
+            libraryPanel.show();
         });
+    }
+    /** Book text selects playback; the trailing icon independently downloads
+     * that book. Refresh only local file counts, not PC reading plans. */
+    private final class LibraryPanel {
+        final PhoneApi source;final String[] ids,labels;final int selected;final String location;
+        final LibraryDownloadStatus[] stored;AlertDialog dialog;BaseAdapter adapter;ListView list;
+        boolean closed,loading,initial=true;String lastJob="";PhoneDownloadService.Snapshot previous;
+        final Runnable refresh=()->refreshStorage();
+        LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected){
+            this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;location=a.cache.selectedLocation();
+            stored=new LibraryDownloadStatus[ids.length];java.util.Arrays.fill(stored,LibraryDownloadStatus.EMPTY);
+        }
+        void show(){
+            adapter=new BaseAdapter(){
+                public int getCount(){return ids.length;}
+                public Object getItem(int i){return ids[i];}
+                public long getItemId(int i){return i;}
+                public boolean hasStableIds(){return true;}
+                public View getView(int i,View unused,ViewGroup parent){
+                    final boolean current=i==selected;
+                    final LibraryDownloadStatus local=stored[i];PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
+                    boolean active=job.running&&job.matches(source.cacheHost,ids[i],location);
+                    boolean matching=!active||job.scope.isEmpty()||local.scope.equals(job.scope);
+                    boolean complete=local.stored()&&!active;
+                    String progress=active&&job.scope.isEmpty()?"...":matching?local.label():"0%";
+                    if(active&&local.stored()&&matching)progress="99%"; // icon appears only when transfer is finished
+                    int fore=current?ON_ACCENT:FG;
+                    LinearLayout row=new LinearLayout(PhonePlayerActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setOrientation(0);row.setPadding(dp(13),dp(5),dp(8),dp(5));row.setMinimumHeight(dp(66));
+                    if(current)row.setBackground(box(ACCENT));
+                    TextView nameView=text(labels[i]+(current?"  \u2022  Current":""),16,fore,current);nameView.setGravity(Gravity.CENTER_VERTICAL);nameView.setPadding(dp(4),dp(6),dp(8),dp(6));
+                    nameView.setContentDescription((current?"Current book: ":"")+labels[i]);nameView.setOnClickListener(v->select(i));row.addView(nameView,new LinearLayout.LayoutParams(0,-2,1));
+                    String caption=complete?"":active||local.partial()?progress:"";
+                    PlayerIconButton action=new PlayerIconButton(PhonePlayerActivity.this,complete?PlayerIconButton.Icon.STORED:PlayerIconButton.Icon.DOWNLOAD,caption,fore);
+                    action.setTextSize(11);flatButton(action,current?ACCENT:BG);action.setIconColor(fore);action.setTextColor(fore);
+                    action.setContentDescription(complete?"Stored offline: "+labels[i]:active?"Download progress "+progress+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
+                    action.setOnClickListener(v->download(i));row.addView(action,new LinearLayout.LayoutParams(dp(60),dp(56)));
+                    row.setOnClickListener(v->select(i));return row;
+                }
+            };
+            dialog=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(source.offline?"Saved library":"Library")
+                .setAdapter(adapter,null).setNegativeButton("Close",null).create();
+            dialog.setOnDismissListener(d->close());
+            dialog.setOnShowListener(v->{list=dialog.getListView();if(list!=null){list.setOnItemClickListener((parent,view,i,id)->select(i));if(selected>=0)list.post(()->{if(!closed)list.setSelectionFromTop(selected,dp(8));});}refreshStorage();});
+            dialog.show();
+        }
+        void select(int i){
+            if(closed||busy||changingVoice||api!=source||i<0||i>=ids.length||!StoredAudio.validScope(ids[i]))return;
+            close();if(ids[i].equals(doc)&&selectedReady)return;
+            if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);
+            prepare(ids[i],labels[i]);
+        }
+        void download(int i){
+            if(closed||api!=source||busy||changingVoice||i<0||i>=ids.length||!StoredAudio.validScope(ids[i]))return;
+            PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;LibraryDownloadStatus local=stored[i];
+            if(job.running&&job.matches(source.cacheHost,ids[i],location)){
+                new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(labels[i]).setMessage(job.status+(local.total>0?"\n"+local.saved+" / "+local.total+" book sentences stored ("+local.label()+").":""))
+                    .setPositiveButton("Close",null).setNegativeButton("Pause download",(d,w)->startService(new Intent(PhonePlayerActivity.this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL))).show();return;
+            }
+            if(local.stored()){
+                new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Stored offline").setMessage(labels[i]+"\n"+local.total+" / "+local.total+" sentences saved in "+source.cache.locationLabel()+(local.voice.isEmpty()?"":"\nSaved voice: "+local.voice)+". Switch to offline mode to listen without the PC.")
+                    .setPositiveButton("Done",null).show();return;
+            }
+            if(source.offline){Toast.makeText(PhonePlayerActivity.this,"Switch to online mode to download more audio.",Toast.LENGTH_LONG).show();return;}
+            if(job.running){Toast.makeText(PhonePlayerActivity.this,"Another book is downloading. Pause it or wait until it finishes.",Toast.LENGTH_LONG).show();return;}
+            planDownload(ids[i],labels[i],labels[i],null,null);
+        }
+        void refreshStorage(){
+            if(closed||loading||isDestroyed()||api!=source||libraryLoader.isShutdown())return;
+            loading=true;final PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
+            final String active=job.running&&job.host.equals(source.cacheHost)&&job.location.equals(location)?job.doc:"";
+            final String before=lastJob,playing=doc;final boolean all=initial;initial=false;lastJob=active;
+            libraryLoader.submit(()->{
+                java.util.HashMap<Integer,LibraryDownloadStatus> updates=new java.util.HashMap<>();
+                if(location.equals(source.cache.selectedLocation()))for(int i=0;i<ids.length;i++){
+                    if(all||ids[i].equals(active)||ids[i].equals(before)||ids[i].equals(playing))updates.put(i,source.cache.libraryStatus(source.cacheHost,ids[i]));
+                }
+                runOnUiThread(()->{
+                    loading=false;if(closed||api!=source||isDestroyed())return;boolean changed=previous!=job;previous=job;
+                    for(java.util.Map.Entry<Integer,LibraryDownloadStatus> e:updates.entrySet()){int i=e.getKey();if(!stored[i].same(e.getValue())){stored[i]=e.getValue();changed=true;}}
+                    if(changed&&list!=null){int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();adapter.notifyDataSetChanged();list.setSelectionFromTop(first,top);}
+                    h.postDelayed(refresh,1800);
+                });
+            });
+        }
+        void close(){if(closed)return;closed=true;h.removeCallbacks(refresh);if(libraryPanel==this)libraryPanel=null;if(dialog!=null&&dialog.isShowing())dialog.dismiss();}
     }
     private int currentOrdinal(){return same()?PhonePlaybackService.snapshot.ordinal:ordinal;}
     private JSONArray localBookmarks(String id){try{return new JSONArray(getSharedPreferences("phone_bookmarks",MODE_PRIVATE).getString(id,"[]"));}catch(Exception e){return new JSONArray();}}

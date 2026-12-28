@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.48 (development preview)
+- Library now offers a separate download icon on every book, a live percentage of its locally stored audio, and a stored-phone icon when all its sentences are saved. Download or resume a whole book without opening it or interrupting the current book; tap active progress for details and Pause. Coverage is scoped to the selected storage location and cached book/voice render.
+
 ## 2.47 (development preview)
 - Full-book downloads run an independent OpenReader audiobook render while normal phone playback continues. Complete export chapters are split losslessly at verified exact MP3 frame boundaries with canonical word timing and stored in the same private phone cache. Pause transfer without cancelling PC rendering; resume reuses saved audio.
 - Opt in to automatic whole-book rendering and downloading when starting online playback in Options > Saved audio & offline mode. No automatic download is enabled by default; one active transfer at a time, storage limits still apply. Chapter-only downloads remain separate, bounded playback-session downloads.

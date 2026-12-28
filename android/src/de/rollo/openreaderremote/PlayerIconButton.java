@@ -10,7 +10,7 @@ import android.text.TextPaint;
 
 /** Small, high-contrast line icons with ordinary Button accessibility and hit targets. */
 final class PlayerIconButton extends Button {
-    enum Icon { LIBRARY, CHAPTERS, BOOKMARK, HEADPHONES, MONITOR, SETTINGS, MORE }
+    enum Icon { LIBRARY, CHAPTERS, BOOKMARK, HEADPHONES, MONITOR, SETTINGS, MORE, DOWNLOAD, STORED }
     private final IconDrawable glyph;
     PlayerIconButton(Context c,Icon icon,String label,int color){
         super(c);setText(label);setAllCaps(false);setTextSize(13);setTypeface(Typeface.DEFAULT,Typeface.NORMAL);setTextColor(color);setGravity(Gravity.CENTER);setMinWidth(0);setMinimumWidth(0);setMinimumHeight(0);setPadding(0,0,0,0);
@@ -22,7 +22,14 @@ final class PlayerIconButton extends Button {
     // centering the whole icon-and-label stack. Draw the labeled stack together
     // and leave the actual Button text available to accessibility services.
     @Override protected void onDraw(Canvas c){
-        if(glyph==null||getText().length()==0){super.onDraw(c);return;}
+        if(glyph==null){super.onDraw(c);return;}
+        if(getText().length()==0){
+            if(glyph.icon==Icon.DOWNLOAD||glyph.icon==Icon.STORED){
+                int size=Math.min(glyph.size,Math.min(getWidth(),getHeight())),x=(getWidth()-size)/2,y=(getHeight()-size)/2;
+                if(size>0){glyph.setBounds(x,y,x+size,y+size);glyph.draw(c);}return;
+            }
+            super.onDraw(c);return;
+        }
         float density=getResources().getDisplayMetrics().density;
         int w=getWidth(),h=getHeight();if(w<=0||h<=0)return;
         TextPaint labelPaint=getPaint();labelPaint.setColor(getCurrentTextColor());
@@ -51,6 +58,8 @@ final class PlayerIconButton extends Button {
                 case HEADPHONES:c.drawArc(3,3,21,21,180,180,false,p);c.drawRoundRect(3,12,8,21,2,2,p);c.drawRoundRect(16,12,21,21,2,2,p);break;
                 case MONITOR:c.drawRoundRect(2,3,22,17,2,2,p);line(c,12,17,12,21);c.drawLine(7,21,17,21,p);break;
                 case SETTINGS:c.drawCircle(12,12,7,p);c.drawCircle(12,12,2.7f,p);for(int i=0;i<8;i++){c.save();c.rotate(i*45,12,12);c.drawLine(12,2,12,5,p);c.restore();}break;
+                case DOWNLOAD:line(c,12,3,12,15);line(c,7,10,12,15,17,10);line(c,4,16,4,21,20,21,20,16);break;
+                case STORED:c.drawRoundRect(5,2,19,22,2,2,p);line(c,8,11,11,14,16,8);c.drawLine(10,19,14,19,p);break;
                 case MORE:p.setStyle(Paint.Style.FILL);for(int y=5;y<=19;y+=7)c.drawCircle(12,y,1.7f,p);break;
             }c.restore();
         }
