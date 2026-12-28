@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.46 (development preview)
+- Download the current chapter, any selected chapter or the whole selected book in Options, with approximate storage estimates, a foreground progress notification and pause/resume. Existing saved segments are reused; a partial download stays available. Playback takes priority over downloads, which wait for playback to pause rather than replacing its session.
+- Select internal or removable SD-card app-specific storage, with limits up to 128 GB. Previously saved audio remains at its original location and can be accessed by switching back. Offline mode starts at an available saved sentence when the previous position is not saved. Bridge 2.46 required for explicit downloads.
+
 ## 2.45 (development preview)
 - The PC bridge update popup now changes Install to an enabled Done button once the manager confirms completion. Tapping Done closes the popup; an unconfirmed or failed installation never appears completed.
 

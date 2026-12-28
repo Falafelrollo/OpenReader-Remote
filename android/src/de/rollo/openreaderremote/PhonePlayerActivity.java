@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
-    private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
+    private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,previewText,speedLabel,boostLabel,batteryStatus;private ProgressBar progress;private final ExecutorService previewLoader=Executors.newSingleThreadExecutor();private final PlayerScreenModel.Preview preview=new PlayerScreenModel.Preview();private PhoneApi previewApi;private boolean previewLoading;private long previewRetryAt;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
     @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
@@ -92,7 +92,8 @@ public class PhonePlayerActivity extends Activity {
         });add(settingsRoot,boost,48,2);add(settingsRoot,text("Default +12 dB. Adjust from 0 to +18 dB; lower if too loud or distorted.",13,MUTED,false),-2,16);
         skipButton=button("Auto-skip rules",false);add(settingsRoot,skipButton,50,16);skipButton.setOnClickListener(v->manageSkipRules());refreshSkipRules();
         add(settingsRoot,text("SAVED AUDIO",12,ACCENT,true),-2,8);
-        Button savedAudio=button("Saved audio & offline mode",false);add(settingsRoot,savedAudio,50,16);savedAudio.setOnClickListener(v->showSavedAudio());
+        Button savedAudio=button("Saved audio & offline mode",false);add(settingsRoot,savedAudio,50,8);savedAudio.setOnClickListener(v->showSavedAudio());
+        downloadButton=button("Download chapters or book",false);add(settingsRoot,downloadButton,50,16);downloadButton.setOnClickListener(v->showDownloadOptions());
         add(settingsRoot,text("BACKGROUND PLAYBACK",12,ACCENT,true),-2,8);
         batteryStatus=text("",13,MUTED,false);add(settingsRoot,batteryStatus,-2,8);
         Button background=button("Allow background playback",false);add(settingsRoot,background,48,8);
@@ -141,9 +142,9 @@ public class PhonePlayerActivity extends Activity {
         final PhoneCache storage=PhoneCache.get(this);
         worker.submit(()->{long bytes=storage.usage();runOnUiThread(()->{
             if(isDestroyed()||isFinishing())return;
-            String summary=String.format(Locale.US,"%.1f MB saved / %d MB limit",bytes/(double)PhoneCache.MB,storage.limit());
-            String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off",storage.offline()?"Offline mode: On":"Offline mode: Off","Storage limit","Clear saved audio"};
-            new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.44 or newer is required to save new audio.")
+            String summary=String.format(Locale.US,"%s: %.1f MB saved / %d MB limit",storage.locationLabel(),bytes/(double)PhoneCache.MB,storage.limit());
+            String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off",storage.offline()?"Offline mode: On":"Offline mode: Off","Storage location","Storage limit","Clear saved audio"};
+            new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.44+ saves streamed audio; bridge 2.46+ enables chapter and book downloads.")
             .setPositiveButton("Manage",(d,w)->new AlertDialog.Builder(this).setTitle("Manage saved audio").setItems(options,(dialog,i)->{
                 if(i==0){storage.enabled(!storage.enabled());showSavedAudio();}
                 else if(i==1){
@@ -152,9 +153,82 @@ public class PhonePlayerActivity extends Activity {
                     storage.offline(!storage.offline());loadApi();preview.reset(doc,count);selectedReady=false;
                     if(api!=null&&!doc.isEmpty())prepare(doc,name);else render();
                     Toast.makeText(this,storage.offline()?"Offline mode enabled":"Online mode enabled",Toast.LENGTH_SHORT).show();
-                }else if(i==2){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB"};int[] values={256,512,1024,2048,4096};new AlertDialog.Builder(this).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
-                else{if(PhonePlaybackService.snapshot.active){Toast.makeText(this,"Pause playback before clearing saved audio.",Toast.LENGTH_LONG).show();return;}new AlertDialog.Builder(this).setTitle("Clear saved audio?").setMessage("Remove all locally saved audio and text on this phone? PC books and rendered audio are unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(q,k)->worker.submit(()->{boolean ok=storage.clear();runOnUiThread(()->{Toast.makeText(this,ok?"Saved audio cleared":"Some files could not be removed",Toast.LENGTH_SHORT).show();showSavedAudio();});})).show();}
+                }else if(i==2){showStorageLocations();}
+                else if(i==3){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB","8 GB","16 GB","32 GB","64 GB","128 GB"};int[] values={256,512,1024,2048,4096,8192,16384,32768,65536,131072};new AlertDialog.Builder(this).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
+                else{if(PhonePlaybackService.snapshot.active||PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause playback and downloads before clearing saved audio.",Toast.LENGTH_LONG).show();return;}new AlertDialog.Builder(this).setTitle("Clear saved audio?").setMessage("Remove saved audio and text from the selected storage location? Other locations and PC books are unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(q,k)->worker.submit(()->{boolean ok=storage.clear();runOnUiThread(()->{Toast.makeText(this,ok?"Saved audio cleared":"Some files could not be removed",Toast.LENGTH_SHORT).show();showSavedAudio();});})).show();}
             }).setNegativeButton("Close",null).show()).setNegativeButton("Close",null).show();
+        });});
+    }
+    private void showStorageLocations(){
+        if(PhonePlaybackService.snapshot.active||PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause playback and downloads before switching storage.",Toast.LENGTH_LONG).show();return;}
+        PhoneCache storage=PhoneCache.get(this);ArrayList<PhoneCache.Location> locations=storage.locations();String[] labels=new String[locations.size()];int selected=0;
+        for(int i=0;i<locations.size();i++){PhoneCache.Location l=locations.get(i);labels[i]=l.label+" ("+String.format(Locale.US,"%.1f GB free",l.root.getParentFile().getUsableSpace()/(1024.0*PhoneCache.MB))+")";if(l.id.equals(storage.selectedLocation()))selected=i;}
+        new AlertDialog.Builder(this).setTitle("Storage location").setSingleChoiceItems(labels,selected,(d,i)->{
+            PhoneCache.Location chosen=locations.get(i);if(chosen.id.equals(storage.selectedLocation())){d.dismiss();return;}
+            d.dismiss();new AlertDialog.Builder(this).setTitle("Use "+chosen.label+"?").setMessage("New audio will be saved here. Existing audio stays in its original location. Switch back to access it. App-specific files are removed if the app is uninstalled.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Use location",(q,w)->{
+                    if(PhonePlaybackService.snapshot.active||PhoneDownloadService.snapshot.running)return;
+                    if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);
+                    if(!storage.selectLocation(chosen.id)){Toast.makeText(this,"Storage unavailable",Toast.LENGTH_LONG).show();return;}
+                    preview.reset(doc,count);selectedReady=false;if(api!=null&&!doc.isEmpty())prepare(doc,name);else render();
+                    Toast.makeText(this,"Using "+chosen.label,Toast.LENGTH_SHORT).show();
+                }).show();
+        }).setNegativeButton("Close",null).show();
+    }
+    private JSONObject lastDownload(){
+        try{
+            JSONObject request=new JSONObject(getSharedPreferences(PhoneDownloadService.PREFS,MODE_PRIVATE).getString("last",""));
+            if(api==null||!api.cacheHost.equals(request.optString("host"))||!api.cache.selectedLocation().equals(request.optString("location")))return null;
+            return request;
+        }catch(Exception e){return null;}
+    }
+    private void showDownloadOptions(){
+        PhoneDownloadService.Snapshot s=PhoneDownloadService.snapshot;
+        if(s.running){new AlertDialog.Builder(this).setTitle(s.title).setMessage(s.status+"\n"+s.done+" / "+s.total+" sentences saved. Progress is also shown in your notifications.")
+            .setPositiveButton("Close",null).setNegativeButton("Pause",(d,w)->startService(new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL))).show();return;}
+        if(api==null||api.offline){Toast.makeText(this,"Switch to online mode to download more audio.",Toast.LENGTH_LONG).show();return;}
+        JSONObject last=lastDownload();
+        if(!selectedReady&&last==null){Toast.makeText(this,"Choose a book in Library first.",Toast.LENGTH_LONG).show();return;}
+        ArrayList<String> options=new ArrayList<>();
+        if(selectedReady){options.add("Download current chapter");options.add("Choose chapter to download");options.add("Download whole book");}
+        if(last!=null)options.add("Resume last download");
+        new AlertDialog.Builder(this).setTitle("Download for offline listening").setItems(options.toArray(new String[0]),(d,i)->{
+            String option=options.get(i);
+            if(option.equals("Resume last download")){try{JSONObject plan=last.getJSONObject("plan");confirmDownload(last.getString("book"),last.getString("label"),plan);}catch(Exception e){error(e);}return;}
+            final String id=doc,book=name;final int total=count,current=currentOrdinal();
+            if(option.equals("Download whole book")){planDownload(id,book,book,null,null);return;}
+            task("Loading chapters...",()->api.get("/v1/chapters/"+id),j->{
+                JSONArray list=j.optJSONArray("data");if(list==null||list.length()==0)throw new Exception("No chapters are available.");
+                String[] labels=new String[list.length()];int[] starts=new int[list.length()];
+                for(int k=0;k<list.length();k++){JSONObject row=list.getJSONObject(k);labels[k]=row.optString("title","Chapter "+(k+1));starts[k]=row.optInt("startOrdinal",-1);}
+                int selected=ChapterIndex.current(starts,current);
+                DialogInterface.OnClickListener choice=(dialog,k)->{
+                    try{JSONObject row=list.getJSONObject(k);DownloadRange range=DownloadRange.chapter(row.getInt("startOrdinal"),row.getInt("endOrdinal"),total);
+                        planDownload(id,book,labels[k],range.start,range.end);
+                    }catch(Exception e){error(e);}
+                };
+                if(option.equals("Download current chapter")){if(selected<0)throw new Exception("No current chapter.");choice.onClick(null,selected);}
+                else showCurrentList("Download chapter","chapter",labels,selected,choice);
+            });
+        }).setNegativeButton("Close",null).show();
+    }
+    private void planDownload(String id,String book,String label,Integer start,Integer end){
+        task("Preparing download estimate...",()->api.post("/v1/phone/download-plan",PhoneApi.data("documentId",id,"start",start==null?JSONObject.NULL:start,"end",end==null?JSONObject.NULL:end)),plan->confirmDownload(book,label,plan));
+    }
+    private void confirmDownload(String book,String label,JSONObject plan){
+        if(api==null||api.offline||PhoneDownloadService.snapshot.running)return;
+        final PhoneApi a=api;final String location=a.cache.selectedLocation();
+        worker.submit(()->{long remaining=a.cache.remaining();String where=a.cache.locationLabel();runOnUiThread(()->{
+            if(isDestroyed()||isFinishing()||api!=a||!location.equals(a.cache.selectedLocation()))return;
+            int n=plan.optInt("end")-plan.optInt("start");long estimate=plan.optLong("estimatedBytes");
+            String message=String.format(Locale.US,"%,d sentences\nEstimated total: %.0f MB (already saved audio will be reused)\n%s: %.0f MB available within your storage limit.",n,estimate/(double)PhoneCache.MB,where,remaining/(double)PhoneCache.MB);
+            if(estimate>remaining)message+="\nThe full download may exceed the current limit. You can increase it in Saved audio.";
+            message+="\n\nUse Wi-Fi for large downloads. Downloads wait for PC and phone playback to pause. You may close the app; progress stays in the notification. Starting playback takes priority and pauses the download.";
+            new AlertDialog.Builder(this).setTitle("Download "+label+"?").setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{
+                if(api!=a||PhoneDownloadService.snapshot.running||!location.equals(a.cache.selectedLocation()))return;
+                Intent i=new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.START).putExtra("base",a.base).putExtra("key",a.key).putExtra("plan",plan.toString()).putExtra("book",book).putExtra("label",label).putExtra("location",location);startForegroundService(i);
+                Toast.makeText(this,"Download started",Toast.LENGTH_SHORT).show();
+            }).show();
         });});
     }
     private void loadApi(){
@@ -442,6 +516,7 @@ public class PhonePlayerActivity extends Activity {
     private boolean same(){return !(reader!=null&&reader.rsvpMode)&&!doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
         if(title==null)return;
+        if(downloadButton!=null){PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;downloadButton.setText(d.running?"Download: "+d.done+"/"+d.total:("Download complete".equals(d.status)?"Download complete - "+d.total+" sentences":"Download chapters or book"));}
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;boolean same=same(),active=same&&s.active;
         if(same&&!busy){ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;status.setText(s.status);}
         else if(!busy)status.setText(api==null?"Connect your PC in Options":selectedReady?(api.offline?"Ready to listen offline":"Ready to listen"):(api.offline?"Choose a saved book":"Choose a book"));
@@ -482,9 +557,9 @@ public class PhonePlayerActivity extends Activity {
         JSONObject r=api.post("/v1/phone/prepare",PhoneApi.data("documentId",id));
         int size=r.getInt("count"),pc=r.optInt("ordinal",0),saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
         api.rememberBook(id,label,r);
-        int local=api.savedPosition(id,r.optString("renderScope",""),size);if(local>=0){saved=local;r.put("phoneResume",saved);}
-        int updateResume=UpdateCheckpointStore.position(this,api.base,id,size);if(updateResume>=0){saved=updateResume;r.put("phoneResume",saved);}
-        RsvpCursor silent=RsvpProgressStore.load(this,api.base,id,size);if(silent!=null){saved=silent.ordinal;r.put("phoneResume",saved);}
+        int local=api.offline?-1:api.savedPosition(id,r.optString("renderScope",""),size);if(local>=0){saved=local;r.put("phoneResume",saved);}
+        int updateResume=UpdateCheckpointStore.position(this,api.base,id,size);if(updateResume>=0&&(!api.offline||api.cache.read(api.cacheHost,id,r.optString("renderScope"),updateResume)!=null)){saved=updateResume;r.put("phoneResume",saved);}
+        RsvpCursor silent=RsvpProgressStore.load(this,api.base,id,size);if(silent!=null&&(!api.offline||api.cache.read(api.cacheHost,id,r.optString("renderScope"),silent.ordinal)!=null)){saved=silent.ordinal;r.put("phoneResume",saved);}
         ArrayList<ChapterStart.Entry> starts=new ArrayList<>();
         if(!ChapterStart.valid(saved,size)||!api.offline){
             try{

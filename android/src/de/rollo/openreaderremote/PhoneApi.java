@@ -106,19 +106,21 @@ final class PhoneApi {
             String text=out.toString("UTF-8");return text.isEmpty()?null:text;
         }catch(Exception e){return null;}
     }
-    AudioSegment segment(String token,int ordinal,String id,String scope)throws Exception{
+    AudioSegment segment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,false);}
+    AudioSegment downloadSegment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,true);}
+    private AudioSegment segment(String token,int ordinal,String id,String scope,boolean explicit)throws Exception{
         StoredAudio saved=cache.read(cacheHost,id,scope,ordinal);
         if(saved!=null)return new AudioSegment(saved.audio,saved.timing,true);
-        if(offline)throw new NotSaved();
+        if(offline)throw new NotSaved();if(explicit&&cache.remaining()<4096)throw new IOException("Saved audio storage is full or unavailable.");
         if(!token.matches("[A-Za-z0-9_-]{32}")||ordinal<0)throw new IOException("Invalid segment");
         HttpURLConnection c=(HttpURLConnection)new URL(base+"/v1/phone/segment/"+token+"/"+ordinal).openConnection();
-        c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("X-OpenReader-Want-Word-Timing","1");if(cache.enabled()&&StoredAudio.validScope(scope))c.setRequestProperty("X-OpenReader-Want-Cache","1");
+        c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("X-OpenReader-Want-Word-Timing","1");if((explicit||cache.enabled())&&StoredAudio.validScope(scope))c.setRequestProperty("X-OpenReader-Want-Cache","1");
         try{
-            int status=c.getResponseCode();if(status!=200)throw new IOException("Audio segment unavailable (HTTP "+status+")");
+            int status=c.getResponseCode();if(status!=200)throw new HttpError(status,"","Audio segment unavailable (HTTP "+status+")");
             if(c.getContentType()==null||!c.getContentType().startsWith("audio/mpeg"))throw new IOException("Unexpected audio response");
             ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=c.getInputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>3200000)throw new IOException("Audio segment too large");}}
             byte[] data=out.toByteArray();if(data.length<4)throw new IOException("Empty audio segment");WordTiming timing=decodeWordTiming(c.getHeaderField("X-OpenReader-Word-Timing"),ordinal);
-            if(cache.enabled()&&StoredAudio.validScope(scope)&&scope.equals(c.getHeaderField("X-OpenReader-Render-Scope"))){
+            if((explicit||cache.enabled())&&StoredAudio.validScope(scope)&&scope.equals(c.getHeaderField("X-OpenReader-Render-Scope"))){
                 String text=decodeSentence(c.getHeaderField("X-OpenReader-Sentence"));
                 // Large sentences may exceed header limits; fetch the same verified render's text instead.
                 if(text==null)try{
@@ -127,10 +129,12 @@ final class PhoneApi {
                         JSONObject row=rows.optJSONObject(k);if(row!=null&&row.optInt("ordinal",-1)==ordinal){text=row.optString("text",null);break;}
                     }
                 }catch(Exception ignored){}
+                boolean savedNow=false;
                 if(text!=null&&!text.isEmpty())try{
-                    cache.save(cacheHost,id,new StoredAudio(scope,ordinal,text,data,timing));
+                    savedNow=cache.save(cacheHost,id,new StoredAudio(scope,ordinal,text,data,timing),explicit);
                 }catch(Exception ignored){}
-            }
+                if(explicit&&!savedNow)throw new IOException("Could not save this sentence. Check phone storage and retry.");
+            }else if(explicit)throw new IOException("The PC returned a different render identity. Choose the download again.");
             return new AudioSegment(data,timing,false);
         }finally{c.disconnect();}
     }

@@ -17,8 +17,8 @@ using Microsoft.Win32;
 
 namespace OpenReaderRemote {
 static partial class Setup {
-    const string Version="2.4", BridgeVersion="2.44", ExeName="OpenReader-Remote-Setup.exe";
-    const int BridgeCode=48, MinimumBridgeCode=26;
+    const string Version="2.5", BridgeVersion="2.46", ExeName="OpenReader-Remote-Setup.exe";
+    const int BridgeCode=50, MinimumBridgeCode=26;
     static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
     static string ProgramDir { get { return CurrentProgramDir(); } }
     static string Python(string dir) { return Path.Combine(dir,"python","python.exe"); }

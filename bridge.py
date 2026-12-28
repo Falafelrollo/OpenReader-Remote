@@ -4,8 +4,8 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
 PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-BRIDGE_VERSION = "2.44"
-BRIDGE_VERSION_CODE = 48
+BRIDGE_VERSION = "2.46"
+BRIDGE_VERSION_CODE = 50
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -331,9 +331,9 @@ def dispatch(method,path,body=None):
         if method=="GET":return voice_details(ident)
         if method=="POST":return change_voice(ident,body)
     if path.startswith("/v1/phone/"):
-        if path in ("/v1/phone/start","/v1/phone/stop"):
+        if path in ("/v1/phone/start","/v1/phone/stop","/v1/phone/download-start"):
             with MAINTENANCE_LOCK:
-                if path.endswith("/start"):ensure_not_maintaining()
+                if path in ("/v1/phone/start","/v1/phone/download-start"):ensure_not_maintaining()
                 return PHONE.path(method,path,body)
         return PHONE.path(method,path,body)
     if method=="GET" and path=="/v1/status":

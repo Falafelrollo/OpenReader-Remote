@@ -144,6 +144,7 @@ class PhoneStream:
             if not isinstance(token,str) or not TOKEN.fullmatch(token) or not self.session or self.session["token"]!=token: self.fail(404,"Phone session ended; press Play again.")
             return self.session
     def persist(self,s):
+        if s.get("download"):return
         k=s["keys"].get(s["ordinal"])
         if not k: return
         with self.lock:
@@ -169,16 +170,49 @@ class PhoneStream:
             return {"stopped":True,"ordinal":s["ordinal"]}
         finally:
             with self.lock:self.closing-=1
-    def start(self,ident,ordinal):
-        self.stop()
+    def download_plan(self,ident,start,end):
+        plan,keys,voice=self.plan(ident)
+        texts={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
+        scope=render_scope(ident,keys,texts,voice)
+        if start is None:start=min(keys)
+        if end is None:end=max(keys)+1
+        self.download_range(keys,start,end)
+        if not scope:self.fail(409,"This reading plan cannot be saved safely.")
+        words=sum(len(texts.get(n,"").split()) for n in range(start,end))
+        # 128 kbps, approximately 175 WPM at 1x, plus room for metadata.
+        size=max((end-start)*2048,round(words*60/175*16000*1.10))
+        return {"documentId":ident,"start":start,"end":end,"count":max(keys)+1,"renderScope":scope,
+            "voice":voice.get("voiceName") or voice.get("voice"),"words":words,"estimatedBytes":size,"ordinal":start}
+    def download_range(self,keys,start,end):
+        if type(start) is not int or type(end) is not int or not 0<=start<end<=max(keys)+1 or end-start>1_000_000:
+            self.fail(400,"Invalid or oversized download range")
+        if any(n not in keys or not keys[n] for n in range(start,end)):
+            self.fail(409,"The selected range contains unavailable sentences.")
+    def start(self,ident,ordinal,download_end=None,expected_scope=None):
+        download=download_end is not None
+        if download:
+            # OpenReader uses one canonical live session per document/render.
+            # Never replace a live phone or desktop session for a batch download.
+            with self.lock:
+                if self.session or self.closing:self.fail(423,"Pause phone playback and wait for its connection to close before downloading.")
+        else:self.stop()
         plan,keys,voice=self.plan(ident)
         if ordinal is None:
             ordinal=(plan.get("initialPosition") or {}).get("segmentOrdinal",min(keys))
         if ordinal not in keys:self.fail(400,"Sentence is not in this book")
-        # Hand off a running PC reader for the same document. Never stop another book.
+        text_rows={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
+        scope=render_scope(ident,keys,text_rows,voice)
+        if download:
+            self.download_range(keys,ordinal,download_end)
+            if not scope or scope!=expected_scope:self.fail(409,"The book or voice changed. Choose the download again.")
+        # Normal playback may hand off the same desktop book; downloads must wait.
         try: live=self.api("/reader")
-        except self.error:live={}
-        if live.get("source")=="live" and (live.get("document") or {}).get("id")==ident and live.get("playback") in ("playing","preparing"):
+        except self.error:
+            if download:raise
+            live={}
+        if download and live.get("source")=="live" and live.get("playback") in ("playing","preparing"):
+            self.fail(423,"Pause OpenReader Desktop playback before downloading.")
+        if not download and live.get("source")=="live" and (live.get("document") or {}).get("id")==ident and live.get("playback") in ("playing","preparing"):
             out=self.api("/reader/commands",{"type":"pause","documentId":ident}).get("outcome")
             if out not in ("done","sent"):self.fail(409,"Pause this book on the PC before starting the phone.")
         s0=self.api(f"/documents/{ident}/playback/sessions",{"planId":plan["planId"],"planSignature":plan["planSignature"],"ordinal":ordinal})
@@ -186,9 +220,7 @@ class PhoneStream:
         if not SID.fullmatch(sid) or not s0.get("sessionInstanceId"):self.fail(502,"OpenReader did not return a valid playback session")
         try:url=signed_audio_url(s0["audioUrl"],sid,ordinal)
         except (ValueError,KeyError):self.fail(502,"OpenReader returned an unexpected worker audio address")
-        text_rows={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
-        scope=render_scope(ident,keys,text_rows,voice)
-        s={"scope":scope,"texts":text_rows,"token":secrets.token_urlsafe(24),"sid":sid,"doc":ident,"instance":s0["sessionInstanceId"],"path":f"/documents/{ident}/playback/sessions/{sid}","start":ordinal,"ordinal":ordinal,"keys":keys,"count":max(keys)+1,"url":url,"last":time.monotonic(),"lastSaved":0}
+        s={"download":download,"end":download_end,"scope":scope,"texts":text_rows,"token":secrets.token_urlsafe(24),"sid":sid,"doc":ident,"instance":s0["sessionInstanceId"],"path":f"/documents/{ident}/playback/sessions/{sid}","start":ordinal,"ordinal":ordinal,"keys":keys,"count":max(keys)+1,"url":url,"last":time.monotonic(),"lastSaved":0}
         with self.lock:self.session=s
         try:self.cursor(s,True,True)
         except Exception:
@@ -226,7 +258,17 @@ class PhoneStream:
         return {"ordinal":n,"count":s["count"]}
     def segment_audio(self,token,n,with_timing=False,with_cache=False):
         s=self.current(token)
-        if n not in s["keys"] or n<s["start"] or n>s["ordinal"]+12:self.fail(400,"Invalid audio segment")
+        if s.get("download"):
+            if n not in s["keys"] or not s["start"]<=n<s["end"] or n<s["ordinal"]:self.fail(400,"Invalid download segment")
+            # Move the generation window directly to the next missing ordinal.
+            # Cache hits can skip large spans; no reading position is persisted.
+            self.current(token)
+            # If desktop playback resumed, yield rather than moving its cursor.
+            live=self.api("/reader")
+            if live.get("source")=="live" and live.get("playback") in ("playing","preparing"):
+                self.stop(token);self.fail(409,"Download paused because desktop playback resumed.")
+            s["ordinal"]=n
+        elif n not in s["keys"] or n<s["start"] or n>s["ordinal"]+12:self.fail(400,"Invalid audio segment")
         self.cursor(s,True,True)
         deadline=time.monotonic()+35
         while True:
@@ -275,6 +317,10 @@ class PhoneStream:
         except OSError:pass
     def path(self,method,path,body):
         if method!="POST" or not isinstance(body,dict):self.fail(400,"Invalid phone request")
+        if path=="/v1/phone/download-plan":
+            return self.download_plan(self.doc_id(body.get("documentId")),self.ordinal(body["start"]) if body.get("start") is not None else None,self.ordinal(body["end"]) if body.get("end") is not None else None)
+        if path=="/v1/phone/download-start":
+            return self.start(self.doc_id(body.get("documentId")),self.ordinal(body.get("start")),self.ordinal(body.get("end")),body.get("renderScope"))
         if path=="/v1/phone/prepare":return self.prepare(self.doc_id(body.get("documentId")))
         if path=="/v1/phone/text":return self.text_window(self.doc_id(body.get("documentId")),self.ordinal(body.get("ordinal")))
         if path=="/v1/phone/start":return self.start(self.doc_id(body.get("documentId")),self.ordinal(body["ordinal"]) if body.get("ordinal") is not None else None)

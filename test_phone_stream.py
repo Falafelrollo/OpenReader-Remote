@@ -136,6 +136,59 @@ class PhoneTests(unittest.TestCase):
    s=phone.start(ident,10);self.assertEqual(s['ordinal'],10);self.assertEqual(s['renderScope'],p['renderScope']);self.assertEqual(window['renderScope'],s['renderScope']);self.assertNotIn('url',s);t=phone.tick(s['token'],3500);self.assertEqual(t['ordinal'],11);self.assertEqual(t['timing'],[{'ordinal':10,'startMs':0,'endMs':3000},{'ordinal':11,'startMs':3000,'endMs':6000}]);self.assertEqual(phone.tick(s['token'],7000)['ordinal'],11)
    self.assertEqual(phone.segment_tick(s['token'],12)['ordinal'],12);self.assertEqual(phone.stop(s['token'])['ordinal'],12);self.assertEqual(phone.prepare(ident)['phoneResume'],12)
    with self.assertRaises(bridge.APIError):phone.current(s['token'])
+ def test_download_plan_exclusivity_and_position(self):
+  with tempfile.TemporaryDirectory() as d:
+   ident="a"*64;url="http://127.0.0.1:1234/v1/tts-playback/sessions/test/audio?token=abc"
+   live={"source":"saved"};created=[];cursors=[]
+   def api(path,obj=None):
+    if path.endswith("/voice"):return {"provider":"kokoro","voice":"am_michael"}
+    if path.endswith("/prepare"):return {"status":"ready","planId":"p","planSignature":"sig","initialPosition":{"segmentOrdinal":1},"segments":[{"ordinal":n,"segmentKey":str(n),"text":"Synthetic test sentence."} for n in range(5)]}
+    if path=="/reader":return live
+    if path.endswith("/sessions"):
+     created.append(obj);return {"sessionId":"test","sessionInstanceId":str(len(created)),"audioUrl":url}
+    if path.endswith("/cursor"):cursors.append(obj);return {"audioUrl":url}
+    raise AssertionError(path)
+   phone=PhoneStream(api,bridge.APIError,bridge.doc_id,bridge.OPENER,bridge.read_json,bridge.save_json,Path(d))
+   plan=phone.download_plan(ident,2,4);self.assertEqual((plan["start"],plan["end"],plan["words"]),(2,4,6));self.assertEqual(created,[])
+   whole=phone.download_plan(ident,None,None);self.assertEqual((whole["start"],whole["end"]),(0,5))
+   self.assertEqual(whole["renderScope"],plan["renderScope"])
+   with self.assertRaises(bridge.APIError):phone.download_plan(ident,3,7)
+   playback=phone.start(ident,1)
+   with self.assertRaises(bridge.APIError):phone.start(ident,2,4,plan["renderScope"])
+   self.assertEqual(phone.current(playback["token"])["ordinal"],1)
+   phone.stop(playback["token"]);before=(Path(d)/"phone_positions.json").read_bytes()
+   live.update(source="live",playback="playing")
+   with self.assertRaises(bridge.APIError):phone.start(ident,2,4,plan["renderScope"])
+   live.update(source="saved")
+   with self.assertRaises(bridge.APIError):phone.start(ident,2,4,"wrong")
+   dl=phone.start(ident,2,4,plan["renderScope"]);self.assertTrue(phone.current(dl["token"])["download"])
+   with self.assertRaises(bridge.APIError):phone.segment_audio(dl["token"],4)
+   # Fetch an exact numbered MP3 from the same relay used by the downloader.
+   frames=(bytes.fromhex("fffb90c4")+b"x"*413)*10
+   duration=round(10*1152000/44100);requested=round(duration*16)+2048
+   class Response:
+    status=206
+    headers={"Content-Type":"audio/mpeg","Content-Range":f"bytes 0-{requested-1}/100000"}
+    def __enter__(self):self.data=__import__("io").BytesIO(frames);return self
+    def __exit__(self,*args):pass
+    def read(self,n):return self.data.read(n)
+   old_api=phone.api
+   def download_api(path,obj=None):
+    if "/timeline?" in path:return {"segments":[{"ordinal":3,"segmentKey":"3","generated":True,"durationMs":duration}]}
+    return old_api(path,obj)
+   phone.api=download_api;phone.opener=Mock();phone.opener.open.return_value=Response()
+   handler=Mock();handler.headers={"X-OpenReader-Want-Cache":"1"}
+   phone.segment_relay(handler,dl["token"],3)
+   handler.wfile.write.assert_called_once_with(frames)
+   headers=dict((call.args[0],call.args[1]) for call in handler.send_header.call_args_list)
+   self.assertEqual(headers["X-OpenReader-Render-Scope"],plan["renderScope"])
+   self.assertEqual(gzip.decompress(base64.b64decode(headers["X-OpenReader-Sentence"])),b"Synthetic test sentence.")
+   self.assertEqual(cursors[-1]["ordinal"],3)
+   self.assertEqual((Path(d)/"phone_positions.json").read_bytes(),before)
+   # Real listening wins; cancelling the batch must not overwrite progress.
+   playback2=phone.start(ident,3);self.assertFalse(phone.current(playback2["token"])["download"])
+   self.assertEqual((Path(d)/"phone_positions.json").read_bytes(),before)
+   with self.assertRaises(bridge.APIError):phone.current(dl["token"])
  def test_cloud_refused(self):
   with tempfile.TemporaryDirectory() as d:
    phone=PhoneStream(Mock(return_value={'provider':'openai'}),bridge.APIError,bridge.doc_id,bridge.OPENER,bridge.read_json,bridge.save_json,Path(d))

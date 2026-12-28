@@ -54,7 +54,7 @@ final class StoredAudio {
         File tmp=File.createTempFile("pending-",".tmp",parent);
         try{
             try(FileOutputStream out=new FileOutputStream(tmp)){out.write(data);out.getFD().sync();}
-            Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            try{Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}catch(AtomicMoveNotSupportedException unsupported){Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING);}
         }finally{if(tmp.exists())tmp.delete();}
     }
 }
