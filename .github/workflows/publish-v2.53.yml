@@ -1,0 +1,21 @@
+name: Publish signed Android v2.53
+on:
+  push:
+    branches:
+      - release/v2.53
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/d6ecee0160b8bd20d795eae28942cfd2e2761de5" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'f0c190e01954c33d6dfbad4be0fac345eab5b5d772f79732897afd116d9c2847  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==57 and m["versionName"]=="2.53" and m["commit"]=="cfef771e8c17c61b6798af1e5d9be521e9b07c4b" and m["sha256"]=="f0c190e01954c33d6dfbad4be0fac345eab5b5d772f79732897afd116d9c2847" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.53 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "cfef771e8c17c61b6798af1e5d9be521e9b07c4b" --title "OpenReader Remote v2.53 (development preview)" --notes "Offline resume preserves the true checkpoint. New offline books start at the first available chapter. Saved audio coverage verifies record checksums and repeat downloads repair damaged records. No bridge update required." --latest
