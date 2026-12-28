@@ -4,8 +4,8 @@ from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
 PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-BRIDGE_VERSION = "2.46"
-BRIDGE_VERSION_CODE = 50
+BRIDGE_VERSION = "2.47"
+BRIDGE_VERSION_CODE = 51
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -139,9 +139,44 @@ def skip_sentence(ident, direction):
 
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from phone_stream import PhoneStream
+from phone_stream import PhoneStream, BackgroundBook, SID
 from update_channel import latest as latest_update, payload as update_payload, UpdateError
 PHONE=PhoneStream(api,APIError,doc_id,OPENER,read_json,save_json,STATE)
+
+def background_read_session(ident,plan,scope):
+    # A real phone player owns the live session. Never re-prepare it;
+    # if none exists, prepare an inactive reader identity for this book.
+    with MAINTENANCE_LOCK:
+        ensure_not_maintaining()
+        with PHONE.lock:
+            current=PHONE.session
+            if current and current["doc"]==ident:
+                if current.get("scope")!=scope or current.get("download"):
+                    raise APIError(423,{"error":"Wait for the other playback or download session to finish."})
+                return current["sid"]
+        live=api("/reader")
+        if live.get("source")=="live" and (live.get("document") or {}).get("id")==ident and live.get("playback") in ("playing","preparing"):
+            raise APIError(423,{"error":"Start the phone player first; the desktop is using this book."})
+        result=api(f"/documents/{ident}/playback/sessions",{"planId":plan["planId"],"planSignature":plan["planSignature"],"ordinal":0})
+        sid=result.get("sessionId","")
+        if not isinstance(sid,str) or not SID.fullmatch(sid):raise APIError(502,{"error":"Invalid reader session"})
+        return sid
+
+def background_export_stream(ident,url):
+    base,resource,meta=discover()
+    u=urllib.parse.urlsplit(urllib.parse.urljoin(base+"/",url))
+    expected=urllib.parse.urlsplit(base)
+    if (u.scheme,u.hostname,u.port)!=(expected.scheme,expected.hostname,expected.port) or u.username or u.password or u.fragment or u.query or not re.fullmatch(r"/api/v1/documents/"+re.escape(ident)+r"/audiobooks/files/[a-f0-9]{64}",u.path):
+        raise APIError(502,{"error":"Unexpected local audiobook download URL"})
+    request=urllib.request.Request(u.geturl(),headers={"Authorization":"Bearer "+token_for(base,resource,meta),"Accept":"audio/mpeg"})
+    try:
+        response=OPENER.open(request,timeout=60)
+        if response.status!=200 or response.headers.get("Content-Type","").split(";")[0]!="audio/mpeg":
+            response.close();raise APIError(502,{"error":"Unexpected local audiobook format"})
+        return response
+    except (OSError,ValueError) as e:raise APIError(503,{"error":"Could not read the local audiobook."}) from None
+
+BACKGROUND=BackgroundBook(PHONE,api,APIError,background_read_session,background_export_stream)
 
 def manager_dir():
     return STATE/"bridge-manager"
@@ -149,6 +184,17 @@ def manager_dir():
 def manager_status():
     # Only small, fixed, non-private values from the local manager are exposed.
     now=time.time()
+    # Read pending before status: the manager publishes checking before
+    # consuming the request ID, so a consumed terminal result is fresh.
+    pending=None
+    try:
+        existing=read_json(manager_dir()/"request.json")
+        try:handled=(manager_dir()/"last-request.txt").read_text(encoding="utf-8").strip()
+        except FileNotFoundError:handled=""
+        if not isinstance(existing,dict):raise ValueError("Invalid request")
+        if existing and (not isinstance(existing.get("id"),str) or not re.fullmatch(r"[a-f0-9]{32}",existing["id"]) or type(existing.get("created")) not in (int,float)):raise ValueError("Invalid request")
+        pending=bool(existing and existing.get("id")!=handled and -5<=now-existing["created"]<=300)
+    except (OSError,ValueError,TypeError,AttributeError):pass
     try:
         raw=read_json(manager_dir()/"status.json")
         stamp=raw.get("updated")
@@ -172,7 +218,7 @@ def manager_status():
     message=messages[state] if managed else "Open the new Windows bridge manager on the PC. It must own the running bridge."
     if managed and not online:message="The PC bridge manager is not running. Reopen it from Windows."
     elif summary in ("Bridge is up to date.","Update failed; previous bridge restored.","Update failed; automatic rollback needs PC attention.","Could not verify the bridge release.","Bridge update failed. Check the PC manager."):message=summary
-    return {"managed":managed,"version":BRIDGE_VERSION,"managerOnline":online,"state":state,"availableVersion":available,"message":message}
+    return {"managed":managed,"version":BRIDGE_VERSION,"managerOnline":online,"state":state,"availableVersion":available,"message":message,"requestPending":pending}
 
 def manager_request(body):
     if not isinstance(body,dict) or body.get("action") not in ("check","install"):
@@ -201,6 +247,7 @@ def manager_request(body):
         save_json(pending,{"id":secrets.token_hex(16),"action":action,"version":target,"created":time.time()})
         status["state"]="checking" if action=="check" else "waiting"
         status["message"]="Bridge update request sent to the PC."
+        status["requestPending"]=True
         return status
 
 def phone_busy(ident=None):
@@ -330,6 +377,13 @@ def dispatch(method,path,body=None):
         ident=match.group(1)
         if method=="GET":return voice_details(ident)
         if method=="POST":return change_voice(ident,body)
+    if path in ("/v1/phone/background-start","/v1/phone/background-ready","/v1/phone/background-stop"):
+        if method!="POST" or not isinstance(body,dict):raise APIError(400,{"error":"Invalid background request"})
+        if path.endswith("background-start"):
+            ensure_not_maintaining()
+            return BACKGROUND.start(doc_id(body.get("documentId")),body.get("renderScope"))
+        if path.endswith("background-ready"):return BACKGROUND.ready(body.get("token"),PHONE.ordinal(body.get("ordinal")))
+        return BACKGROUND.stop(body.get("token"))
     if path.startswith("/v1/phone/"):
         if path in ("/v1/phone/start","/v1/phone/stop","/v1/phone/download-start"):
             with MAINTENANCE_LOCK:
@@ -392,6 +446,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 try: self.wfile.write(raw)
                 except (BrokenPipeError,ConnectionResetError): pass
                 return
+            background=re.fullmatch(r"/v1/phone/background-segment/([A-Za-z0-9_-]{32})/([0-9]{1,8})",self.path)
+            if self.command=="GET" and background:
+                BACKGROUND.relay(self,background.group(1),int(background.group(2)));return
             segment=re.fullmatch(r"/v1/phone/segment/([A-Za-z0-9_-]{32})/([0-9]{1,8})",self.path)
             if self.command=="GET" and segment:
                 PHONE.segment_relay(self,segment.group(1),int(segment.group(2)));return

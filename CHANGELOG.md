@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.47 (development preview)
+- Full-book downloads run an independent OpenReader audiobook render while normal phone playback continues. Complete export chapters are split losslessly at verified exact MP3 frame boundaries with canonical word timing and stored in the same private phone cache. Pause transfer without cancelling PC rendering; resume reuses saved audio.
+- Opt in to automatic whole-book rendering and downloading when starting online playback in Options > Saved audio & offline mode. No automatic download is enabled by default; one active transfer at a time, storage limits still apply. Chapter-only downloads remain separate, bounded playback-session downloads.
+- PC bridge update popup automatically checks once when opened; Install appears only for a freshly confirmed newer update, otherwise Done. No automatic installation. PC bridge 2.47 required for concurrent full-book downloads.
+
 ## 2.46 (development preview)
 - Download the current chapter, any selected chapter or the whole selected book in Options, with approximate storage estimates, a foreground progress notification and pause/resume. Existing saved segments are reused; a partial download stays available. Playback takes priority over downloads, which wait for playback to pause rather than replacing its session.
 - Select internal or removable SD-card app-specific storage, with limits up to 128 GB. Previously saved audio remains at its original location and can be accessed by switching back. Offline mode starts at an available saved sentence when the previous position is not saved. Bridge 2.46 required for explicit downloads.

@@ -2,7 +2,7 @@ import unittest,tempfile,urllib.parse,base64,gzip,json,hashlib
 from pathlib import Path
 from unittest.mock import Mock
 import bridge
-from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment,read_mp3_segment,word_timing_header,render_scope,sentence_header
+from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment,read_mp3_segment,word_timing_header,render_scope,sentence_header,BackgroundBook
 class PhoneTests(unittest.TestCase):
  def test_whole_frame_cut(self):
   frames=[bytes.fromhex("fffb90c4")+b"x"*413,bytes.fromhex("fffb92c4")+b"y"*414]*6
@@ -189,6 +189,44 @@ class PhoneTests(unittest.TestCase):
    playback2=phone.start(ident,3);self.assertFalse(phone.current(playback2["token"])["download"])
    self.assertEqual((Path(d)/"phone_positions.json").read_bytes(),before)
    with self.assertRaises(bridge.APIError):phone.current(dl["token"])
+ def test_background_export_is_independent_and_lossless(self):
+  ident="a"*64;scope_id="tts-live-"+"b"*48
+  keys={n:str(n) for n in range(4)};texts={n:f"Original synthetic sentence {n}." for n in keys}
+  voice={"provider":"kokoro","voice":"am_michael","model":"kokoro","modelSpeed":1}
+  scope=render_scope(ident,keys,texts,voice)
+  plan={"planId":"p","planSignature":"signature","segments":[{"ordinal":n,"segmentKey":keys[n],"text":texts[n]} for n in keys]}
+  raw=[(bytes.fromhex("fffb90c4")+bytes([n])*413)*10 for n in keys]
+  duration=round(10*1152000/44100);called=[];rendered=[2];bad=[False]
+  def api(path,obj=None):
+   called.append((path,obj))
+   if path.endswith("/audiobooks"):
+    if obj.get("chapter") is None:return {"id":"whole"}
+    return {"id":"chapter-"+str(obj["chapter"]),"status":"ready","downloadUrl":"/chapter/"+str(obj["chapter"])}
+   if path.endswith("/audiobooks/whole"):
+    return {"status":"generating" if rendered[0]<4 else "ready","segments":{"plannedSegments":4,"completedSegments":rendered[0],"chapters":[{"index":i,"plannedSegments":2,"completedSegments":min(2,max(0,rendered[0]-i*2)),"skippedSegments":0} for i in range(2)]}}
+   if "/timeline?" in path:
+    self.assertIn("tts-export-document-"+"b"*48,path)
+    start=int(path.split("minOrdinal=")[1].split("&")[0]);limit=int(path.split("limit=")[1].split("&")[0])
+    return {"segments":[{"ordinal":n,"segmentKey":keys[n],"durationMs":duration,"generated":True} for n in range(start,start+limit)]}
+   raise AssertionError(path)
+  phone=Mock();phone.plan.return_value=(plan,keys,voice)
+  def open_export(doc,url):
+   self.assertEqual(doc,ident);i=int(url.rsplit("/",1)[1])
+   return __import__("io").BytesIO(b"".join(raw[i*2:i*2+2])+(b"extra" if bad[0] else b""))
+  reader=Mock(return_value=scope_id)
+  bg=BackgroundBook(phone,api,bridge.APIError,reader,open_export)
+  j=bg.start(ident,scope);token=j["token"];self.assertEqual(j["renderScope"],scope)
+  self.assertTrue(bg.ready(token,0)["ready"]);self.assertEqual(bg.segment(token,0)[0],raw[0]);self.assertEqual(bg.segment(token,1)[0],raw[1])
+  self.assertTrue(bg.ready(token,1)["ready"]);self.assertFalse(bg.ready(token,2)["ready"])
+  self.assertEqual(bg.ready(token,2)["rendered"],2)
+  rendered[0]=4;self.assertTrue(bg.ready(token,2)["ready"])
+  bad[0]=True
+  with self.assertRaises(bridge.APIError):bg.segment(token,2)
+  bad[0]=False;self.assertEqual(bg.segment(token,2)[0],raw[2]);self.assertEqual(bg.segment(token,3)[0],raw[3])
+  self.assertEqual(bg.stop(token),{"stopped":True})
+  self.assertFalse(any("/cursor" in path or "/cancel" in path for path,_ in called))
+  self.assertEqual(len([1 for path,obj in called if path.endswith("/audiobooks") and obj.get("chapter") is None]),1)
+  with self.assertRaises(bridge.APIError):bg.segment(token,0)
  def test_cloud_refused(self):
   with tempfile.TemporaryDirectory() as d:
    phone=PhoneStream(Mock(return_value={'provider':'openai'}),bridge.APIError,bridge.doc_id,bridge.OPENER,bridge.read_json,bridge.save_json,Path(d))

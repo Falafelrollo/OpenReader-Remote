@@ -50,6 +50,17 @@ final class PhoneCache {
     synchronized long remaining(){return Math.max(0,Math.min(freeBytes(),limit()*MB-usage()));}
     static synchronized PhoneCache get(Context c){if(instance==null)instance=new PhoneCache(c.getApplicationContext());return instance;}
     boolean enabled(){return prefs.getBoolean(ENABLED,true);}
+    boolean autoWhole(){return prefs.getBoolean("auto_whole",false);}
+    void autoWhole(boolean value){prefs.edit().putBoolean("auto_whole",value).apply();}
+    synchronized boolean complete(String host,String id,String render,int start,int end){
+        try{
+            File folder=scope(host,id,render);if(!new File(folder,"complete-"+start+"-"+end).isFile())return false;
+            for(int n=start;n<end;n++)if(!audio(host,id,render,n).isFile())return false;return true;
+        }catch(Exception e){return false;}
+    }
+    synchronized void markComplete(String host,String id,String render,int start,int end){
+        try{write(new File(scope(host,id,render),"complete-"+start+"-"+end),new byte[]{1},true);}catch(Exception ignored){}
+    }
     boolean offline(){return prefs.getBoolean(OFFLINE,false);}
     void offline(boolean value){prefs.edit().putBoolean(OFFLINE,value).apply();}
     int limit(){return Math.max(256,Math.min(131072,prefs.getInt(LIMIT,1024)));}

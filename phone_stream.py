@@ -1,5 +1,5 @@
 from __future__ import annotations
-import base64, gzip, hashlib, io, json, math, re, secrets, threading, time, urllib.parse, urllib.request, urllib.error
+import base64, gzip, hashlib, io, json, math, re, secrets, tempfile, threading, time, urllib.parse, urllib.request, urllib.error
 
 TOKEN=re.compile(r"[A-Za-z0-9_-]{32}\Z")
 SID=re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
@@ -362,3 +362,157 @@ class PhoneStream:
             time.sleep(5)
             with self.lock:s=self.session
             if s and time.monotonic()-s["last"]>40:self.stop(s["token"])
+
+class BackgroundBook:
+    """Independent whole-document export generation. The download never seeks
+    or activates the live playback session. Completed export chapter MP3s are
+    losslessly split using verified canonical timeline frame counts.
+    """
+    def __init__(self,phone,api,api_error,read_session,open_export):
+        self.phone,self.api,self.error=phone,api,api_error
+        self.read_session,self.open_export=read_session,open_export
+        self.lock=threading.RLock();self.job=None
+    def fail(self,status,msg):raise self.error(status,{"error":msg})
+    def current(self,token):
+        j=self.job
+        if not isinstance(token,str) or not TOKEN.fullmatch(token) or j is None or j["token"]!=token:
+            self.fail(404,"Background transfer ended; resume the download.")
+        return j
+    def drop_group(self,j):
+        if j.get("file") is not None:j["file"].close()
+        j["file"]=None;j["index"]={};j["loaded"]=-1
+    def start(self,ident,expected):
+        with self.lock:
+            plan,keys,voice=self.phone.plan(ident)
+            texts={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
+            scope=render_scope(ident,keys,texts,voice)
+            if not scope or scope!=expected:self.fail(409,"The book or voice changed. Choose the download again.")
+            count=max(keys)+1;self.phone.download_range(keys,0,count)
+            old=self.job
+            if old and old["doc"]==ident and old["scope"]==scope:
+                return {"token":old["token"],"renderScope":scope,"count":count}
+            # Derive the released export session id from the authorized live
+            # canonical id; never guess a storage key or mint a worker token.
+            sid=self.read_session(ident,plan,scope)
+            match=re.fullmatch(r"tts-live-([a-f0-9]{48})",sid)
+            if not match:self.fail(409,"This OpenReader version does not support verified background transfer.")
+            settings={"provider":"kokoro","format":"mp3","speed":1,"includeProgress":True}
+            for k in ("model","voice","modelSpeed"):
+                if voice.get(k) is not None:settings[k]=voice[k]
+            path=f"/documents/{ident}/audiobooks"
+            result=self.api(path,settings)
+            aid=result.get("id","")
+            if not isinstance(aid,str) or not SID.fullmatch(aid):self.fail(502,"Invalid audiobook job")
+            if old:self.drop_group(old)
+            self.job={"token":secrets.token_urlsafe(24),"doc":ident,"scope":scope,"count":count,"keys":keys,"texts":texts,
+                "plan":plan,"sid":"tts-export-document-"+match[1],"settings":settings,"path":path,"aid":aid,
+                "groups":{},"artifacts":{},"file":None,"index":{},"loaded":-1,"rendered":0}
+            return {"token":self.job["token"],"renderScope":scope,"count":count}
+    def group_for(self,j,segments,n):
+        if not isinstance(segments,dict):return None
+        chapters=segments.get("chapters")
+        if not isinstance(chapters,list) or not chapters:return None
+        if segments.get("plannedSegments")!=j["count"]:self.fail(409,"Export and playback plans differ.")
+        cursor=0;selected=None
+        for i,row in enumerate(chapters):
+            planned=row.get("plannedSegments")
+            if row.get("index")!=i or type(planned) is not int or planned<=0:self.fail(502,"Invalid audiobook chapter list")
+            end=cursor+planned
+            if cursor<=n<end:selected=(i,cursor,end,row)
+            cursor=end
+        if cursor!=j["count"] or selected is None:self.fail(409,"Export chapter boundaries do not match the reading plan.")
+        return selected
+    def ready(self,token,n):
+        with self.lock:
+            j=self.current(token)
+            if type(n) is not int or not 0<=n<j["count"]:self.fail(400,"Invalid background sentence")
+            if any(start<=n<end for start,end,_ in j["groups"].values()):
+                return {"ready":True,"rendered":j["rendered"],"count":j["count"]}
+            whole=self.api(j["path"]+"/"+j["aid"]);segments=whole.get("segments")
+            group=self.group_for(j,segments,n)
+            progress=segments.get("completedSegments",0) if isinstance(segments,dict) else 0
+            rendered=max(0,min(j["count"],progress)) if type(progress) is int else 0
+            j["rendered"]=rendered
+            report={"ready":False,"rendered":rendered,"count":j["count"]}
+            if group is None:
+                if whole.get("status") in ("failed","cancelled","stopped","usage_limited","interrupted"):self.fail(409,"OpenReader background rendering stopped. Resume the download.")
+                return report
+            i,start,end,g=group
+            skipped=g.get("skippedSegments",0)
+            if type(skipped) is int and skipped>0:self.fail(409,"OpenReader skipped audio in this chapter. The book is not fully saved.")
+            if g.get("completedSegments")!=end-start:
+                if whole.get("status") in ("failed","cancelled","stopped","usage_limited","interrupted"):self.fail(409,"OpenReader background rendering stopped. Resume the download.")
+                return report
+            artifact=j["artifacts"].get(i)
+            if artifact is None:
+                artifact=self.api(j["path"],{**j["settings"],"chapter":i})
+            elif artifact.get("status")!="ready":
+                aid=artifact.get("id","")
+                if not isinstance(aid,str) or not SID.fullmatch(aid):self.fail(502,"Invalid chapter export job")
+                artifact=self.api(j["path"]+"/"+aid)
+            j["artifacts"][i]=artifact
+            if artifact.get("status") in ("failed","cancelled","stopped","usage_limited","interrupted"):self.fail(409,"Chapter export did not finish. Resume the download.")
+            if artifact.get("status")!="ready":return report
+            if not isinstance(artifact.get("downloadUrl"),str):self.fail(502,"Chapter audio URL unavailable")
+            j["groups"][i]=(start,end,artifact["downloadUrl"])
+            return {**report,"ready":True}
+    def timeline(self,j,start,end):
+        sid=j["sid"];rows=[]
+        for n in range(start,end,128):
+            limit=min(128,end-n)
+            path=lambda v:f"/documents/{j['doc']}/playback/sessions/{v}/timeline?minOrdinal={n}&limit={limit}&rows=window"
+            try:r=self.api(path(sid))
+            except self.error as e:
+                if e.status not in (404,410):raise
+                # A long export can outlive its timeline lease. Read the
+                # same render's live timeline, without moving its cursor.
+                sid=self.read_session(j["doc"],j["plan"],j["scope"]);r=self.api(path(sid))
+            batch=r.get("segments",[])
+            if len(batch)!=limit:self.fail(409,"Canonical export timeline is incomplete.")
+            for row,ordinal in zip(batch,range(n,n+limit)):
+                if row.get("ordinal")!=ordinal or row.get("segmentKey")!=j["keys"].get(ordinal) or not (row.get("generated") or row.get("audioState")=="ready"):
+                    self.fail(409,"Export audio does not match the selected book and voice.")
+                rows.append(row)
+        return rows
+    def load_group(self,j,i,start,end,url):
+        rows=self.timeline(j,start,end)
+        # One chapter at a time; large groups spill to an automatically
+        # closed temporary file, not RAM. Never publish until EOF matches.
+        tmp=tempfile.TemporaryFile();index={}
+        try:
+            with self.open_export(j["doc"],url) as r:
+                for n,row in zip(range(start,end),rows):
+                    duration=row.get("durationMs")
+                    raw=read_mp3_segment(r,duration);offset=tmp.tell();tmp.write(raw)
+                    index[n]=(offset,len(raw),word_timing_header(row,n,duration))
+                if r.read(1):self.fail(409,"Export MP3 contains extra frames; refusing to misalign text.")
+            self.drop_group(j);j["file"]=tmp;j["index"]=index;j["loaded"]=i
+        except (ValueError,OSError) as exc:
+            tmp.close();self.fail(409,"Export MP3 frames did not match the sentence timeline.")
+        except Exception:
+            tmp.close();raise
+    def segment(self,token,n):
+        with self.lock:
+            j=self.current(token)
+            match=next(((i,*g) for i,g in j["groups"].items() if g[0]<=n<g[1]),None)
+            if match is None:self.fail(503,"Background chapter is still rendering.")
+            i,start,end,url=match
+            if j["loaded"]!=i:self.load_group(j,i,start,end,url)
+            offset,length,timing=j["index"][n];j["file"].seek(offset)
+            data=read_exact(j["file"],length)
+            return data,timing,j["scope"],sentence_header(j["texts"].get(n))
+    def relay(self,handler,token,n):
+        raw,timing,scope,text=self.segment(token,n)
+        handler.send_response(200);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Content-Length",str(len(raw)));handler.send_header("Cache-Control","no-store")
+        handler.send_header("X-OpenReader-Render-Scope",scope)
+        if timing:handler.send_header("X-OpenReader-Word-Timing",timing)
+        if text:handler.send_header("X-OpenReader-Sentence",text)
+        handler.end_headers()
+        try:handler.wfile.write(raw)
+        except OSError:pass
+    def stop(self,token):
+        with self.lock:
+            j=self.current(token);self.drop_group(j);self.job=None
+        # The requested OpenReader whole-book generation continues; the
+        # same cached export can be resumed later without rendering twice.
+        return {"stopped":True}

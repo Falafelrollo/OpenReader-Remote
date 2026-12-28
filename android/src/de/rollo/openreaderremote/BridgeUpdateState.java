@@ -15,6 +15,43 @@ final class BridgeUpdateState {
         return managed&&online&&"complete".equals(state)&&version.matches("[0-9]{1,6}(\\.[0-9]{1,6}){1,2}")
             &&(requestedVersion==null||requestedVersion.isEmpty()||requestedVersion.equals(version));
     }
+    /**
+     * A check POST is acknowledged before the PC manager consumes it.
+     * Never offer a cached release while waiting for the fresh check result.
+     */
+    static final class OpeningCheck {
+        private BridgeUpdateState baseline;
+        private boolean started,waiting,sawChecking,confirmed,timedOut,submitted,acknowledged;
+        boolean begin(BridgeUpdateState s){
+            if(started)return false;
+            started=true;baseline=s;
+            if(s.canCheck()){waiting=true;submitted=true;return true;}
+            if(s.managed&&s.online&&"checking".equals(s.state)){waiting=true;sawChecking=true;}
+            return false;
+        }
+        void observe(BridgeUpdateState s,boolean authoritative,boolean pendingKnown,boolean pending){
+            if(!waiting||!s.managed||!s.online)return;
+            if(!authoritative){
+                if(submitted&&"checking".equals(s.state))acknowledged=true;
+                return;
+            }
+            if("checking".equals(s.state)){sawChecking=true;return;}
+            if(s.busy()||pendingKnown&&pending)return;
+            // A GET may still show the exact state from before the POST.
+            // New managers may also report an explicit pending-request flag.
+            boolean changed=baseline!=null&&(!baseline.state.equals(s.state)||!baseline.available.equals(s.available)||!baseline.version.equals(s.version)||!baseline.message.equals(s.message));
+            if(sawChecking||changed||acknowledged&&pendingKnown&&!pending){
+                waiting=false;confirmed=true;
+            }
+        }
+        void timeout(){if(waiting){waiting=false;timedOut=true;}}
+        boolean waiting(){return waiting;}
+        boolean timedOut(){return timedOut;}
+        boolean canOfferInstall(BridgeUpdateState s){return confirmed&&!waiting&&s!=null&&s.canInstall();}
+        boolean confirmed(){return confirmed;}
+        boolean started(){return started;}
+        boolean sawChecking(){return sawChecking;}
+    }
     static boolean newer(String candidate,String current){
         if(candidate==null||current==null||
             !candidate.matches("[0-9]{1,6}(\\.[0-9]{1,6}){1,2}")||

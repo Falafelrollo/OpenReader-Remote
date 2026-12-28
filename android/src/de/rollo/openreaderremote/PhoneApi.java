@@ -106,15 +106,16 @@ final class PhoneApi {
             String text=out.toString("UTF-8");return text.isEmpty()?null:text;
         }catch(Exception e){return null;}
     }
-    AudioSegment segment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,false);}
-    AudioSegment downloadSegment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,true);}
-    private AudioSegment segment(String token,int ordinal,String id,String scope,boolean explicit)throws Exception{
+    AudioSegment segment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,false,false);}
+    AudioSegment downloadSegment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,true,false);}
+    AudioSegment backgroundSegment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,true,true);}
+    private AudioSegment segment(String token,int ordinal,String id,String scope,boolean explicit,boolean background)throws Exception{
         StoredAudio saved=cache.read(cacheHost,id,scope,ordinal);
         if(saved!=null)return new AudioSegment(saved.audio,saved.timing,true);
         if(offline)throw new NotSaved();if(explicit&&cache.remaining()<4096)throw new IOException("Saved audio storage is full or unavailable.");
         if(!token.matches("[A-Za-z0-9_-]{32}")||ordinal<0)throw new IOException("Invalid segment");
-        HttpURLConnection c=(HttpURLConnection)new URL(base+"/v1/phone/segment/"+token+"/"+ordinal).openConnection();
-        c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("X-OpenReader-Want-Word-Timing","1");if((explicit||cache.enabled())&&StoredAudio.validScope(scope))c.setRequestProperty("X-OpenReader-Want-Cache","1");
+        HttpURLConnection c=(HttpURLConnection)new URL(base+"/v1/phone/"+(background?"background-segment/":"segment/")+token+"/"+ordinal).openConnection();
+        c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(background?120000:40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("X-OpenReader-Want-Word-Timing","1");if((explicit||cache.enabled())&&StoredAudio.validScope(scope))c.setRequestProperty("X-OpenReader-Want-Cache","1");
         try{
             int status=c.getResponseCode();if(status!=200)throw new HttpError(status,"","Audio segment unavailable (HTTP "+status+")");
             if(c.getContentType()==null||!c.getContentType().startsWith("audio/mpeg"))throw new IOException("Unexpected audio response");

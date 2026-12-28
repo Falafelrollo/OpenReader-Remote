@@ -2,7 +2,7 @@
 
 A native Android companion for OpenReader Desktop on Windows. Listen on your phone to locally generated Kokoro narration from your PC, even away from home, using a private Tailscale connection.
 
-**Status:** public development preview, v2.46. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
+**Status:** public development preview, v2.47. Desktop and phone streaming have been exercised on real devices, but lock-screen reliability and other edge cases are still under testing. This is an independent companion, not an official OpenReader product.
 
 ## Features
 - A phone-first Player tab, separate Desktop Remote and Options tabs. Play/pause, skip, speed and book navigation stay together.
@@ -10,7 +10,7 @@ A native Android companion for OpenReader Desktop on Windows. Listen on your pho
 - Silent RSVP speed reading: switch from Read along, independently choose 150-1200 WPM with minus/plus controls, customize RSVP text size, crisp colors, focus letter and word background separately, preserve your per-book reading word locally and resume audio from the same sentence.
 - Customize the app in Options > Appearance: nine themes, rounded or subtle controls, independently adjustable read-along text colors, intensity and size and app-only brightness with preview, natural or top-pinned audio following, and optional spoken-word highlighting (bridge v2.34+).
 - Control playback on the PC or stream PC-generated audio directly to Android.
-- Options > Saved audio & offline mode: retain streamed MP3 segments, text and optional word timing in app-private storage (bridge 2.44+), replay saved audio, and choose a storage limit. Offline playback stops at an unsaved sentence. Options > Download chapters or book (bridge 2.46+) explicitly preloads the current/selected chapter or whole selected book, with storage estimates, progress, pause/resume and reuse of saved audio. Select internal or removable SD-card storage in Options; previous files are retained at their original location.
+- Options > Saved audio & offline mode: retain streamed MP3 segments, text and optional word timing in app-private storage (bridge 2.44+), replay saved audio, and choose a storage limit. Offline playback stops at an unsaved sentence. Options > Download chapters or book (bridge 2.46+) explicitly preloads the current/selected chapter or whole selected book, with storage estimates, progress, pause/resume and reuse of saved audio. Bridge 2.47+ whole-book downloads render in the background while listening and save completed chapters; opt in to Auto-download whole book to start automatically on playback. Select internal or removable SD-card storage in Options; previous files are retained at their original location.
 - Background media service, play/pause, automatic resume after temporary audio interruption, skip, narration speed, and app-only volume boost (0 to +18 dB, default +12 dB).
 - Read-along highlighting (open by tapping the Now listening card), continuous text scrolling, tap-to-seek, current-chapter navigation and local phone bookmarks (add them from the Bookmarks popup).
 - Long-press a sentence to confirm a reusable auto-skip prefix (e.g. TL note:) or standalone chapter-number marker (#number). Manage rules in Options; matching sentence segments are skipped during phone playback.
@@ -23,11 +23,11 @@ A native Android companion for OpenReader Desktop on Windows. Listen on your pho
 
 ## Getting started
 
-Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.46/OpenReader-Remote-Setup.exe). It bundles Python, guides authorization and private Tailscale Serve, and stays available in the Windows system tray for managing the PC bridge. Manager 2.5 can migrate a verified older wizard installation after you confirm and pause playback. The unsigned installer may prompt Windows SmartScreen; verify its source and checksum. Manual source setup remains available below.
+Windows 10/11 x64: download [OpenReader Remote Setup for Windows](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.47/OpenReader-Remote-Setup.exe). It bundles Python, guides authorization and private Tailscale Serve, and stays available in the Windows system tray for managing the PC bridge. Manager 2.6 can migrate a verified older wizard installation after you confirm and pause playback. The unsigned installer may prompt Windows SmartScreen; verify its source and checksum. Manual source setup remains available below.
 
 1. Install and start [OpenReader Desktop](https://github.com/richardr1126/openreader). Download and select a local Kokoro voice.
 2. Install [Tailscale](https://tailscale.com/download) on Windows and Android, then sign in to the same tailnet.
-3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.46/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
+3. Download and run [OpenReader-Remote-Setup.exe (Windows x64)](https://github.com/Falafelrollo/OpenReader-Remote/releases/download/v2.47/OpenReader-Remote-Setup.exe), or install Python 3 and follow the manual bridge instructions. Enable private Tailscale Serve.
 4. Download and install the [signed Android APK](https://github.com/Falafelrollo/OpenReader-Remote/releases/latest), enter the private Tailscale HTTPS URL and pairing key, and open the **Player** tab.
 
 See [Installation and setup](docs/INSTALL.md) for all steps. See [Building and testing](docs/BUILD.md) to create the APK from source.

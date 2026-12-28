@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
-    private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
+    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="";private int ordinal=0,count=0,pcOrdinal=0,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,previewText,speedLabel,boostLabel,batteryStatus;private ProgressBar progress;private final ExecutorService previewLoader=Executors.newSingleThreadExecutor();private final PlayerScreenModel.Preview preview=new PlayerScreenModel.Preview();private PhoneApi previewApi;private boolean previewLoading;private long previewRetryAt;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
     private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
     @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
@@ -143,8 +143,8 @@ public class PhonePlayerActivity extends Activity {
         worker.submit(()->{long bytes=storage.usage();runOnUiThread(()->{
             if(isDestroyed()||isFinishing())return;
             String summary=String.format(Locale.US,"%s: %.1f MB saved / %d MB limit",storage.locationLabel(),bytes/(double)PhoneCache.MB,storage.limit());
-            String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off",storage.offline()?"Offline mode: On":"Offline mode: Off","Storage location","Storage limit","Clear saved audio"};
-            new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.44+ saves streamed audio; bridge 2.46+ enables chapter and book downloads.")
+            String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off",storage.offline()?"Offline mode: On":"Offline mode: Off","Storage location","Storage limit",storage.autoWhole()?"Auto-download whole book: On":"Auto-download whole book: Off","Clear saved audio"};
+            new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.47+ supports rendering and downloading the whole book while listening.")
             .setPositiveButton("Manage",(d,w)->new AlertDialog.Builder(this).setTitle("Manage saved audio").setItems(options,(dialog,i)->{
                 if(i==0){storage.enabled(!storage.enabled());showSavedAudio();}
                 else if(i==1){
@@ -155,6 +155,10 @@ public class PhonePlayerActivity extends Activity {
                     Toast.makeText(this,storage.offline()?"Offline mode enabled":"Online mode enabled",Toast.LENGTH_SHORT).show();
                 }else if(i==2){showStorageLocations();}
                 else if(i==3){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB","8 GB","16 GB","32 GB","64 GB","128 GB"};int[] values={256,512,1024,2048,4096,8192,16384,32768,65536,131072};new AlertDialog.Builder(this).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
+                else if(i==4){
+                    if(storage.autoWhole()){storage.autoWhole(false);lastAutomaticBook="";showSavedAudio();}
+                    else new AlertDialog.Builder(this).setTitle("Automatically save whole books?").setMessage("When you start listening online, the PC will render the entire selected book as fast as OpenReader allows and the phone will save completed chapters. This may use substantial storage, PC resources and mobile data, so use Wi-Fi and set a suitable storage limit. Only one phone download runs at a time. Pausing the download keeps the PC render running.").setNegativeButton("Cancel",null).setPositiveButton("Enable",(q,k)->{storage.autoWhole(true);lastAutomaticBook="";if(same()&&PhonePlaybackService.snapshot.active)maybeAutoDownload();showSavedAudio();}).show();
+                }
                 else{if(PhonePlaybackService.snapshot.active||PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause playback and downloads before clearing saved audio.",Toast.LENGTH_LONG).show();return;}new AlertDialog.Builder(this).setTitle("Clear saved audio?").setMessage("Remove saved audio and text from the selected storage location? Other locations and PC books are unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(q,k)->worker.submit(()->{boolean ok=storage.clear();runOnUiThread(()->{Toast.makeText(this,ok?"Saved audio cleared":"Some files could not be removed",Toast.LENGTH_SHORT).show();showSavedAudio();});})).show();}
             }).setNegativeButton("Close",null).show()).setNegativeButton("Close",null).show();
         });});
@@ -223,7 +227,8 @@ public class PhonePlayerActivity extends Activity {
             int n=plan.optInt("end")-plan.optInt("start");long estimate=plan.optLong("estimatedBytes");
             String message=String.format(Locale.US,"%,d sentences\nEstimated total: %.0f MB (already saved audio will be reused)\n%s: %.0f MB available within your storage limit.",n,estimate/(double)PhoneCache.MB,where,remaining/(double)PhoneCache.MB);
             if(estimate>remaining)message+="\nThe full download may exceed the current limit. You can increase it in Saved audio.";
-            message+="\n\nUse Wi-Fi for large downloads. Downloads wait for PC and phone playback to pause. You may close the app; progress stays in the notification. Starting playback takes priority and pauses the download.";
+            boolean whole=plan.optInt("start")==0&&plan.optInt("end")==plan.optInt("count");
+            message+=whole?"\n\nThe PC renders the whole book at full available speed while you listen. Completed chapters are saved as they become available. Pausing the phone download leaves the PC rendering. Use Wi-Fi for large downloads.":"\n\nUse Wi-Fi for large downloads. Chapter-only downloads wait for playback to pause. Progress stays in your notifications.";
             new AlertDialog.Builder(this).setTitle("Download "+label+"?").setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{
                 if(api!=a||PhoneDownloadService.snapshot.running||!location.equals(a.cache.selectedLocation()))return;
                 Intent i=new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.START).putExtra("base",a.base).putExtra("key",a.key).putExtra("plan",plan.toString()).putExtra("book",book).putExtra("label",label).putExtra("location",location);startForegroundService(i);
@@ -572,7 +577,18 @@ public class PhonePlayerActivity extends Activity {
         r.put("preferredOrdinal",ChapterStart.choose(pc,saved,size,starts));return r;
     },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
-    private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");}
+    private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);maybeAutoDownload();return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");maybeAutoDownload();}
+    private void maybeAutoDownload(){
+        if(api==null||api.offline||!selectedReady||!api.cache.autoWhole()||PhoneDownloadService.snapshot.running||count<=0)return;
+        String request=api.cacheHost+":"+doc+":"+api.cache.selectedLocation();
+        if(request.equals(lastAutomaticBook))return;
+        try{
+            JSONObject plan=PhoneApi.data("documentId",doc,"start",0,"end",count,"count",count,"renderScope","");
+            Intent i=new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.START).putExtra("base",api.base).putExtra("key",api.key)
+                .putExtra("book",name).putExtra("label",name).putExtra("plan",plan.toString()).putExtra("location",api.cache.selectedLocation()).putExtra("automatic",true);
+            startForegroundService(i);lastAutomaticBook=request;
+        }catch(Exception e){/* Normal audiobook playback is always independent. */}
+    }
     private void selectPosition(int n){if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);ordinal=Math.max(0,Math.min(count-1,n));if(reader!=null&&reader.rsvpMode){reader.seekRsvp(ordinal);return;}if(api!=null)RsvpProgressStore.audio(this,api.base,doc,count,ordinal);if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
     private void skip(int n){if(same())send(n<0?PhonePlaybackService.PREVIOUS:PhonePlaybackService.NEXT);else selectPosition(ordinal+n);}
     private static String boostText(int db){return db==0?"Volume boost: off":"Volume boost: +"+db+" dB";}
