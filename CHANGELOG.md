@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.45 (development preview)
+- The PC bridge update popup now changes Install to an enabled Done button once the manager confirms completion. Tapping Done closes the popup; an unconfirmed or failed installation never appears completed.
+
 ## 2.44 (development preview)
 - Store successfully streamed audio, its matching text and optional word timing on the phone, partitioned by PC, book and render identity. Default 1 GB storage budget, adjustable in Options > Saved audio & offline mode. At the limit saving stops rather than deleting existing audio. Clear stored audio only on request.
 - Offline mode opens the saved library, cached chapter lists and text, and plays saved segments without connecting to the PC. Stops at missing audio. Explicit whole-book or chapter download is not part of this release; PC bridge 2.44 is required for new saves.

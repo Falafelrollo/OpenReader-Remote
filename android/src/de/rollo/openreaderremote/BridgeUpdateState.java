@@ -11,6 +11,10 @@ final class BridgeUpdateState {
     boolean busy(){return "checking".equals(state)||"waiting".equals(state)||"installing".equals(state);}
     boolean canCheck(){return managed&&online&&!busy();}
     boolean canInstall(){return managed&&online&&"available".equals(state)&&newer(available,version);}
+    boolean completed(String requestedVersion){
+        return managed&&online&&"complete".equals(state)&&version.matches("[0-9]{1,6}(\\.[0-9]{1,6}){1,2}")
+            &&(requestedVersion==null||requestedVersion.isEmpty()||requestedVersion.equals(version));
+    }
     static boolean newer(String candidate,String current){
         if(candidate==null||current==null||
             !candidate.matches("[0-9]{1,6}(\\.[0-9]{1,6}){1,2}")||
