@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.59 (development preview)
+- Phone-only Library folders: create, rename, delete organizational folders, assign single books or searchable multi-book selections, and move books back to the main Library. The last folder is remembered across restarts and updates. Parts are naturally sorted in each folder, with root search across all books and per-folder search. Folder changes never move or delete books, audio, reading positions, bookmarks or download queues. No bridge update required.
+
 ## 2.58 (development preview)
 - The Library card style now carries through chapters, bookmarks, voice, skip-rule, download, storage, desktop Remote and appearance selection lists. Separate rounded rows use the chosen theme, with clear selected states and native radio/check controls; existing selection and queue ordering remain intact. No bridge update required.
 

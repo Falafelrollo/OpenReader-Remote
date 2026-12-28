@@ -10,7 +10,7 @@ import android.text.TextPaint;
 
 /** Small, high-contrast line icons with ordinary Button accessibility and hit targets. */
 final class PlayerIconButton extends Button {
-    enum Icon { LIBRARY, CHAPTERS, BOOKMARK, HEADPHONES, MONITOR, SETTINGS, MORE, DOWNLOAD, STORED }
+    enum Icon { LIBRARY, CHAPTERS, BOOKMARK, HEADPHONES, MONITOR, SETTINGS, MORE, DOWNLOAD, STORED, FOLDER }
     private final IconDrawable glyph;
     PlayerIconButton(Context c,Icon icon,String label,int color){
         super(c);setText(label);setAllCaps(false);setTextSize(13);setTypeface(Typeface.DEFAULT,Typeface.NORMAL);setTextColor(color);setGravity(Gravity.CENTER);setMinWidth(0);setMinimumWidth(0);setMinimumHeight(0);setPadding(0,0,0,0);
@@ -24,7 +24,7 @@ final class PlayerIconButton extends Button {
     @Override protected void onDraw(Canvas c){
         if(glyph==null){super.onDraw(c);return;}
         if(getText().length()==0){
-            if(glyph.icon==Icon.DOWNLOAD||glyph.icon==Icon.STORED){
+            if(glyph.icon==Icon.DOWNLOAD||glyph.icon==Icon.STORED||glyph.icon==Icon.FOLDER){
                 int size=Math.min(glyph.size,Math.min(getWidth(),getHeight())),x=(getWidth()-size)/2,y=(getHeight()-size)/2;
                 if(size>0){glyph.setBounds(x,y,x+size,y+size);glyph.draw(c);}return;
             }
@@ -60,6 +60,7 @@ final class PlayerIconButton extends Button {
                 case SETTINGS:c.drawCircle(12,12,7,p);c.drawCircle(12,12,2.7f,p);for(int i=0;i<8;i++){c.save();c.rotate(i*45,12,12);c.drawLine(12,2,12,5,p);c.restore();}break;
                 case DOWNLOAD:line(c,12,3,12,15);line(c,7,10,12,15,17,10);line(c,4,16,4,21,20,21,20,16);break;
                 case STORED:c.drawRoundRect(5,2,19,22,2,2,p);line(c,8,11,11,14,16,8);c.drawLine(10,19,14,19,p);break;
+                case FOLDER:line(c,3,7,3,4,10,4,13,7,21,7,21,20,3,20,3,7);break;
                 case MORE:p.setStyle(Paint.Style.FILL);for(int y=5;y<=19;y+=7)c.drawCircle(12,y,1.7f,p);break;
             }c.restore();
         }

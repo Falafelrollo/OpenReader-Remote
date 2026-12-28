@@ -98,9 +98,11 @@ final class PopupLists {
     /** Native multi-select ListView: order is still the caller's tap order. */
     static ListView multiChoice(Context c,AppearanceSettings style,CharSequence[] labels,boolean[] checked){
         ListView list=new ListView(c);configure(list);
-        list.setAdapter(new Items(c,style,labels,2,-1));list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        resetMultiChoice(list,style,labels,checked);return list;
+    }
+    static void resetMultiChoice(ListView list,AppearanceSettings style,CharSequence[] labels,boolean[] checked){
+        list.clearChoices();list.setAdapter(new Items(list.getContext(),style,labels,2,-1));list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
         for(int i=0;i<Math.min(labels.length,checked.length);i++)if(checked[i])list.setItemChecked(i,true);
-        return list;
     }
     static ArrayAdapter<String> spinner(Context c,AppearanceSettings style,String[] values,Spinner spinner){
         return new ArrayAdapter<String>(c,android.R.layout.simple_spinner_item,values){

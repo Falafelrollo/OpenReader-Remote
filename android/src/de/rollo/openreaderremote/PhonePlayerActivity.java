@@ -717,35 +717,47 @@ public class PhonePlayerActivity extends Activity {
             showLibraryResult(api,j);
         });
     }
-    private void showLibraryResult(PhoneApi source,JSONObject j)throws Exception{
+    private void showLibraryResult(PhoneApi source,JSONObject j)throws Exception{showLibraryResult(source,j,false);}
+    private void showLibraryResult(PhoneApi source,JSONObject j,boolean serverSearch)throws Exception{
         if(source!=api)return;
-        JSONArray rows=j.optJSONArray("data");if(rows==null||rows.length()==0)throw new Exception(source.offline?"No saved books yet":"No matching books");
+        JSONArray rows=j.optJSONArray("data");if(rows==null)throw new Exception("Invalid library response");
         String[] ids=new String[rows.length()],labels=new String[rows.length()];
         for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);ids[i]=row.optString("id");labels[i]=row.optString("name","Untitled");}
         if(libraryPanel!=null)libraryPanel.close();
-        libraryPanel=new LibraryPanel(source,ids,labels,PlayerScreenModel.currentBook(ids,doc),j.optBoolean("more"));
+        libraryPanel=new LibraryPanel(source,ids,labels,PlayerScreenModel.currentBook(ids,doc),j.optBoolean("more"),serverSearch);
         libraryPanel.show();
     }
     /** Book text selects playback; the trailing icon independently downloads
      * that book. Refresh only local file counts, not PC reading plans. */
     private final class LibraryPanel {
         final PhoneApi source;final String[] ids,labels;final int selected;final String location;final DownloadQueueStore queue;
-        final LibraryDownloadStatus[] stored;final boolean more;final ArrayList<Integer> visibleBooks=new ArrayList<>();
-        private ArrayList<DownloadQueue.Item> queued=new ArrayList<>();AlertDialog dialog;BaseAdapter adapter;ListView list;EditText search;TextView libraryInfo;
+        final LibraryDownloadStatus[] stored;final boolean more,serverSearch;final ArrayList<Integer> visibleBooks=new ArrayList<>();
+        final ArrayList<LibraryFolders.Folder> visibleFolders=new ArrayList<>();
+        final LibraryFolderStore folderStore;LibraryFolders folders;String folderId;
+        final java.util.HashMap<String,Integer> folderCounts=new java.util.HashMap<>();
+        final java.util.HashMap<String,Long> folderRowIds=new java.util.HashMap<>();long nextFolderRowId=-1;
+        private ArrayList<DownloadQueue.Item> queued=new ArrayList<>();AlertDialog dialog;BaseAdapter adapter;ListView list;EditText search;TextView libraryInfo,folderTitle;Button folderBack;
         boolean closed,loading,initial=true;String lastJob="";PhoneDownloadService.Snapshot previous;
         final Runnable refresh=()->refreshStorage();
-        LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected,boolean more){
-            this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;this.more=more;for(int i=0;i<ids.length;i++)visibleBooks.add(i);location=a.cache.selectedLocation();queue=new DownloadQueueStore(PhonePlayerActivity.this,a.cacheHost,location);queued=queue.items();
+        LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected,boolean more,boolean serverSearch){
+            this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;this.more=more;this.serverSearch=serverSearch;
+            location=a.cache.selectedLocation();queue=new DownloadQueueStore(PhonePlayerActivity.this,a.cacheHost,location);queued=queue.items();
+            folderStore=new LibraryFolderStore(PhonePlayerActivity.this,a.cacheHost);folders=folderStore.read();folderId=folders.last();rebuild("");
             stored=new LibraryDownloadStatus[ids.length];java.util.Arrays.fill(stored,LibraryDownloadStatus.EMPTY);
         }
+        int rowCount(){return visibleFolders.size()+visibleBooks.size();}
         void show(){
             adapter=new BaseAdapter(){
-                public int getCount(){return visibleBooks.size();}
-                public Object getItem(int i){return ids[visibleBooks.get(i)];}
-                public long getItemId(int i){return visibleBooks.get(i);}
+                public int getCount(){return rowCount();}
+                public Object getItem(int i){return i<visibleFolders.size()?visibleFolders.get(i):ids[visibleBooks.get(i-visibleFolders.size())];}
+                public long getItemId(int i){
+                    if(i>=visibleFolders.size())return visibleBooks.get(i-visibleFolders.size());
+                    String id=visibleFolders.get(i).id;Long n=folderRowIds.get(id);if(n==null){n=nextFolderRowId--;folderRowIds.put(id,n);}return n;
+                }
                 public boolean hasStableIds(){return true;}
                 public View getView(int position,View unused,ViewGroup parent){
-                    final int i=visibleBooks.get(position);
+                    if(position<visibleFolders.size())return folderRow(visibleFolders.get(position));
+                    final int i=visibleBooks.get(position-visibleFolders.size());
                     final boolean current=i==selected;
                     final LibraryDownloadStatus local=stored[i];PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
                     boolean active=job.running&&job.matches(source.cacheHost,ids[i],location);
@@ -764,54 +776,213 @@ public class PhonePlayerActivity extends Activity {
                     String reading=local.readingLabel();
                     if(current&&selectedReady){reading=bookFinished?"Finished":Math.min(99,(int)(100L*currentOrdinal()/Math.max(1,count)))+"% read";}
                     if(current&&reading.isEmpty())reading="Current";
+                    String member=folders.folder(ids[i]);
+                    if((serverSearch||LibraryFolders.ROOT.equals(folderId)&&search!=null&&!search.getText().toString().trim().isEmpty())&&!LibraryFolders.ROOT.equals(member)){
+                        reading+=(reading.isEmpty()?"":"  \u00b7  ")+folders.label(member);
+                    }
                     if(!reading.isEmpty()){TextView subtitle=text(reading,12,current?ON_ACCENT:MUTED,false);nameColumn.addView(subtitle);}
-                    nameColumn.setOnClickListener(v->select(i));nameColumn.setOnLongClickListener(v->{showStorage(i);return true;});
+                    nameColumn.setOnClickListener(v->select(i));nameColumn.setOnLongClickListener(v->{bookActions(i);return true;});
                     row.addView(nameColumn,new LinearLayout.LayoutParams(0,-2,1));
                     String caption=complete?"":active?progress:queueIndex>=0?"Q"+(queueIndex+1):local.partial()?progress:"";
                     PlayerIconButton action=new PlayerIconButton(PhonePlayerActivity.this,complete?PlayerIconButton.Icon.STORED:PlayerIconButton.Icon.DOWNLOAD,caption,fore);
                     action.setTextSize(12);action.setTypeface(Typeface.DEFAULT,Typeface.BOLD);flatButton(action,current?ACCENT:BG);action.setIconColor(fore);action.setTextColor(fore);
                     action.setContentDescription(complete?"Stored offline: "+labels[i]:active?"Download progress "+progress+": "+labels[i]:queueIndex>=0?"Queued "+(queueIndex+1)+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
                     action.setOnClickListener(v->download(i));row.addView(action,new LinearLayout.LayoutParams(dp(60),dp(56)));
-                    row.setOnClickListener(v->select(i));row.setOnLongClickListener(v->{showStorage(i);return true;});return row;
+                    row.setOnClickListener(v->select(i));row.setOnLongClickListener(v->{bookActions(i);return true;});return row;
                 }
             };
             LinearLayout panel=new LinearLayout(PhonePlayerActivity.this);panel.setOrientation(1);panel.setPadding(dp(16),dp(4),dp(16),0);panel.setFocusableInTouchMode(true);
+            LinearLayout folderBar=new LinearLayout(PhonePlayerActivity.this);folderBar.setGravity(Gravity.CENTER_VERTICAL);folderBar.setOrientation(0);
+            folderBack=button("\u2039",false);folderBack.setTextSize(24);folderBack.setMinWidth(0);folderBack.setMinimumWidth(0);folderBack.setPadding(0,0,0,0);folderBack.setContentDescription("Return to main library");
+            folderBack.setOnClickListener(v->{if(serverSearch)selectBooks();else enterFolder(LibraryFolders.ROOT);});folderBar.addView(folderBack,new LinearLayout.LayoutParams(dp(48),dp(44)));
+            folderTitle=text("",15,FG,true);folderTitle.setPadding(dp(4),0,dp(8),0);folderTitle.setMaxLines(2);folderTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);folderBar.addView(folderTitle,new LinearLayout.LayoutParams(0,-2,1));
+            Button manage=button("Manage",false);manage.setTextSize(13);manage.setContentDescription("Manage library folders");manage.setOnClickListener(v->manageFolders());
+            folderBar.addView(manage,new LinearLayout.LayoutParams(-2,dp(44)));add(panel,folderBar,-2,8);
             search=new EditText(PhonePlayerActivity.this);search.setSingleLine(true);search.setHint("Search books");search.setTextSize(15);search.setTextColor(FG);search.setHintTextColor(MUTED);search.setSelectAllOnFocus(true);
             GradientDrawable searchIdle=appearance.box(PhonePlayerActivity.this,BG,10);searchIdle.setStroke(dp(1),appearance.palette.border);
             GradientDrawable searchFocus=appearance.box(PhonePlayerActivity.this,BG,10);searchFocus.setStroke(dp(1),ACCENT);
             android.graphics.drawable.StateListDrawable searchSurface=new android.graphics.drawable.StateListDrawable();
             searchSurface.addState(new int[]{android.R.attr.state_focused},searchFocus);searchSurface.addState(new int[]{},searchIdle);
             search.setBackground(searchSurface);search.setPadding(dp(12),0,dp(12),0);search.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);add(panel,search,48,8);
-            libraryInfo=text("",12,MUTED,false);add(panel,libraryInfo,-2,8);updateLibraryInfo();
+            libraryInfo=text("",12,MUTED,false);add(panel,libraryInfo,-2,8);updateLibraryInfo();updateFolderBar();
             if(more&&!source.offline){
                 Button searchPc=button("Search all books on PC",false);add(panel,searchPc,42,4);
                 searchPc.setOnClickListener(v->{String q=search.getText().toString().trim();if(q.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"Enter a search term first.",Toast.LENGTH_SHORT).show();return;}
-                    task("Searching PC library...",()->source.library(q),j->showLibraryResult(source,j));});
+                    task("Searching PC library...",()->source.library(q),j->showLibraryResult(source,j,true));});
             }
             int nextPart=bookFinished?PlayerScreenModel.nextPart(name,labels):-1;
             if(nextPart>=0){Button suggestion=button("Next part: "+labels[nextPart],true);suggestion.setSingleLine(true);suggestion.setEllipsize(android.text.TextUtils.TruncateAt.END);add(panel,suggestion,48,6);suggestion.setOnClickListener(v->select(nextPart));}
             list=new ListView(PhonePlayerActivity.this);list.setAdapter(adapter);
             PopupLists.configure(list);
-            int height=Math.max(100,Math.min(420,getResources().getConfiguration().screenHeightDp-220-(more&&!source.offline?46:0)-(nextPart>=0?54:0)));add(panel,list,height,0);
-            list.setOnItemClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())select(visibleBooks.get(i));});
-            list.setOnItemLongClickListener((parent,view,i,id)->{if(i>=0&&i<visibleBooks.size())showStorage(visibleBooks.get(i));return true;});
+            int height=Math.max(100,Math.min(420,getResources().getConfiguration().screenHeightDp-272-(more&&!source.offline?46:0)-(nextPart>=0?54:0)));add(panel,list,height,0);
+            list.setOnItemClickListener((parent,view,i,id)->{if(i>=0&&i<rowCount()){if(i<visibleFolders.size())enterFolder(visibleFolders.get(i).id);else select(visibleBooks.get(i-visibleFolders.size()));}});
+            list.setOnItemLongClickListener((parent,view,i,id)->{if(i>=0&&i<rowCount()){if(i<visibleFolders.size())folderActions(visibleFolders.get(i).id);else bookActions(visibleBooks.get(i-visibleFolders.size()));}return true;});
             search.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){filter(s.toString());}public void afterTextChanged(android.text.Editable e){}});
             dialog=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(source.offline?"Saved library":"Library")
                 .setView(panel).setNeutralButton("Queue books",null).setNegativeButton("Close",null).create();
             dialog.setOnDismissListener(d->close());
             dialog.setOnShowListener(v->{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->showQueue());updateQueueButton();
                 if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-                panel.requestFocus();int at=visibleBooks.indexOf(selected);if(at>=0)list.post(()->{if(!closed)list.setSelectionFromTop(at,dp(8));});
+                panel.requestFocus();int at=visibleBooks.indexOf(selected);if(at>=0){final int row=visibleFolders.size()+at;list.post(()->{if(!closed)list.setSelectionFromTop(row,dp(8));});}
                 refreshStorage();
             });
             dialog.show();
         }
+        boolean rootFolder(){return !serverSearch&&LibraryFolders.ROOT.equals(folderId);}
+        boolean insideFolder(){return !serverSearch&&!LibraryFolders.ROOT.equals(folderId);}
+        void rebuild(String query){
+            visibleFolders.clear();visibleBooks.clear();folderCounts.clear();
+            for(String id:ids){String member=folders.folder(id);if(!LibraryFolders.ROOT.equals(member))folderCounts.put(member,folderCounts.getOrDefault(member,0)+1);}
+            visibleBooks.addAll(folders.visible(ids,labels,folderId,query,serverSearch));
+            if(rootFolder())for(LibraryFolders.Folder folder:folders.list())if(PlayerScreenModel.matchesBook(folder.name,query))visibleFolders.add(folder);
+        }
+        void updateFolderBar(){
+            if(folderTitle!=null)folderTitle.setText(serverSearch?"PC search results":insideFolder()?folders.label(folderId):"Folders & books");
+            if(folderBack!=null)folderBack.setVisibility(serverSearch||insideFolder()?View.VISIBLE:View.GONE);
+            if(search!=null)search.setHint(insideFolder()?"Search this folder":serverSearch?"Filter results":"Search all books");
+        }
         void updateLibraryInfo(){
-            if(libraryInfo!=null)libraryInfo.setText(visibleBooks.size()+" of "+ids.length+" books"+(more?" (more on PC)":"")+"  |  Hold a book for storage");
+            if(libraryInfo==null)return;
+            boolean searching=search!=null&&!search.getText().toString().trim().isEmpty();
+            String summary=insideFolder()?visibleBooks.size()+" books in folder":serverSearch?visibleBooks.size()+" matching books":visibleBooks.size()+(searching?" matching books":" unfiled books")+"  |  "+visibleFolders.size()+" folders";
+            String hint=insideFolder()&&visibleBooks.isEmpty()&&!searching?"  |  Manage > Add books here":"  |  Hold to manage";
+            libraryInfo.setText(summary+(more?" (more on PC)":"")+hint);
         }
         void filter(String query){
-            visibleBooks.clear();for(int i=0;i<ids.length;i++)if(PlayerScreenModel.matchesBook(labels[i],query))visibleBooks.add(i);
-            updateLibraryInfo();adapter.notifyDataSetChanged();if(!visibleBooks.isEmpty()&&list!=null)list.setSelection(0);
+            rebuild(query);updateLibraryInfo();updateFolderBar();if(adapter!=null)adapter.notifyDataSetChanged();if(rowCount()>0&&list!=null)list.setSelection(0);
+        }
+        boolean saveFolders(LibraryFolders updated){
+            if(closed||source!=api)return false;
+            if(!folderStore.save(updated)){Toast.makeText(PhonePlayerActivity.this,"Could not save library folders.",Toast.LENGTH_LONG).show();return false;}
+            folders=updated;folderId=folders.last();filter(search==null?"":search.getText().toString());return true;
+        }
+        void enterFolder(String id){
+            if(closed||source!=api)return;
+            LibraryFolders next=folders.copy();if(!next.open(id)||!saveFolders(next))return;
+            if(serverSearch){selectBooks();return;}
+            if(search!=null)search.setText("");else filter("");
+            int at=visibleBooks.indexOf(selected);
+            if(at>=0&&list!=null){final int row=visibleFolders.size()+at;list.post(()->{if(!closed)list.setSelectionFromTop(row,dp(8));});}
+        }
+        View folderRow(LibraryFolders.Folder folder){
+            int available=folderCounts.getOrDefault(folder.id,0),assigned=folders.assigned(folder.id);
+            boolean current=selected>=0&&folder.id.equals(folders.folder(ids[selected]));int fg=current?ON_ACCENT:FG;
+            LinearLayout row=new LinearLayout(PhonePlayerActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setOrientation(0);row.setPadding(dp(10),dp(4),dp(12),dp(4));row.setMinimumHeight(dp(62));
+            row.setBackground(PopupLists.card(PhonePlayerActivity.this,appearance,current,0,0));
+            PlayerIconButton glyph=new PlayerIconButton(PhonePlayerActivity.this,PlayerIconButton.Icon.FOLDER,"",current?ON_ACCENT:ACCENT);flatButton(glyph,current?ACCENT:BG);
+            glyph.setClickable(false);glyph.setFocusable(false);glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(glyph,new LinearLayout.LayoutParams(dp(42),dp(48)));
+            LinearLayout title=new LinearLayout(PhonePlayerActivity.this);title.setOrientation(1);title.setPadding(dp(4),dp(6),dp(8),dp(6));
+            title.addView(text(folder.name,16,fg,true));
+            title.addView(text(available+" "+(available==1?"book":"books")+(available!=assigned?" available / "+assigned+" assigned":"")+(current?"  \u00b7  Current book":""),12,current?ON_ACCENT:MUTED,false));
+            row.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView arrow=text("\u203a",24,fg,false);row.addView(arrow);
+            row.setContentDescription("Folder "+folder.name+", "+available+" available books"+(current?", contains current book":""));
+            row.setOnClickListener(v->enterFolder(folder.id));row.setOnLongClickListener(v->{folderActions(folder.id);return true;});return row;
+        }
+        void bookActions(int i){
+            if(closed||source!=api||i<0||i>=ids.length)return;
+            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle(labels[i]).setItems(new String[]{"Move to folder","Manage saved audio"},(d,n)->{
+                if(n==0){ArrayList<Integer> one=new ArrayList<>();one.add(i);chooseDestination(one);}else showStorage(i);
+            }).setNegativeButton("Close",null).show();
+        }
+        void manageFolders(){
+            if(closed||source!=api)return;
+            ArrayList<String> choices=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+            choices.add("Create folder");actions.add(()->createFolder(id->{if(serverSearch)pickAddBooks(id);else{enterFolder(id);pickAddBooks(id);}}));
+            if(insideFolder()){
+                final String id=folderId;choices.add("Add books here");actions.add(()->pickAddBooks(id));
+                choices.add("Rename folder");actions.add(()->renameFolder(id));
+                choices.add("Remove folder");actions.add(()->removeFolder(id));
+            }
+            if(!visibleBooks.isEmpty()){
+                choices.add("Select books to move");actions.add(()->pickBooks("Select books to move",new ArrayList<>(visibleBooks),this::chooseDestination));
+            }
+            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle("Manage folders").setItems(choices.toArray(new String[0]),(d,n)->actions.get(n).run()).setNegativeButton("Close",null).show();
+        }
+        void folderActions(String id){
+            if(closed||!LibraryFolders.validId(id)||!folders.exists(id))return;
+            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle(folders.label(id)).setItems(new String[]{"Open folder","Add books","Rename folder","Remove folder"},(d,n)->{
+                if(n==0)enterFolder(id);else if(n==1)pickAddBooks(id);else if(n==2)renameFolder(id);else removeFolder(id);
+            }).setNegativeButton("Close",null).show();
+        }
+        void folderName(String existing,java.util.function.Consumer<String> created){
+            if(closed||source!=api)return;
+            boolean naming=existing==null;
+            EditText input=new EditText(PhonePlayerActivity.this);input.setSingleLine(true);input.setHint("Folder name");input.setText(naming?"":folders.label(existing));input.setSelectAllOnFocus(true);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(LibraryFolders.MAX_NAME)});
+            LinearLayout form=new LinearLayout(PhonePlayerActivity.this);form.setOrientation(1);form.setPadding(dp(20),dp(10),dp(20),dp(4));add(form,input,-2,0);
+            AlertDialog edit=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(naming?"Create folder":"Rename folder").setView(form).setNegativeButton("Cancel",null).setPositiveButton(naming?"Create":"Save",null).create();
+            edit.setOnShowListener(d->edit.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                String label=LibraryFolders.name(input.getText().toString());
+                LibraryFolders next=folders.copy();if(!next.availableName(label,existing)){input.setError("Enter a unique folder name");return;}
+                String id=naming?java.util.UUID.randomUUID().toString().replace("-",""):existing;
+                if(!(naming?next.create(id,label):next.rename(id,label))){input.setError("Folder could not be saved");return;}
+                if(saveFolders(next)){edit.dismiss();if(created!=null)created.accept(id);}
+            }));edit.show();
+        }
+        void createFolder(java.util.function.Consumer<String> created){folderName(null,created);}
+        void renameFolder(String id){if(folders.exists(id)&&!LibraryFolders.ROOT.equals(id))folderName(id,null);}
+        void removeFolder(String id){
+            if(!LibraryFolders.validId(id)||!folders.exists(id))return;
+            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Remove folder?")
+                .setMessage(folders.label(id)+" will be removed. Its "+folders.assigned(id)+" assigned books will return to the main Library. Downloaded audio, bookmarks, positions and PC originals are not deleted.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+                    LibraryFolders next=folders.copy();if(next.remove(id)&&saveFolders(next))Toast.makeText(PhonePlayerActivity.this,"Folder removed; books kept.",Toast.LENGTH_SHORT).show();
+                }).show();
+        }
+        void chooseDestination(ArrayList<Integer> books){
+            if(closed||books.isEmpty())return;
+            ArrayList<String> options=new ArrayList<>(),destinations=new ArrayList<>();options.add("Main Library (no folder)");destinations.add(LibraryFolders.ROOT);
+            for(LibraryFolders.Folder f:folders.list()){options.add(f.name);destinations.add(f.id);}
+            options.add("Create new folder...");
+            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle("Move "+books.size()+" "+(books.size()==1?"book":"books")+" to")
+                .setItems(options.toArray(new String[0]),(d,n)->{if(n==destinations.size())createFolder(id->moveBooks(books,id));else moveBooks(books,destinations.get(n));})
+                .setNegativeButton("Cancel",null).show();
+        }
+        void moveBooks(ArrayList<Integer> books,String id){
+            if(closed||source!=api||!folders.exists(id))return;
+            ArrayList<String> docs=new ArrayList<>();for(int i:books)if(i>=0&&i<ids.length&&LibraryFolders.validDoc(ids[i]))docs.add(ids[i]);
+            if(docs.isEmpty())return;
+            LibraryFolders next=folders.copy();if(!next.move(docs,id)){Toast.makeText(PhonePlayerActivity.this,"Could not move selected books.",Toast.LENGTH_LONG).show();return;}
+            if(saveFolders(next))Toast.makeText(PhonePlayerActivity.this,"Moved "+docs.size()+" "+(docs.size()==1?"book":"books")+" to "+next.label(id)+".",Toast.LENGTH_SHORT).show();
+        }
+        void pickAddBooks(String id){
+            if(closed||!LibraryFolders.validId(id)||!folders.exists(id))return;
+            ArrayList<Integer> candidates=new ArrayList<>();for(int i=0;i<ids.length;i++)if(LibraryFolders.validDoc(ids[i])&&!id.equals(folders.folder(ids[i])))candidates.add(i);
+            pickBooks("Add books to "+folders.label(id),candidates,books->moveBooks(books,id));
+        }
+        void pickBooks(String heading,ArrayList<Integer> candidates,java.util.function.Consumer<ArrayList<Integer>> done){
+            if(closed||source!=api)return;
+            candidates.removeIf(i->i<0||i>=ids.length||!LibraryFolders.validDoc(ids[i]));
+            if(candidates.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No books available to move.",Toast.LENGTH_LONG).show();return;}
+            candidates.sort((a,b)->LibraryFolders.natural(labels[a],labels[b]));
+            java.util.LinkedHashSet<Integer> chosen=new java.util.LinkedHashSet<>();ArrayList<Integer> displayed=new ArrayList<>();
+            LinearLayout form=new LinearLayout(PhonePlayerActivity.this);form.setOrientation(1);form.setPadding(dp(10),dp(4),dp(10),0);form.setFocusableInTouchMode(true);
+            EditText find=new EditText(PhonePlayerActivity.this);find.setSingleLine(true);find.setHint("Search books");find.setTextSize(15);find.setTextColor(FG);find.setHintTextColor(MUTED);
+            GradientDrawable field=appearance.box(PhonePlayerActivity.this,BG,10);field.setStroke(dp(1),appearance.palette.border);find.setBackground(field);find.setPadding(dp(12),0,dp(12),0);add(form,find,48,6);
+            TextView counter=text("",12,MUTED,false);counter.setPadding(dp(6),0,0,0);add(form,counter,-2,4);
+            LinearLayout tools=new LinearLayout(PhonePlayerActivity.this);tools.setOrientation(0);
+            Button all=button("Select shown",false),none=button("Clear selection",false);all.setTextSize(13);none.setTextSize(13);
+            tools.addView(all,new LinearLayout.LayoutParams(0,dp(42),1));tools.addView(none,new LinearLayout.LayoutParams(0,dp(42),1));add(form,tools,-2,6);
+            ListView choices=PopupLists.multiChoice(PhonePlayerActivity.this,appearance,new String[0],new boolean[0]);
+            int height=Math.max(100,Math.min(340,getResources().getConfiguration().screenHeightDp-270));add(form,choices,height,0);
+            Runnable refreshCount=()->counter.setText(chosen.size()+" selected  |  "+displayed.size()+" shown");
+            Runnable refreshChoices=()->{
+                displayed.clear();ArrayList<String> names=new ArrayList<>();String query=find.getText().toString();
+                for(int i:candidates)if(PlayerScreenModel.matchesBook(labels[i],query)){
+                    displayed.add(i);String member=folders.folder(ids[i]);names.add(labels[i]+(LibraryFolders.ROOT.equals(member)?"":"  |  "+folders.label(member)));
+                }
+                boolean[] checked=new boolean[displayed.size()];for(int i=0;i<checked.length;i++)checked[i]=chosen.contains(displayed.get(i));
+                PopupLists.resetMultiChoice(choices,appearance,names.toArray(new String[0]),checked);refreshCount.run();
+            };
+            choices.setOnItemClickListener((parent,view,i,id)->{if(i<0||i>=displayed.size())return;int index=displayed.get(i);if(choices.isItemChecked(i))chosen.add(index);else chosen.remove(index);refreshCount.run();});
+            all.setOnClickListener(v->{chosen.addAll(displayed);refreshChoices.run();});
+            none.setOnClickListener(v->{chosen.clear();refreshChoices.run();});
+            find.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){refreshChoices.run();}public void afterTextChanged(android.text.Editable e){}});
+            refreshChoices.run();
+            AlertDialog picker=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(heading).setView(form).setNegativeButton("Cancel",null).setPositiveButton("Continue",null).create();
+            picker.setOnShowListener(d->{if(picker.getWindow()!=null)picker.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);form.requestFocus();
+                picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{if(chosen.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"Select at least one book.",Toast.LENGTH_SHORT).show();return;}ArrayList<Integer> result=new ArrayList<>(chosen);picker.dismiss();done.accept(result);});
+            });picker.show();
         }
         boolean storageBlocked(String id){
             PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;
@@ -901,7 +1072,9 @@ public class PhonePlayerActivity extends Activity {
             if(source.offline){Toast.makeText(PhonePlayerActivity.this,"Switch to online mode to add downloads.",Toast.LENGTH_LONG).show();return;}
             refreshQueue();PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
             ArrayList<Integer> available=new ArrayList<>();ArrayList<String> names=new ArrayList<>();
-            for(int i:visibleBooks)if(StoredAudio.validScope(ids[i])&&!stored[i].stored()&&queueIndex(ids[i])<0&&!(job.whole&&activeHere(job)&&job.doc.equals(ids[i]))){
+            ArrayList<Integer> queueCandidates=new ArrayList<>(visibleBooks);
+            if(rootFolder()&&search!=null&&search.getText().toString().trim().isEmpty()){queueCandidates.clear();for(int i=0;i<ids.length;i++)queueCandidates.add(i);}
+            for(int i:queueCandidates)if(StoredAudio.validScope(ids[i])&&!stored[i].stored()&&queueIndex(ids[i])<0&&!(job.whole&&activeHere(job)&&job.doc.equals(ids[i]))){
                 available.add(i);names.add(labels[i]+(stored[i].partial()?" ("+stored[i].label()+" saved)":""));
             }
             if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No additional books to queue.",Toast.LENGTH_LONG).show();return;}
