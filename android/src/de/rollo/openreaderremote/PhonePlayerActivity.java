@@ -91,6 +91,8 @@ public class PhonePlayerActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar bar){}
         });add(settingsRoot,boost,48,2);add(settingsRoot,text("Default +12 dB. Adjust from 0 to +18 dB; lower if too loud or distorted.",13,MUTED,false),-2,16);
         skipButton=button("Auto-skip rules",false);add(settingsRoot,skipButton,50,16);skipButton.setOnClickListener(v->manageSkipRules());refreshSkipRules();
+        add(settingsRoot,text("SAVED AUDIO",12,ACCENT,true),-2,8);
+        Button savedAudio=button("Saved audio & offline mode",false);add(settingsRoot,savedAudio,50,16);savedAudio.setOnClickListener(v->showSavedAudio());
         add(settingsRoot,text("BACKGROUND PLAYBACK",12,ACCENT,true),-2,8);
         batteryStatus=text("",13,MUTED,false);add(settingsRoot,batteryStatus,-2,8);
         Button background=button("Allow background playback",false);add(settingsRoot,background,48,8);
@@ -134,8 +136,29 @@ public class PhonePlayerActivity extends Activity {
         if(appearanceRefresh){state.putBoolean("appearance_refresh",true);state.putBoolean("appearance_ready",selectedReady);state.putString("appearance_doc",doc);state.putString("appearance_name",name);state.putString("appearance_voice",voice);state.putInt("appearance_ordinal",currentOrdinal());state.putInt("appearance_count",count);state.putInt("appearance_pc",pcOrdinal);state.putInt("appearance_resume",phoneResume);}
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);showTab(api==null?2:0);}
+    private void showSavedAudio(){
+        if(busy||changingVoice)return;
+        final PhoneCache storage=PhoneCache.get(this);
+        worker.submit(()->{long bytes=storage.usage();runOnUiThread(()->{
+            if(isDestroyed()||isFinishing())return;
+            String summary=String.format(Locale.US,"%.1f MB saved / %d MB limit",bytes/(double)PhoneCache.MB,storage.limit());
+            String[] options={storage.enabled()?"Automatic saving: On":"Automatic saving: Off",storage.offline()?"Offline mode: On":"Offline mode: Off","Storage limit","Clear saved audio"};
+            new AlertDialog.Builder(this).setTitle("Saved audio").setMessage(summary+"\nAlready streamed sentences are stored with text and timings when available. Saving stops at the limit; nothing is automatically deleted. Offline mode plays only saved audio. Bridge 2.44 or newer is required to save new audio.")
+            .setPositiveButton("Manage",(d,w)->new AlertDialog.Builder(this).setTitle("Manage saved audio").setItems(options,(dialog,i)->{
+                if(i==0){storage.enabled(!storage.enabled());showSavedAudio();}
+                else if(i==1){
+                    if(PhonePlaybackService.snapshot.active){Toast.makeText(this,"Pause playback before switching modes.",Toast.LENGTH_LONG).show();return;}
+                    if(!PhonePlaybackService.snapshot.doc.isEmpty())send(PhonePlaybackService.STOP);
+                    storage.offline(!storage.offline());loadApi();preview.reset(doc,count);selectedReady=false;
+                    if(api!=null&&!doc.isEmpty())prepare(doc,name);else render();
+                    Toast.makeText(this,storage.offline()?"Offline mode enabled":"Online mode enabled",Toast.LENGTH_SHORT).show();
+                }else if(i==2){String[] labels={"256 MB","512 MB","1 GB","2 GB","4 GB"};int[] values={256,512,1024,2048,4096};new AlertDialog.Builder(this).setTitle("Storage limit").setItems(labels,(q,k)->{storage.limit(values[k]);showSavedAudio();}).setNegativeButton("Cancel",null).show();}
+                else{if(PhonePlaybackService.snapshot.active){Toast.makeText(this,"Pause playback before clearing saved audio.",Toast.LENGTH_LONG).show();return;}new AlertDialog.Builder(this).setTitle("Clear saved audio?").setMessage("Remove all locally saved audio and text on this phone? PC books and rendered audio are unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(q,k)->worker.submit(()->{boolean ok=storage.clear();runOnUiThread(()->{Toast.makeText(this,ok?"Saved audio cleared":"Some files could not be removed",Toast.LENGTH_SHORT).show();showSavedAudio();});})).show();}
+            }).setNegativeButton("Close",null).show()).setNegativeButton("Close",null).show();
+        });});
+    }
     private void loadApi(){
-        base=connection.base;key=connection.pairKey;try{api=new PhoneApi(base,key);}catch(Exception e){api=null;}
+        base=connection.base;key=connection.pairKey;try{api=new PhoneApi(this,base,key,PhoneCache.get(this).offline());}catch(Exception e){api=null;}
     }
     private void refreshConnectionStatus(){
         final PhoneApi a=api;long now=SystemClock.elapsedRealtime();
@@ -143,6 +166,7 @@ public class PhonePlayerActivity extends Activity {
         final int request=++authorizationGeneration;
         connectionStatus.setTextColor(MUTED);
         connectionStatus.setText(a==null?"Not paired. Connect Tailscale and enter the PC address and pairing key.":"Private Tailscale connection configured");
+        if(a!=null&&a.offline){connectionStatus.setText("Offline mode: PC connection disabled for phone playback");return;}
         if(a==null||currentTab!=2||authorizationWorker.isShutdown())return;
         authorizationApi=a;authorizationStarted=now;
         authorizationWorker.submit(()->{
@@ -271,7 +295,7 @@ public class PhonePlayerActivity extends Activity {
                         Thread.sleep(650);
                     }
                 }
-                prepared=a.post("/v1/phone/prepare",PhoneApi.data("documentId",id));
+                prepared=a.post("/v1/phone/prepare",PhoneApi.data("documentId",id));a.rememberBook(id,name,prepared);
                 if(prepared.optInt("count",0)<=0)throw new Exception("The new reading plan is unavailable");
             }catch(Exception e){failure=e;}
             final int newPosition=target;final boolean restart=resume,applied=accepted;
@@ -420,7 +444,7 @@ public class PhonePlayerActivity extends Activity {
         if(title==null)return;
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;boolean same=same(),active=same&&s.active;
         if(same&&!busy){ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;status.setText(s.status);}
-        else if(!busy)status.setText(api==null?"Connect your PC in Options":selectedReady?"Ready to listen":"Choose a book");
+        else if(!busy)status.setText(api==null?"Connect your PC in Options":selectedReady?(api.offline?"Ready to listen offline":"Ready to listen"):(api.offline?"Choose a saved book":"Choose a book"));
         PlayerScreenModel.BookTitle book=PlayerScreenModel.title(name);
         title.setText(book.title);subtitle.setText(book.subtitle+(voice.isEmpty()?"":(book.subtitle.isEmpty()?"":"  \u00b7  ")+voice));subtitle.setVisibility(subtitle.getText().length()==0?View.GONE:View.VISIBLE);
         detail.setText(selectedReady?String.format(Locale.US,"%,d / %,d sentences",Math.min(count,ordinal+1),count):"Select a book to begin.");
@@ -457,10 +481,12 @@ public class PhonePlayerActivity extends Activity {
     private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;task("Preparing book...",()->{
         JSONObject r=api.post("/v1/phone/prepare",PhoneApi.data("documentId",id));
         int size=r.getInt("count"),pc=r.optInt("ordinal",0),saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
+        api.rememberBook(id,label,r);
+        int local=api.savedPosition(id,r.optString("renderScope",""),size);if(local>=0){saved=local;r.put("phoneResume",saved);}
         int updateResume=UpdateCheckpointStore.position(this,api.base,id,size);if(updateResume>=0){saved=updateResume;r.put("phoneResume",saved);}
         RsvpCursor silent=RsvpProgressStore.load(this,api.base,id,size);if(silent!=null){saved=silent.ordinal;r.put("phoneResume",saved);}
         ArrayList<ChapterStart.Entry> starts=new ArrayList<>();
-        if(!ChapterStart.valid(saved,size)){
+        if(!ChapterStart.valid(saved,size)||!api.offline){
             try{
                 JSONArray rows=api.get("/v1/chapters/"+id).optJSONArray("data");
                 if(rows!=null)for(int k=0;k<rows.length();k++){
@@ -471,7 +497,7 @@ public class PhonePlayerActivity extends Activity {
         r.put("preferredOrdinal",ChapterStart.choose(pc,saved,size,starts));return r;
     },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
-    private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed);startForegroundService(i);status.setText("Connecting to PC audio...");}
+    private void play(){if(api==null||!selectedReady||busy)return;if(same()){send(PhonePlaybackService.PLAY);return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");}
     private void selectPosition(int n){if(api!=null)UpdateCheckpointStore.clearMatching(this,api.base,doc);ordinal=Math.max(0,Math.min(count-1,n));if(reader!=null&&reader.rsvpMode){reader.seekRsvp(ordinal);return;}if(api!=null)RsvpProgressStore.audio(this,api.base,doc,count,ordinal);if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SEEK).putExtra("ordinal",ordinal));render();}
     private void skip(int n){if(same())send(n<0?PhonePlaybackService.PREVIOUS:PhonePlaybackService.NEXT);else selectPosition(ordinal+n);}
     private static String boostText(int db){return db==0?"Volume boost: off":"Volume boost: +"+db+" dB";}

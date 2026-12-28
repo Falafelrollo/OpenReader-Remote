@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.44 (development preview)
+- Store successfully streamed audio, its matching text and optional word timing on the phone, partitioned by PC, book and render identity. Default 1 GB storage budget, adjustable in Options > Saved audio & offline mode. At the limit saving stops rather than deleting existing audio. Clear stored audio only on request.
+- Offline mode opens the saved library, cached chapter lists and text, and plays saved segments without connecting to the PC. Stops at missing audio. Explicit whole-book or chapter download is not part of this release; PC bridge 2.44 is required for new saves.
+
 ## 2.43 (development preview)
 - Center each icon-and-label group vertically in the Library, Chapters, Bookmarks, Player, Remote and Options buttons, with equal top/bottom spacing. Keep existing colors, labels, touch targets and playback controls.
 

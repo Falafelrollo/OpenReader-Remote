@@ -88,6 +88,18 @@ def word_timing_header(row,ordinal,duration_ms):
     except (ValueError,TypeError,UnicodeError,OverflowError,AttributeError):
         return None
 
+def render_scope(ident,keys,text_rows,voice):
+    """Stable identity of a prepared render; never use the transient session token."""
+    if not keys or any(not isinstance(k,str) or not k for k in keys.values()):return None
+    settings={k:voice.get(k) for k in ("provider","model","modelId","voice","voiceName","modelSpeed","settings")}
+    payload=[1,ident,settings,[[n,keys[n],text_rows.get(n,"")] for n in sorted(keys)]]
+    return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode("utf-8")).hexdigest()
+
+def sentence_header(text):
+    if not isinstance(text,str) or not text or len(text)>100000:return None
+    encoded=base64.b64encode(gzip.compress(text.encode("utf-8"),mtime=0)).decode("ascii")
+    return encoded if len(encoded)<=2500 else None
+
 class PhoneStream:
     def __init__(self,api,api_error,doc_id,opener,read_json,save_json,state):
         self.api,self.error,self.doc_id,self.opener=api,api_error,doc_id,opener
@@ -106,7 +118,8 @@ class PhoneStream:
         keys={x["ordinal"]:x.get("segmentKey") for x in plan.get("segments",[]) if type(x.get("ordinal")) is int}
         if not keys: self.fail(409,"No readable sentences in this book")
         text_rows={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
-        with self.lock:self.text_cache=(ident,time.monotonic(),text_rows,max(keys)+1)
+        scope=render_scope(ident,keys,text_rows,voice)
+        with self.lock:self.text_cache=(ident,time.monotonic(),text_rows,max(keys)+1,scope)
         return plan,keys,voice
     def text_window(self,ident,ordinal):
         with self.lock:cached=self.text_cache
@@ -114,17 +127,18 @@ class PhoneStream:
             self.plan(ident)
             with self.lock:cached=self.text_cache
         if not cached or cached[0]!=ident:self.fail(409,"Try loading text again")
-        rows,count=cached[2:]
+        rows,count,scope=cached[2:]
         if ordinal not in rows:self.fail(400,"Sentence is not in this book")
         start=max(0,ordinal-20);end=min(count,start+100)
-        return {"documentId":ident,"count":count,"segments":[{"ordinal":n,"text":rows[n]} for n in range(start,end) if n in rows]}
+        return {"documentId":ident,"count":count,"renderScope":scope,"segments":[{"ordinal":n,"text":rows[n]} for n in range(start,end) if n in rows]}
     def prepare(self,ident):
         plan,keys,voice=self.plan(ident)
         position=(plan.get("initialPosition") or {}).get("segmentOrdinal",min(keys))
         if position not in keys: position=min(keys)
         saved=self.read_json(self.state/"phone_positions.json").get(ident,{})
         resume=saved.get("ordinal") if saved.get("ordinal") in keys and keys[saved["ordinal"]]==saved.get("key") else None
-        return {"ordinal":position,"phoneResume":resume,"count":max(keys)+1,"voice":voice.get("voiceName") or voice.get("voice"),"provider":"kokoro"}
+        scope=render_scope(ident,keys,{x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys},voice)
+        return {"ordinal":position,"phoneResume":resume,"count":max(keys)+1,"renderScope":scope,"voice":voice.get("voiceName") or voice.get("voice"),"provider":"kokoro"}
     def current(self,token):
         with self.lock:
             if not isinstance(token,str) or not TOKEN.fullmatch(token) or not self.session or self.session["token"]!=token: self.fail(404,"Phone session ended; press Play again.")
@@ -172,12 +186,14 @@ class PhoneStream:
         if not SID.fullmatch(sid) or not s0.get("sessionInstanceId"):self.fail(502,"OpenReader did not return a valid playback session")
         try:url=signed_audio_url(s0["audioUrl"],sid,ordinal)
         except (ValueError,KeyError):self.fail(502,"OpenReader returned an unexpected worker audio address")
-        s={"token":secrets.token_urlsafe(24),"sid":sid,"doc":ident,"instance":s0["sessionInstanceId"],"path":f"/documents/{ident}/playback/sessions/{sid}","start":ordinal,"ordinal":ordinal,"keys":keys,"count":max(keys)+1,"url":url,"last":time.monotonic(),"lastSaved":0}
+        text_rows={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
+        scope=render_scope(ident,keys,text_rows,voice)
+        s={"scope":scope,"texts":text_rows,"token":secrets.token_urlsafe(24),"sid":sid,"doc":ident,"instance":s0["sessionInstanceId"],"path":f"/documents/{ident}/playback/sessions/{sid}","start":ordinal,"ordinal":ordinal,"keys":keys,"count":max(keys)+1,"url":url,"last":time.monotonic(),"lastSaved":0}
         with self.lock:self.session=s
         try:self.cursor(s,True,True)
         except Exception:
             self.stop(s["token"]);raise
-        return {"token":s["token"],"ordinal":ordinal,"count":s["count"],"voice":voice.get("voiceName") or voice.get("voice")}
+        return {"token":s["token"],"ordinal":ordinal,"count":s["count"],"renderScope":scope,"voice":voice.get("voiceName") or voice.get("voice")}
     def tick(self,token,position):
         s=self.current(token)
         # Relative MP3 time is anchored by the chosen initial sentence in the canonical timeline.
@@ -208,7 +224,7 @@ class PhoneStream:
         s["ordinal"]=n;self.cursor(s,True)
         if time.monotonic()-s["lastSaved"]>5:self.persist(s);s["lastSaved"]=time.monotonic()
         return {"ordinal":n,"count":s["count"]}
-    def segment_audio(self,token,n,with_timing=False):
+    def segment_audio(self,token,n,with_timing=False,with_cache=False):
         s=self.current(token)
         if n not in s["keys"] or n<s["start"] or n>s["ordinal"]+12:self.fail(400,"Invalid audio segment")
         self.cursor(s,True,True)
@@ -234,17 +250,26 @@ class PhoneStream:
                 if not match or int(match[1])>=length or int(match[1])>=int(match[2]):
                     self.fail(502,"Unexpected segment audio range")
                 raw=read_mp3_segment(response,duration)
-                if with_timing:
-                    header=word_timing_header(row,n,duration) if row.get("segmentKey")==s["keys"].get(n) else None
+                if with_timing or with_cache:
+                    matches=row.get("segmentKey")==s["keys"].get(n)
+                    header=word_timing_header(row,n,duration) if matches else None
+                    if with_cache:
+                        return raw,header,s.get("scope") if matches else None,sentence_header(s.get("texts",{}).get(n)) if matches else None
                     return raw,header
                 return raw
         except (ValueError,OSError) as exc:self.fail(502,"Could not read exact MP3 segment")
     def segment_relay(self,handler,token,n):
         want=handler.headers.get("X-OpenReader-Want-Word-Timing")=="1"
-        if want:raw,alignment=self.segment_audio(token,n,True)
+        cache=handler.headers.get("X-OpenReader-Want-Cache")=="1"
+        scope=text=None
+        if cache:raw,alignment,scope,text=self.segment_audio(token,n,True,True)
+        elif want:raw,alignment=self.segment_audio(token,n,True)
         else:raw=self.segment_audio(token,n);alignment=None
         handler.send_response(200);handler.send_header("Content-Type","audio/mpeg");handler.send_header("Content-Length",str(len(raw)));handler.send_header("Cache-Control","no-store")
         if alignment:handler.send_header("X-OpenReader-Word-Timing",alignment)
+        if scope:
+            handler.send_header("X-OpenReader-Render-Scope",scope)
+            if text:handler.send_header("X-OpenReader-Sentence",text)
         handler.end_headers()
         try:handler.wfile.write(raw)
         except OSError:pass

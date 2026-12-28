@@ -2,7 +2,7 @@ import unittest,tempfile,urllib.parse,base64,gzip,json,hashlib
 from pathlib import Path
 from unittest.mock import Mock
 import bridge
-from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment,read_mp3_segment,word_timing_header
+from phone_stream import PhoneStream,signed_audio_url,exact_mp3_segment,read_mp3_segment,word_timing_header,render_scope,sentence_header
 class PhoneTests(unittest.TestCase):
  def test_whole_frame_cut(self):
   frames=[bytes.fromhex("fffb90c4")+b"x"*413,bytes.fromhex("fffb92c4")+b"y"*414]*6
@@ -93,9 +93,26 @@ class PhoneTests(unittest.TestCase):
    handler.wfile.write.assert_called_once_with(raw)
    headers=dict((call.args[0],call.args[1]) for call in handler.send_header.call_args_list)
    self.assertEqual("X-OpenReader-Word-Timing" in headers,want)
+  phone.session["scope"]="a"*64;phone.session["texts"]={0:"Hi."}
+  handler=Mock();handler.headers={"X-OpenReader-Want-Cache":"1"};phone.segment_relay(handler,token,0)
+  headers=dict((call.args[0],call.args[1]) for call in handler.send_header.call_args_list)
+  self.assertEqual(headers["X-OpenReader-Render-Scope"],"a"*64)
+  self.assertEqual(gzip.decompress(base64.b64decode(headers["X-OpenReader-Sentence"])),b"Hi.")
   row["segmentKey"]="different";handler=Mock();handler.headers={"X-OpenReader-Want-Word-Timing":"1"}
   phone.segment_relay(handler,token,0);handler.wfile.write.assert_called_once_with(raw)
   self.assertNotIn("X-OpenReader-Word-Timing",[call.args[0] for call in handler.send_header.call_args_list])
+  handler=Mock();handler.headers={"X-OpenReader-Want-Cache":"1"};phone.segment_relay(handler,token,0)
+  self.assertNotIn("X-OpenReader-Render-Scope",[call.args[0] for call in handler.send_header.call_args_list])
+ def test_render_scope_and_cache_header(self):
+  keys={0:"one",1:"two"};texts={0:"First.",1:"Second."};voice={"provider":"kokoro","voice":"am_michael","model":"kokoro","modelSpeed":1}
+  scope=render_scope("a"*64,keys,texts,voice)
+  self.assertRegex(scope,r"^[a-f0-9]{64}$")
+  self.assertEqual(scope,render_scope("a"*64,dict(reversed(list(keys.items()))),texts,dict(reversed(list(voice.items())))))
+  for ident,k,t,v in (("b"*64,keys,texts,voice),("a"*64,{**keys,1:"changed"},texts,voice),("a"*64,keys,{**texts,1:"Edited."},voice),("a"*64,keys,texts,{**voice,"voice":"af_heart"}),("a"*64,keys,texts,{**voice,"modelSpeed":1.1})):
+   self.assertNotEqual(scope,render_scope(ident,k,t,v))
+  self.assertIsNone(render_scope("a"*64,{0:None},texts,voice))
+  self.assertEqual(gzip.decompress(base64.b64decode(sentence_header("Testing Unicode \\u03b1"))).decode(),"Testing Unicode \\u03b1")
+  self.assertIsNone(sentence_header("x"*100001))
  def test_worker_url(self):
   u=signed_audio_url('http://127.0.0.1:1234/v1/tts-playback/sessions/test/audio?token=abc','test',23)
   self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(u).query),{'token':['abc'],'fromOrdinal':['23']})
@@ -116,7 +133,7 @@ class PhoneTests(unittest.TestCase):
    phone=PhoneStream(Mock(side_effect=api),bridge.APIError,bridge.doc_id,bridge.OPENER,bridge.read_json,bridge.save_json,Path(d))
    p=phone.prepare(ident);self.assertEqual(p['ordinal'],10);self.assertNotIn('text',str(p)); window=phone.text_window(ident,11); self.assertEqual([x['ordinal'] for x in window['segments']],[10,11,12]); self.assertEqual(window['segments'][0]['text'],'private'); self.assertEqual(set(window['segments'][0]),{'ordinal','text'});
    with self.assertRaises(bridge.APIError):phone.text_window(ident,13)
-   s=phone.start(ident,10);self.assertEqual(s['ordinal'],10);self.assertNotIn('url',s);t=phone.tick(s['token'],3500);self.assertEqual(t['ordinal'],11);self.assertEqual(t['timing'],[{'ordinal':10,'startMs':0,'endMs':3000},{'ordinal':11,'startMs':3000,'endMs':6000}]);self.assertEqual(phone.tick(s['token'],7000)['ordinal'],11)
+   s=phone.start(ident,10);self.assertEqual(s['ordinal'],10);self.assertEqual(s['renderScope'],p['renderScope']);self.assertEqual(window['renderScope'],s['renderScope']);self.assertNotIn('url',s);t=phone.tick(s['token'],3500);self.assertEqual(t['ordinal'],11);self.assertEqual(t['timing'],[{'ordinal':10,'startMs':0,'endMs':3000},{'ordinal':11,'startMs':3000,'endMs':6000}]);self.assertEqual(phone.tick(s['token'],7000)['ordinal'],11)
    self.assertEqual(phone.segment_tick(s['token'],12)['ordinal'],12);self.assertEqual(phone.stop(s['token'])['ordinal'],12);self.assertEqual(phone.prepare(ident)['phoneResume'],12)
    with self.assertRaises(bridge.APIError):phone.current(s['token'])
  def test_cloud_refused(self):
