@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.43 (development preview)
+- Center each icon-and-label group vertically in the Library, Chapters, Bookmarks, Player, Remote and Options buttons, with equal top/bottom spacing. Keep existing colors, labels, touch targets and playback controls.
+
 ## 2.42 (development preview)
 - Connect the player refresh loop to the live sentence preview so it follows the actual current audio sentence. Opening Library now highlights and scrolls to the selected book, matching the chapter picker; selecting the current book leaves playback running.
 

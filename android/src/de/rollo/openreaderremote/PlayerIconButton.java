@@ -5,6 +5,8 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.widget.Button;
 import android.view.Gravity;
+import android.text.TextUtils;
+import android.text.TextPaint;
 
 /** Small, high-contrast line icons with ordinary Button accessibility and hit targets. */
 final class PlayerIconButton extends Button {
@@ -13,9 +15,27 @@ final class PlayerIconButton extends Button {
     PlayerIconButton(Context c,Icon icon,String label,int color){
         super(c);setText(label);setAllCaps(false);setTextSize(13);setTypeface(Typeface.DEFAULT,Typeface.NORMAL);setTextColor(color);setGravity(Gravity.CENTER);setMinWidth(0);setMinimumWidth(0);setMinimumHeight(0);setPadding(0,0,0,0);
         int size=Math.round(24*getResources().getDisplayMetrics().density);glyph=new IconDrawable(icon,size,color);
-        setCompoundDrawablePadding(Math.round(5*getResources().getDisplayMetrics().density));setCompoundDrawablesWithIntrinsicBounds(null,glyph,null,null);
+        if(label.isEmpty())setCompoundDrawablesWithIntrinsicBounds(null,glyph,null,null);
     }
     void setIconColor(int color){glyph.color=color;glyph.invalidateSelf();invalidate();}
+    // Android's compound top drawable uses the top edge of the view rather than
+    // centering the whole icon-and-label stack. Draw the labeled stack together
+    // and leave the actual Button text available to accessibility services.
+    @Override protected void onDraw(Canvas c){
+        if(glyph==null||getText().length()==0){super.onDraw(c);return;}
+        float density=getResources().getDisplayMetrics().density;
+        int w=getWidth(),h=getHeight();if(w<=0||h<=0)return;
+        TextPaint labelPaint=getPaint();labelPaint.setColor(getCurrentTextColor());
+        String label=TextUtils.ellipsize(getText(),labelPaint,Math.max(0,w-4*density),TextUtils.TruncateAt.END).toString();
+        Paint.FontMetrics fm=labelPaint.getFontMetrics();float labelHeight=fm.descent-fm.ascent;
+        float gap=Math.min(5*density,Math.max(0,h-labelHeight));
+        int size=Math.min(glyph.size,Math.max(0,(int)Math.min(w,h-labelHeight-gap)));
+        float top=PlayerScreenModel.iconGroupTop(h,size,gap,labelHeight);
+        int x=(w-size)/2,y=Math.round(top);glyph.setBounds(x,y,x+size,y+size);
+        if(size>0)glyph.draw(c);
+        float baseline=top+size+gap-fm.ascent;
+        c.drawText(label,(w-labelPaint.measureText(label))/2f,baseline,labelPaint);
+    }
     private static final class IconDrawable extends Drawable {
         final Icon icon;final int size;int color;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final Path path=new Path();
         IconDrawable(Icon icon,int size,int color){this.icon=icon;this.size=size;this.color=color;}

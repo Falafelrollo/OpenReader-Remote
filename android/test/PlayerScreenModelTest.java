@@ -14,6 +14,12 @@ public class PlayerScreenModelTest {
         yes(PlayerScreenModel.currentBook(new String[]{"a","b","c"},"b")==1);yes(PlayerScreenModel.currentBook(new String[]{"a","b","c"},"c")==2);yes(PlayerScreenModel.currentBook(new String[]{"a","b","c"},"x")==-1);yes(PlayerScreenModel.currentBook(new String[]{"","b"},"")==-1);yes(PlayerScreenModel.currentBook(new String[]{null,"b"},"b")==1);yes(PlayerScreenModel.currentBook(null,"b")==-1);
         // Current-book selection relies on stable IDs, not matching filenames or list order.
         yes(PlayerScreenModel.currentBook(new String[]{"c","b","a"},"a")==2);
+        for(float density:new float[]{1f,1.5f,2f,3f})for(float height:new float[]{58,64})for(float font:new float[]{12,15,20,25}){
+            float h=height*density,icon=24*density,gap=5*density,text=font*density;
+            float top=PlayerScreenModel.iconGroupTop(h,icon,gap,text);
+            yes(Math.abs(top-(h-(top+icon+gap+text)))<0.001f);
+        }
+        yes(PlayerScreenModel.iconGroupTop(10,24,5,15)==0);
         System.out.println(n+" player presentation and cache checks passed");
     }
 }
