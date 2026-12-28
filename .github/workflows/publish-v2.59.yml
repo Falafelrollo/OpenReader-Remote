@@ -1,0 +1,21 @@
+name: Publish signed Android v2.59
+on:
+  push:
+    branches:
+      - release/v2.59
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/dac00a1c3aed38dbaddeb8efbaffa98c5e0987b8" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo '6a420af729ea92b17e514b2ba75dfe14082701cd6287cca979739586ff918b9f  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==63 and m["versionName"]=="2.59" and m["commit"]=="4b812f13feb0fdea9111f9573b36c1213d8381f1" and m["sha256"]=="6a420af729ea92b17e514b2ba75dfe14082701cd6287cca979739586ff918b9f" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.59 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "4b812f13feb0fdea9111f9573b36c1213d8381f1" --title "OpenReader Remote v2.59 (development preview)" --notes "Phone-only Library folders, searchable bulk assignment, create/rename/remove, remembered last folder, naturally sorted book parts, and root/folder search. No files or progress are moved or deleted. Includes v2.58 popup-list styling. No PC bridge update required." --latest
