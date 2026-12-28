@@ -54,6 +54,41 @@ final class PhoneApi {
         for(JSONObject item:result.data)data.put(item);
         return data("data",data,"more",result.more,"nextCursor",result.nextCursor==null?JSONObject.NULL:result.nextCursor);
     }
+    static boolean connectionUnavailable(Exception e){
+        return e instanceof HttpError?OfflineModePolicy.serverUnavailable(((HttpError)e).status):OfflineModePolicy.transportUnavailable(e);
+    }
+    static String playbackFailure(Exception e,boolean offline){
+        if(!offline&&connectionUnavailable(e))return "PC connection unavailable. Open Saved Library to play downloaded audio.";
+        return OfflineModePolicy.failure(e,offline);
+    }
+    private volatile long localRetryAt;
+    private void noteUnavailable(){localRetryAt=android.os.SystemClock.elapsedRealtime()+15000;}
+    private boolean recentlyUnavailable(){return android.os.SystemClock.elapsedRealtime()<localRetryAt;}
+    void retryPc(){localRetryAt=0;}
+    JSONObject phoneLibrary(String query)throws Exception{
+        try{
+            if(!libraryOffline()&&recentlyUnavailable())return savedLibrary(query);
+            return query==null||query.isEmpty()?library():library(query);
+        }catch(Exception e){if(!connectionUnavailable(e))throw e;noteUnavailable();return savedLibrary(query);}
+    }
+    private JSONObject savedLibrary(String query)throws Exception{
+        JSONObject local=cache.library(cacheHost);
+        if(query!=null&&!query.isEmpty())local=filterLibrary(local,query,false);
+        return local.put("localFallback",true);
+    }
+    JSONObject preparePhone(String id)throws Exception{
+        if(!offline&&recentlyUnavailable())try{return cache.prepare(cacheHost,id).put("localFallback",true);}catch(Exception ignored){}
+        try{return post("/v1/phone/prepare",data("documentId",id));}
+        catch(Exception e){
+            if(!connectionUnavailable(e))throw e;noteUnavailable();
+            return cache.prepare(cacheHost,id).put("localFallback",true);
+        }
+    }
+    JSONObject phoneChapters(String id)throws Exception{
+        if(!offline&&recentlyUnavailable())try{return cache.chapters(cacheHost,id);}catch(Exception ignored){}
+        try{return get("/v1/chapters/"+id);}
+        catch(Exception e){if(!connectionUnavailable(e))throw e;noteUnavailable();return cache.chapters(cacheHost,id);}
+    }
     private boolean libraryOffline(){return offline||cache.offline();}
     private JSONObject onlineLibraryRequest(String path,JSONObject body)throws Exception{
         if(libraryOffline())throw new IOException("Offline mode: reopen the saved library");
@@ -134,14 +169,17 @@ final class PhoneApi {
     }
     JSONObject textWindow(String documentId,int ordinal)throws Exception{
         if(offline)return cache.textWindow(cacheHost,documentId,ordinal);
-        JSONObject r=req("/v1/phone/text",data("documentId",documentId,"ordinal",ordinal),5000);
-        cache.rememberText(cacheHost,documentId,r);return r;
+        if(recentlyUnavailable())try{return cache.textWindow(cacheHost,documentId,ordinal);}catch(Exception ignored){}
+        try{
+            JSONObject r=req("/v1/phone/text",data("documentId",documentId,"ordinal",ordinal),5000);
+            cache.rememberText(cacheHost,documentId,r);return r;
+        }catch(Exception e){if(!connectionUnavailable(e))throw e;noteUnavailable();return cache.textWindow(cacheHost,documentId,ordinal);}
     }
     JSONObject heartbeat(JSONObject body)throws Exception{return req("/v1/phone/segment-tick",body,12000);}
     JSONObject req(String path,JSONObject body)throws Exception{return req(path,body,75000);}
     private JSONObject req(String path,JSONObject body,int timeout)throws Exception{return req(path,body,timeout,10000);}
     private JSONObject req(String path,JSONObject body,int timeout,int connectTimeout)throws Exception{
-        if(offline)throw new IOException("Offline mode: PC connection disabled");
+        if(offline||cache.offline())throw new IOException("Offline mode: PC connection disabled");
         HttpURLConnection c=(HttpURLConnection)new URL(base+path).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(connectTimeout);c.setReadTimeout(timeout);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","application/json");
         if(body!=null){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");byte[] b=body.toString().getBytes(StandardCharsets.UTF_8);c.setFixedLengthStreamingMode(b.length);try(OutputStream out=c.getOutputStream()){out.write(b);}}
         try{
@@ -189,7 +227,7 @@ final class PhoneApi {
     private AudioSegment segment(String token,int ordinal,String id,String scope,boolean explicit,boolean background)throws Exception{
         StoredAudio saved=cache.read(cacheHost,id,scope,ordinal);
         if(saved!=null)return new AudioSegment(saved.audio,saved.timing,true);
-        if(offline)throw new NotSaved();if(explicit&&!cache.canFetch(cacheHost,id,scope,ordinal))throw new IOException("Saved audio storage is full or unavailable.");
+        if(offline||cache.offline())throw new NotSaved();if(explicit&&!cache.canFetch(cacheHost,id,scope,ordinal))throw new IOException("Saved audio storage is full or unavailable.");
         if(!token.matches("[A-Za-z0-9_-]{32}")||ordinal<0)throw new IOException("Invalid segment");
         HttpURLConnection c=(HttpURLConnection)new URL(base+"/v1/phone/"+(background?"background-segment/":"segment/")+token+"/"+ordinal).openConnection();
         c.setInstanceFollowRedirects(false);c.setConnectTimeout(10000);c.setReadTimeout(background?120000:40000);c.setRequestProperty("Authorization","Bearer "+key);c.setRequestProperty("Accept","audio/mpeg");c.setRequestProperty("X-OpenReader-Want-Word-Timing","1");if((explicit||cache.enabled())&&StoredAudio.validScope(scope))c.setRequestProperty("X-OpenReader-Want-Cache","1");

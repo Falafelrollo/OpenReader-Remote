@@ -69,7 +69,7 @@ final class PhoneCache {
         try{write(new File(scope(host,id,render),"complete-"+start+"-"+end),new byte[]{1},true);}catch(Exception ignored){}
     }
     boolean offline(){return prefs.getBoolean(OFFLINE,false);}
-    void offline(boolean value){prefs.edit().putBoolean(OFFLINE,value).apply();}
+    boolean offline(boolean value){return prefs.edit().putBoolean(OFFLINE,value).commit()&&offline()==value;}
     int limit(){return Math.max(256,Math.min(131072,prefs.getInt(LIMIT,1024)));}
     void limit(int mb){prefs.edit().putInt(LIMIT,mb).apply();}
     void enabled(boolean value){prefs.edit().putBoolean(ENABLED,value).apply();}
@@ -90,7 +90,9 @@ final class PhoneCache {
     }
     private JSONObject json(File f)throws Exception{return new JSONObject(new String(StoredAudio.read(f,8000000),StandardCharsets.UTF_8));}
     synchronized JSONObject info(String host,String id)throws Exception{
-        JSONObject j=json(metadata(host,id));if(!id.equals(j.getString("documentId"))||!StoredAudio.validScope(j.getString("renderScope"))||j.getInt("count")<=0)throw new IOException("No saved book");
+        File meta=metadata(host,id);JSONObject j;
+        try{j=json(meta);}catch(Exception e){throw new IOException("No saved information for this book. Choose a saved book from Library.");}
+        if(!id.equals(j.getString("documentId"))||!StoredAudio.validScope(j.getString("renderScope"))||j.getInt("count")<=0)throw new IOException("No saved book");
         return j;
     }
     synchronized void remember(String host,String id,String title,JSONObject result){remember(host,id,title,result,false);}

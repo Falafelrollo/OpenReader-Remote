@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.61 (development preview)
+- When the PC connection is unavailable, Library opens the saved books instead of showing an HTTPS error. Phone playback falls back to saved audio automatically, including after a lost heartbeat, and tries the PC again at the first unsaved sentence. Explicit Offline mode still never connects to the PC. Your queued downloads and listening mode are not changed by temporary fallback.
+- Offline mode has explicit ON/OFF wording and a visible switch in Options. Old online requests cannot display stale errors after a mode change; offline Library work does not wait behind those requests. Missing saved information has a local-storage explanation, and switching modes can pause playback without losing its position. No bridge update required.
+
 ## 2.60 (development preview)
 - Queued downloads retry transient connection failures and the temporary OpenReader book-preparing response when advancing to the next book. Explicit pause, invalid render identity and permanent errors are still respected. Download start, retries, completed counts and queue handoffs now appear in Playback diagnostics without book names or connection secrets.
 - Library immediately reuses last verified saved-audio status in the current app process; new or invalidated entries show a neutral checking icon until verified. The visible books are checked first and refreshed progressively instead of waiting for the whole library. No bridge update required.
