@@ -23,6 +23,13 @@ public class RsvpCursorTest {
         yes(RsvpCursor.words("   ").isEmpty(),"empty text");
         String unicode="A\u00a0\ud83d\ude00\tword";List<RsvpCursor.Word> u=RsvpCursor.words(unicode);
         yes(u.size()==3&&u.get(1).first==2&&u.get(1).end==4,"unicode whitespace and UTF16");
+        int[] spaces={9,10,11,12,13,32,0x85,0xa0,0x1680,0x2000,0x2001,0x2002,0x2003,0x2004,0x2005,0x2006,0x2007,0x2008,0x2009,0x200a,0x2028,0x2029,0x202f,0x205f,0x3000};
+        for(int cp:spaces){
+            String sample="a"+new String(Character.toChars(cp))+"b";
+            List<RsvpCursor.Word> split=RsvpCursor.words(sample);
+            yes(split.size()==2&&split.get(1).first==sample.length()-1&&split.get(1).text.equals("b"),"Unicode separator "+cp);
+        }
+        yes(RsvpCursor.words("a\u200bb").size()==1,"zero width space is not Unicode White_Space");
         yes(RsvpCursor.focus("\ud83d\ude00")==0,"surrogate safe focus");
         yes(RsvpCursor.focus("word")==1,"recognition point");
         yes(RsvpCursor.speed(1)==150&&RsvpCursor.speed(9999)==1200&&RsvpCursor.speed(419)==425,"WPM normalization");

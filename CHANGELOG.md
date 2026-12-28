@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.38 (development preview)
+- Fix Read along failing to open on Android due to an unsupported desktop-Java regex flag in RSVP initialization. Use a Unicode code-point word splitter and initialize the optional RSVP view only on entry; normal audio and saved progress are unchanged.
+
 ## 2.37 (development preview)
 - Silent RSVP mode in Read along, with a fixed recognition point, theme-aware reading text, adjustable 150-1200 WPM, pause/resume, previous/next sentence and shared chapters/bookmarks. Stop audio when entering RSVP, retain the current word when timing is available and save private per-PC/book progress locally. Returning to Read along/audio keeps the current sentence; audio starts at that sentence, so no unread words are skipped. Existing auto-skip rules apply. No bridge update required.
 

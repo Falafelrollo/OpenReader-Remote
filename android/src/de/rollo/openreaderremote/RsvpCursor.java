@@ -2,12 +2,9 @@ package de.rollo.openreaderremote;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Word offsets refer to the unmodified reading-plan sentence. No text is stored in checkpoints. */
 final class RsvpCursor {
-    private static final Pattern WORD=Pattern.compile("\\S+",Pattern.UNICODE_CHARACTER_CLASS);
     static final int MIN_WPM=150,MAX_WPM=1200,STEP=25,DEFAULT_WPM=450;
     static final class Word {
         final String text;final int first,end;
@@ -18,10 +15,23 @@ final class RsvpCursor {
     static RsvpCursor sentence(int ordinal){return new RsvpCursor(ordinal,0,"");}
     static int speed(int wpm){return Math.max(MIN_WPM,Math.min(MAX_WPM,Math.round(wpm/(float)STEP)*STEP));}
     static long delay(int wpm){return Math.round(60000.0/speed(wpm));}
+    // Android rejects the desktop-Java Unicode regex flag. Walk code points
+    // directly instead, retaining exact UTF-16 offsets and Unicode White_Space.
+    private static boolean whitespace(int cp){
+        return cp>=0x0009&&cp<=0x000D||cp==0x0020||cp==0x0085||cp==0x00A0||cp==0x1680
+            ||cp>=0x2000&&cp<=0x200A||cp==0x2028||cp==0x2029||cp==0x202F||cp==0x205F||cp==0x3000;
+    }
     static List<Word> words(String sentence){
         List<Word> words=new ArrayList<>();if(sentence==null)return words;
-        Matcher m=WORD.matcher(sentence);
-        while(m.find())words.add(new Word(m.group(),m.start(),m.end()));
+        int start=-1;
+        for(int i=0;i<sentence.length();){
+            int cp=sentence.codePointAt(i);
+            if(whitespace(cp)){
+                if(start>=0){words.add(new Word(sentence.substring(start,i),start,i));start=-1;}
+            }else if(start<0)start=i;
+            i+=Character.charCount(cp);
+        }
+        if(start>=0)words.add(new Word(sentence.substring(start),start,sentence.length()));
         return words;
     }
     int index(String text,List<Word> words){

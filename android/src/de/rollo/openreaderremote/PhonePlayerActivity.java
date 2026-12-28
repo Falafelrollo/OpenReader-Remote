@@ -547,7 +547,6 @@ public class PhonePlayerActivity extends Activity {
             textViewport=new FrameLayout(PhonePlayerActivity.this);textViewport.setBackgroundColor(BG);textViewport.setClipChildren(true);textViewport.addView(list,new FrameLayout.LayoutParams(-1,-1));
             // Fade only overflowing text into the current theme background. The overlay never accepts input.
             textFade=new View(PhonePlayerActivity.this);textFade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{BG&0x00ffffff,BG}));textFade.setClickable(false);textFade.setFocusable(false);textFade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);textFade.setVisibility(View.INVISIBLE);textViewport.addView(textFade,new FrameLayout.LayoutParams(-1,dp(16),Gravity.BOTTOM));
-            buildRsvpPanel();textViewport.addView(rsvpPanel,new FrameLayout.LayoutParams(-1,-1));rsvpPanel.setVisibility(View.GONE);
             list.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot){syncFollowSpacer();if(pinned())list.post(()->{if(!closed&&pinned())alignCurrentAtTop();});}});
             list.setOnItemClickListener((parent,v,i,rowId)->{int at=indices.indexOf((int)rowId);if(at<0)return;int n=indices.get(at);setFollowing(true);current=-1;jumpOnUpdate=true;selectPosition(n);});
             list.setOnItemLongClickListener((parent,v,i,rowId)->{int at=indices.indexOf((int)rowId);if(at<0)return false;addSkipRule(contents.get(at),indices.get(at),false);return true;});
@@ -570,6 +569,17 @@ public class PhonePlayerActivity extends Activity {
         }
         void toggleRsvp(){
             if(!rsvpMode){
+                // Construct this optional view only when requested. A broken RSVP
+                // view must not prevent normal Read along from opening.
+                if(rsvpPanel==null){
+                    try{buildRsvpPanel();textViewport.addView(rsvpPanel,new FrameLayout.LayoutParams(-1,-1));rsvpPanel.setVisibility(View.GONE);}
+                    catch(RuntimeException|LinkageError failure){
+                        if(rsvpPanel!=null&&rsvpPanel.getParent()==textViewport)textViewport.removeView(rsvpPanel);rsvpPanel=null;
+                        SharedPreferences logs=getSharedPreferences(PlaybackLog.PREFS,MODE_PRIVATE);
+                        logs.edit().putString(PlaybackLog.EVENTS,PlaybackLog.append(logs.getString(PlaybackLog.EVENTS,""),"RSVP view unavailable: "+failure.getClass().getSimpleName()+"\n")).apply();
+                        Toast.makeText(PhonePlayerActivity.this,"RSVP view unavailable. Read along is still available.",Toast.LENGTH_LONG).show();return;
+                    }
+                }
                 int n=currentOrdinal();WordTiming.Frame audio=same()?PhonePlaybackService.wordFrame(id,n):null;
                 RsvpCursor saved=RsvpProgressStore.load(PhonePlayerActivity.this,base,id,count);
                 RsvpCursor entry=audio!=null?RsvpCursor.fromAudio(n,audio):saved!=null&&saved.ordinal==n?saved:RsvpCursor.sentence(n);
