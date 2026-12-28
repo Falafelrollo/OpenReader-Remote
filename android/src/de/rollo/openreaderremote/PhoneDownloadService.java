@@ -29,6 +29,7 @@ public final class PhoneDownloadService extends Service {
         if(intent==null)return START_NOT_STICKY;
         if(CANCEL.equals(intent.getAction())){
             cancelled=true;DownloadRecovery.clear(this);Snapshot s=snapshot;
+            diagnostic("Pause requested");
             if(s.running){try{new DownloadQueueStore(this,s.host,s.location).pause();}catch(Exception ignored){}publish(true,"Stopping download...",s.done,s.total);}
             else stopSelf();
             return START_NOT_STICKY;
@@ -56,7 +57,7 @@ public final class PhoneDownloadService extends Service {
                 JSONObject plan=new JSONObject(intent.getStringExtra("plan"));
                 begin(api,plan,intent.getStringExtra("book"),intent.getStringExtra("label"),location,intent.getBooleanExtra("automatic",false),false,false);
             }
-        }catch(Exception e){DownloadRecovery.clear(this);if(recovering)DownloadRecovery.handled(this);publish(false,"Download could not start",0,0);stopSelf();}
+        }catch(Exception e){diagnostic("Could not start: "+failureLabel(e));DownloadRecovery.clear(this);if(recovering)DownloadRecovery.handled(this);publish(false,"Download could not start",0,0);stopSelf();}
         return START_NOT_STICKY;
     }
     private void beginQueued(PhoneApi api,String location,DownloadQueue.Item item,boolean recovering)throws Exception{
@@ -73,6 +74,7 @@ public final class PhoneDownloadService extends Service {
         jobWhole=automatic||range.start==0&&range.end==plan.getInt("count");
         if(!DownloadRecovery.remember(this,api,location,book,title,plan,automatic,queued))throw new Exception("Could not save download recovery state.");
         cancelled=false;snapshot=new Snapshot(true,title,recovering?"Resuming download...":"Preparing download...",0,automatic?0:range.total(),jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole);
+        diagnostic(recovering?"Recovering download":queued?"Preparing queued book":"Preparing download");
         startForeground(NOTICE,notification(snapshot));
         if(wake==null||!wake.isHeld()){
             PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);wake=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OpenReaderRemote:OfflineDownload");wake.setReferenceCounted(false);wake.acquire(12L*60*60*1000);
@@ -83,7 +85,7 @@ public final class PhoneDownloadService extends Service {
         int done=0;String token="",result="Download paused";long lastUpdate=0;boolean background=false;
         try{
             // A saved request must still match the same plan/render after a restart.
-            JSONObject fresh=readPlan(api,id,automatic,recovering);
+            JSONObject fresh=readPlan(api,id,automatic);
             if(!automatic&&(!scope.equals(fresh.optString("renderScope"))||fresh.optInt("count")!=plan.getInt("count")||fresh.optInt("start")!=range.start||fresh.optInt("end")!=range.end))throw new Exception("Book or voice changed. Choose the download again.");
             scope=fresh.getString("renderScope");jobScope=scope;if(!StoredAudio.validScope(scope))throw new Exception("Invalid download identity.");
             range=new DownloadRange(fresh.getInt("start"),fresh.getInt("end"),fresh.getInt("count"));
@@ -99,7 +101,7 @@ public final class PhoneDownloadService extends Service {
                 done=range.total();result="Download complete";getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove("last").apply();return;
             }
             if(!api.cache.remember(api.cacheHost,id,book,fresh,true))throw new Exception("Not enough storage for book information.");
-            JSONObject chapters=api.get("/v1/chapters/"+id);
+            JSONObject chapters=retryMetadata(api,"chapters",()->api.get("/v1/chapters/"+id));
             if(!api.cache.rememberChapters(api.cacheHost,id,chapters,true))throw new Exception("Could not save chapter information.");
             for(int n=range.start;n<range.end;n++){
                 if(cancelled||destroyed||api.cache.offline())break;
@@ -107,7 +109,8 @@ public final class PhoneDownloadService extends Service {
                 if(api.cache.read(api.cacheHost,id,scope,n)==null){
                     if(!api.cache.canFetch(api.cacheHost,id,scope,n))throw new Exception("Storage limit reached. Increase the limit and resume.");
                     boolean saved=false;
-                    for(int attempt=0;attempt<(background?8:3)&&!cancelled&&!destroyed;attempt++){
+                    int attempts=background?DownloadRetryPolicy.ATTEMPTS:3;
+                    for(int attempt=0;attempt<attempts&&!cancelled&&!destroyed;attempt++){
                         try{
                             if(token.isEmpty())token=background?waitForBackground(api,id,scope,done):waitForSession(api,id,scope,n);
                             if(cancelled||destroyed||api.cache.offline()||token.isEmpty())break;
@@ -115,13 +118,18 @@ public final class PhoneDownloadService extends Service {
                             if(background)api.backgroundSegment(token,n,id,scope);else api.downloadSegment(token,n,id,scope);
                             saved=true;break;
                         }catch(PhoneApi.HttpError e){
-                            if(background&&(e.status==404||e.status==410)&&attempt<7){
-                                token="";publish(true,"Reconnecting to background render",done,range.total());Thread.sleep(3000);continue;
+                            if(background&&DownloadRetryPolicy.retry(attempt,attempts,cancelled||destroyed,api.cache.offline(),
+                                    DownloadRetryPolicy.renewBackground(e.status,!token.isEmpty()))){
+                                token="";diagnostic("Reconnecting background transfer: HTTP "+e.status);publish(true,"Reconnecting to background render",done,range.total());Thread.sleep(3000);continue;
                             }
                             if(!background&&(e.status==404||e.status==409||e.status==410))throw new Exception("Download interrupted by playback or PC restart. Resume when ready.");
-                            if((e.status==503||e.status==429)&&attempt<(background?7:2)){Thread.sleep(background?3000:1500);continue;}throw e;
-                        }catch(java.net.SocketTimeoutException|java.net.ConnectException|java.net.UnknownHostException e){
-                            if(!background||attempt>=7)throw e;publish(true,"Waiting for PC connection",done,range.total());Thread.sleep(5000);
+                            boolean recoverable=DownloadRetryPolicy.http(e.status,e.getMessage(),background&&e.status==409);
+                            if(DownloadRetryPolicy.retry(attempt,attempts,cancelled||destroyed,api.cache.offline(),recoverable)){
+                                diagnostic("Segment retry "+(attempt+2)+"/"+attempts+": HTTP "+e.status);publish(true,"Retrying PC download",done,range.total());Thread.sleep(background?3000:1500);continue;
+                            }throw e;
+                        }catch(java.io.IOException e){
+                            if(!DownloadRetryPolicy.retry(attempt,attempts,cancelled||destroyed,api.cache.offline(),background&&DownloadRetryPolicy.network(e)))throw e;
+                            diagnostic("Segment retry "+(attempt+2)+"/"+attempts+": "+failureLabel(e));publish(true,"Waiting for PC connection",done,range.total());Thread.sleep(5000);
                         }
                     }
                     if(!saved)break;
@@ -132,9 +140,16 @@ public final class PhoneDownloadService extends Service {
             }
             if(done==range.total()){api.cache.markComplete(api.cacheHost,id,scope,range.start,range.end);result="Download complete";getSharedPreferences(PREFS,MODE_PRIVATE).edit().remove("last").apply();}
             else result="Download paused; saved sentences retained";
-        }catch(Exception e){result=cancelled?"Download paused; saved sentences retained":(e.getMessage()==null?"Download interrupted; saved sentences retained":e.getMessage());}
+        }catch(Exception e){
+            diagnostic((cancelled||destroyed?"Interrupted by pause":"Download stopped")+": "+failureLabel(e)+" at "+done+"/"+range.total());
+            result=cancelled?"Download paused; saved sentences retained":
+                e instanceof java.io.IOException&&!(e instanceof PhoneApi.HttpError)&&DownloadRetryPolicy.network((java.io.IOException)e)?
+                    "PC connection lost; saved sentences retained":(e.getMessage()==null?"Download interrupted; saved sentences retained":e.getMessage());
+        }
         finally{
-            if(!token.isEmpty())try{api.post(background?"/v1/phone/background-stop":"/v1/phone/stop",PhoneApi.data("token",token));}catch(Exception ignored){}
+            if(!token.isEmpty())try{api.post(background?"/v1/phone/background-stop":"/v1/phone/stop",PhoneApi.data("token",token));}catch(Exception e){diagnostic("Transfer close not confirmed: "+failureLabel(e));}
+            if(done==range.total()&&"Download complete".equals(result)&&location.equals(api.cache.selectedLocation()))
+                api.cache.libraryStatus(api.cacheHost,id);
             final int completed=done,total=range.total();final String finalResult=result;final boolean whole=background;
             main.post(()->finishJob(api,id,location,completed,total,finalResult,whole));
         }
@@ -143,23 +158,46 @@ public final class PhoneDownloadService extends Service {
         if(destroyed)return;
         DownloadQueueStore queue=new DownloadQueueStore(this,api.cacheHost,location);
         boolean success=completed==total&&"Download complete".equals(result);
-        if(success&&whole&&!queue.remove(id)){queue.pause();result="Download complete; could not update the queue";}
+        if(success)diagnostic("Completed "+completed+"/"+total+" sentences");
+        if(success&&whole&&!queue.remove(id)){queue.pause();result="Download complete; could not update the queue";diagnostic("Could not persist completed queue item");}
         else if(DownloadQueue.shouldAdvance(success,cancelled,queue.paused())&&!api.cache.offline()&&location.equals(api.cache.selectedLocation())){
             DownloadQueue.Item next=queue.next();
-            if(next!=null)try{beginQueued(api,location,next,false);return;}
-            catch(Exception e){result="Queue paused; could not start next book";}
+            if(next!=null)try{diagnostic("Queue advancing to next book");beginQueued(api,location,next,false);return;}
+            catch(Exception e){diagnostic("Queue handoff failed: "+failureLabel(e));result="Queue paused; could not start next book";}
         }
-        if(!success||cancelled||!queue.items().isEmpty())queue.pause();
+        if(!success||cancelled||!queue.items().isEmpty()){queue.pause();diagnostic("Queue paused; saved sentences retained");}
         DownloadRecovery.clear(this);publish(false,result,completed,total);stopForeground(false);stopSelf();
     }
-    private JSONObject readPlan(PhoneApi api,String id,boolean automatic,boolean recovering)throws Exception{
-        int tries=recovering?8:1;
-        for(int i=0;i<tries;i++){
+    private void diagnostic(String message){DiagnosticEvents.record(this,"Download: "+message);}
+    private static String failureLabel(Exception e){
+        if(e instanceof PhoneApi.HttpError){
+            PhoneApi.HttpError h=(PhoneApi.HttpError)e;return "HTTP "+h.status+(DownloadRetryPolicy.PREPARING.equals(h.getMessage())?" (book preparing)":"");
+        }
+        // Fixed local messages only; raw exception messages can contain an address or book data.
+        String message=e.getMessage();
+        if("Storage limit reached. Increase the limit and resume.".equals(message)||"Saved audio storage is full or unavailable.".equals(message)||"Not enough storage for book information.".equals(message))return "Storage limit";
+        if("Could not save this sentence. Check phone storage and retry.".equals(message)||"Could not save chapter information.".equals(message))return "Could not save locally";
+        if("Book or voice changed. Choose the download again.".equals(message)||"The PC returned a different render identity. Choose the download again.".equals(message))return "Render identity changed";
+        if("Download interrupted by playback or PC restart. Resume when ready.".equals(message))return "Session interrupted";
+        return e.getClass().getSimpleName();
+    }
+    private JSONObject readPlan(PhoneApi api,String id,boolean automatic)throws Exception{
+        return retryMetadata(api,"reading plan",()->api.post("/v1/phone/download-plan",PhoneApi.data("documentId",id,"start",automatic?JSONObject.NULL:range.start,"end",automatic?JSONObject.NULL:range.end)));
+    }
+    private JSONObject retryMetadata(PhoneApi api,String stage,Callable<JSONObject> request)throws Exception{
+        for(int i=0;i<DownloadRetryPolicy.ATTEMPTS;i++){
             if(cancelled||destroyed||api.cache.offline())throw new Exception("Download paused");
-            try{return api.post("/v1/phone/download-plan",PhoneApi.data("documentId",id,"start",automatic?JSONObject.NULL:range.start,"end",automatic?JSONObject.NULL:range.end));}
-            catch(PhoneApi.HttpError e){if(i+1==tries||(e.status!=423&&e.status!=429&&e.status!=503))throw e;}
-            catch(java.io.IOException e){if(i+1==tries)throw e;}
-            publish(true,"Waiting for PC connection after update",0,range.total());Thread.sleep(5000);
+            try{return request.call();}
+            catch(PhoneApi.HttpError e){
+                if(!DownloadRetryPolicy.retry(i,DownloadRetryPolicy.ATTEMPTS,cancelled||destroyed,api.cache.offline(),DownloadRetryPolicy.http(e.status,e.getMessage(),true)))throw e;
+                diagnostic("Retry "+stage+" "+(i+2)+"/"+DownloadRetryPolicy.ATTEMPTS+": HTTP "+e.status);
+            }catch(java.io.IOException e){
+                // Here the retry covers only remote metadata; local writes and
+                // integrity/voice decisions happen outside it.
+                if(!DownloadRetryPolicy.retry(i,DownloadRetryPolicy.ATTEMPTS,cancelled||destroyed,api.cache.offline(),!(e instanceof javax.net.ssl.SSLException)))throw e;
+                diagnostic("Retry "+stage+" "+(i+2)+"/"+DownloadRetryPolicy.ATTEMPTS+": "+failureLabel(e));
+            }
+            publish(true,"Waiting for PC connection / "+stage,0,range.total());Thread.sleep(5000);
         }
         throw new Exception("Could not reconnect; saved sentences retained");
     }

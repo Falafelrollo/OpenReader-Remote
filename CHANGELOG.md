@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.60 (development preview)
+- Queued downloads retry transient connection failures and the temporary OpenReader book-preparing response when advancing to the next book. Explicit pause, invalid render identity and permanent errors are still respected. Download start, retries, completed counts and queue handoffs now appear in Playback diagnostics without book names or connection secrets.
+- Library immediately reuses last verified saved-audio status in the current app process; new or invalidated entries show a neutral checking icon until verified. The visible books are checked first and refreshed progressively instead of waiting for the whole library. No bridge update required.
+
 ## 2.59 (development preview)
 - Phone-only Library folders: create, rename, delete organizational folders, assign single books or searchable multi-book selections, and move books back to the main Library. The last folder is remembered across restarts and updates. Parts are naturally sorted in each folder, with root search across all books and per-folder search. Folder changes never move or delete books, audio, reading positions, bookmarks or download queues. No bridge update required.
 
