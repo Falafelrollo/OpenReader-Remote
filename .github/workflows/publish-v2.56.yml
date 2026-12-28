@@ -1,0 +1,21 @@
+name: Publish signed Android v2.56
+on:
+  push:
+    branches:
+      - release/v2.56
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch and verify the already signed release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/671e1608d7908a511209f98698a8931ab37d1c12" --jq .content | base64 --decode > OpenReader-Remote.apk
+          gh api "repos/$GITHUB_REPOSITORY/contents/release-assets/update.json?ref=$GITHUB_SHA" --jq .content | base64 --decode > update.json
+          echo 'b3be357dbdfa47904b9d9e158e3f2912a19b51116f79cbb83655aaba1399c95b  OpenReader-Remote.apk' | sha256sum --check
+          python3 -c 'import json, pathlib; m=json.load(open("update.json")); assert m["versionCode"]==60 and m["versionName"]=="2.56" and m["commit"]=="ba002cff7b3c957fad13a2d5b39b8513d0cdbf2c" and m["sha256"]=="b3be357dbdfa47904b9d9e158e3f2912a19b51116f79cbb83655aaba1399c95b" and m["size"]==pathlib.Path("OpenReader-Remote.apk").stat().st_size'
+          gh release create v2.56 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "ba002cff7b3c957fad13a2d5b39b8513d0cdbf2c" --title "OpenReader Remote v2.56 (development preview)" --notes "New adaptive book-and-audio launcher icon with a teal background, high-contrast waveform and Android themed-icon support. No PC bridge update required." --latest
