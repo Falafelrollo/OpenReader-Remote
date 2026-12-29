@@ -1,0 +1,22 @@
+name: Publish v2.73
+on:
+  push:
+    branches: [release/v2.73]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/ec641e8c5ea7c2fe2e25c9d3327fddaba2d2390a" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '4aaaeff69643d092e649e85f66a500bd6919f903be70ed5792a37d70408b1f52' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 267464
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":77,"versionName":"2.73","sha256":"4aaaeff69643d092e649e85f66a500bd6919f903be70ed5792a37d70408b1f52","size":267464,"commit":"7395e60555bdb0f5946c8af2dca73e252b83c9c4"}
+          EOF
+          gh release create v2.73 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "7395e60555bdb0f5946c8af2dca73e252b83c9c4" --title "OpenReader Remote v2.73" --notes "Android installer Open compatibility attempt: use standard launcher mode and show release notes and initial settings only when the reader window is resumed and focused. Add bounded launcher diagnostics to distinguish an OS launch problem from app startup. 43 Android JVM test programs passed. No PC bridge change; device confirmation pending." --latest
