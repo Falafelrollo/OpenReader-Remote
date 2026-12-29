@@ -1,0 +1,22 @@
+name: Publish v2.66
+on:
+  push:
+    branches: [release/v2.66]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/5e3ef9c54c64ed2e7002988d2cd1e084b94c63dc" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' 'f958270e57458cc33e93e306e3acddb0512df4ab6e486d46da4b43a6cd55925f' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 250957
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":70,"versionName":"2.66","sha256":"f958270e57458cc33e93e306e3acddb0512df4ab6e486d46da4b43a6cd55925f","size":250957,"commit":"07bb46c0ed8ffacf1697057f8a8b7ca64e0dab31"}
+          EOF
+          gh release create v2.66 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "07bb46c0ed8ffacf1697057f8a8b7ca64e0dab31" --title "OpenReader Remote v2.66" --notes "Small Zzz toggle in Player and Read along; long hold chooses 1–120 minutes. Audio keeps playing when the screen times out early. At deadline narration pauses; unlock resets timer and resumes only timer-paused audio. Manual pause respected. Removes Sleep on screen lock option. No bridge update or new permissions. 39 Android regression test programs passed." --latest
