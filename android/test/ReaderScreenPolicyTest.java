@@ -37,6 +37,15 @@ public class ReaderScreenPolicyTest {
         for(int i=1;i<=24;i++){int mins=ReaderScreenPolicy.fromMinuteIndex(i);yes(mins==i*5&&ReaderScreenPolicy.minuteIndex(mins)==i,"picker "+i);}
         for(int i=-20;i<=160;i++){int mins=ReaderScreenPolicy.minutes(i);yes(mins>=5&&mins<=120&&mins%5==0,"normalize legacy duration "+i);}
         yes(ReaderScreenPolicy.minutes(7)==5&&ReaderScreenPolicy.minutes(8)==10,"nearest five-minute legacy migration");
+        for(int i=5;i<=30;i++){
+            float normal=i/10f, slower=Math.max(5,i-2)/10f;
+            yes(Math.abs(ReaderScreenPolicy.playbackSpeed(normal,true,true)-slower)<.0001f,"sleep slowdown "+i);
+            yes(ReaderScreenPolicy.playbackSpeed(normal,false,true)==normal,"normal restored "+i);
+            yes(ReaderScreenPolicy.playbackSpeed(normal,true,false)==normal,"optional slowdown disabled "+i);
+        }
+        yes(ReaderScreenPolicy.playbackSpeed(1.4f,true,true)==1.2f,"usual 1.4x to 1.2x");
+        yes(ReaderScreenPolicy.playbackSpeed(1.4f,false,true)==1.4f,"toggle off returns normal");
+        yes(ReaderScreenPolicy.playbackSpeed(1.5f,true,true)==1.3f,"speed adjusted while sleeping");
         System.out.println("Reader sleep countdown, screen wake reset and manual pause policy tests passed");
     }
 }

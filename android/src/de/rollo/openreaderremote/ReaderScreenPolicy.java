@@ -5,6 +5,10 @@ final class ReaderScreenPolicy {
     static final int SYSTEM=0,KEEP_ON=1;
     static int normalize(int mode){return mode==KEEP_ON?KEEP_ON:SYSTEM;}
     static boolean keepOn(int mode,boolean runningRsvp,boolean sleepEnabled){return !sleepEnabled&&(mode==KEEP_ON||runningRsvp);}
+    static float playbackSpeed(float normal,boolean enabled,boolean slow){
+        float base=Math.max(0.5f,Math.min(3f,normal));
+        return enabled&&slow?Math.max(0.5f,Math.round((base-0.2f)*10f)/10f):base;
+    }
     static boolean blocked(boolean interactive,boolean keyguard){return !interactive||keyguard;}
     static final int MINUTES_STEP=5,MAX_MINUTES=120,MINUTE_CHOICES=MAX_MINUTES/MINUTES_STEP;
     static int minutes(int value){int bounded=Math.max(MINUTES_STEP,Math.min(MAX_MINUTES,value));return ((bounded+MINUTES_STEP/2)/MINUTES_STEP)*MINUTES_STEP;}

@@ -229,7 +229,7 @@ public class PhonePlayerActivity extends Activity {
     }
     private Button sleepButton(){
         Button b=button("Zzz",false);b.setTextSize(12);b.setPadding(dp(3),0,dp(3),0);b.setMinWidth(0);b.setMinimumWidth(0);b.setSingleLine(true);b.setAllCaps(false);
-        b.setOnClickListener(v->{if(!PhonePlaybackService.toggleSleep())Toast.makeText(this,"Start phone playback first.",Toast.LENGTH_SHORT).show();refreshScreenMode();});
+        b.setOnClickListener(v->{if(!PhonePlaybackService.toggleSleep())Toast.makeText(this,"Start phone playback first.",Toast.LENGTH_SHORT).show();render();});
         b.setOnLongClickListener(v->{showSleepTimer();return true;});
         refreshSleepButton(b);return b;
     }
@@ -252,8 +252,9 @@ public class PhonePlayerActivity extends Activity {
         picker.setDisplayedValues(times);picker.setValue(ReaderScreenPolicy.minuteIndex(ReaderScreenSettings.minutes(this)));picker.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);picker.setContentDescription("Sleep duration in five-minute increments");
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(160),dp(150));lp.gravity=Gravity.CENTER;panel.addView(picker,lp);
         TextView minutes=text("Minutes",14,FG,true);minutes.setGravity(Gravity.CENTER);add(panel,minutes,-2,4);
+        Switch slow=screenSwitch("Slow playback by 0.2x");slow.setChecked(ReaderScreenSettings.slowPlayback(this));add(panel,slow,52,4);
         AlertDialog timerDialog=new AlertDialog.Builder(this).setTitle("Sleep timer").setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
-            picker.clearFocus();int value=ReaderScreenPolicy.fromMinuteIndex(picker.getValue());ReaderScreenSettings.minutes(this,value);PhonePlaybackService.sleepDurationChanged(value);refreshScreenMode();
+            picker.clearFocus();int value=ReaderScreenPolicy.fromMinuteIndex(picker.getValue());ReaderScreenSettings.minutes(this,value);ReaderScreenSettings.slowPlayback(this,slow.isChecked());PhonePlaybackService.sleepSettingsChanged(value);render();
         }).create();timerDialog.show();appearance.brightness(timerDialog.getWindow());
     }
     private void showAppearance(){
@@ -745,7 +746,11 @@ public class PhonePlayerActivity extends Activity {
         title.setText(book.title);subtitle.setText(book.subtitle+(voice.isEmpty()?"":(book.subtitle.isEmpty()?"":"  \u00b7  ")+voice));subtitle.setVisibility(subtitle.getText().length()==0?View.GONE:View.VISIBLE);
         detail.setText(selectedReady?String.format(Locale.US,"%,d / %,d sentences",Math.min(count,ordinal+1),count):"Select a book to begin.");
         int progressValue=selectedReady?PlayerScreenModel.progress(ordinal,count):0;progress.setProgress(progressValue);percent.setText(selectedReady?((progressValue+50)/100)+"%":"");
-        speedLabel.setText(String.format(Locale.US,"%.1fx",speed));
+        boolean sleepSlow=PhonePlaybackService.sleepEnabled()&&ReaderScreenSettings.slowPlayback(this);
+        float shownSpeed=ReaderScreenPolicy.playbackSpeed(speed,PhonePlaybackService.sleepEnabled(),sleepSlow);
+        speedLabel.setText(String.format(Locale.US,"%.1fx",shownSpeed));
+        String rateInfo=sleepSlow?String.format(Locale.US,"Sleep playback speed %.1fx; normal speed %.1fx",shownSpeed,speed):String.format(Locale.US,"Playback speed %.1fx",speed);
+        speedLabel.setContentDescription(rateInfo);speedLabel.setTooltipText(rateInfo);
         play.setIcon(active?TransportButton.Icon.PAUSE:bookFinished?TransportButton.Icon.NEXT:TransportButton.Icon.PLAY,active?"Pause phone playback":bookFinished?"Choose next book":same?"Resume phone playback":"Play on phone");
         String link=bookFinished?"Choose next book  \u2192":"Read along  \u2192";if(!android.text.TextUtils.equals(readAlong.getText(),link))readAlong.setText(link);
         boolean ready=api!=null&&!busy&&selectedReady;

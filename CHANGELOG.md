@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.70 (development preview)
+- Optional sleep-mode slowdown: Zzz reduces the selected normal playback speed by 0.2x (minimum 0.5x), shows the effective rate, and restores normal speed on exit. Long-press Zzz to disable the slowdown; it is enabled by default. Normal speed is preserved and the sleep countdown/brightness behavior is unchanged. No bridge update required.
+
 ## 2.69 (development preview)
 - Zzz sleep mode uses the reader’s minimum usable window brightness while enabled (1% request, device-adjusted), then restores the selected normal brightness or system default when disabled. Saved appearance and global system brightness are unchanged. No new permission or bridge update required.
 

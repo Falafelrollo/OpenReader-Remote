@@ -36,11 +36,11 @@ public class PhonePlaybackService extends Service {
             s.sleepGate.start(SystemClock.elapsedRealtime(),ReaderScreenSettings.minutes(s),s.screenBlocked());
             if(!s.active&&!s.resumeWhenSaved&&!s.resumeGate.isWaiting())s.sleepGate.suspend();
         }
-        s.publish();return true;
+        s.applySpeed();s.publish();return true;
     }
-    static void sleepDurationChanged(int minutes){
+    static void sleepSettingsChanged(int minutes){
         PhonePlaybackService s=instance;
-        if(s!=null){s.sleepGate.duration(SystemClock.elapsedRealtime(),minutes,s.screenBlocked());s.publish();}
+        if(s!=null){s.sleepGate.duration(SystemClock.elapsedRealtime(),minutes,s.screenBlocked());s.applySpeed();s.publish();}
     }
     static void screenModeChanged(){PhonePlaybackService s=instance;if(s!=null){if(s.floating!=null)s.floating.configurationChanged();s.screenStateChanged(false);}}
     private boolean screenBlocked(){
@@ -273,7 +273,8 @@ public class PhonePlaybackService extends Service {
             if(enhancer.setEnabled(true)!=0)throw new IllegalStateException("Effect unavailable");
         }catch(Exception e){releaseBoost();boostUnavailable=true;Toast.makeText(this,"Volume boost unavailable on this audio output",Toast.LENGTH_LONG).show();}
     }
-    private void applySpeed(){if(player!=null&&playing){try{player.setPlaybackParams(new PlaybackParams().setSpeed(speed).setPitch(1f));}catch(Exception e){status="Speed change not supported by device";}}}
+    private float effectiveSpeed(){return ReaderScreenPolicy.playbackSpeed(speed,sleepGate.enabled(),ReaderScreenSettings.slowPlayback(this));}
+    private void applySpeed(){if(player!=null&&playing){try{player.setPlaybackParams(new PlaybackParams().setSpeed(effectiveSpeed()).setPitch(1f));}catch(Exception e){status="Speed change not supported by device";}}}
     private void begin(int target){begin(target,true);}
     private void begin(int target,boolean allowFallback){if(api==null||doc.isEmpty())return;finished=false;resumeGate.cancel();diagnostic("Start playback session");nextLoadAt=0;watchedPlayer=null;main.removeCallbacks(expirePause);pausedPlayer=false;savingPause=false;resumeWhenSaved=false;final int generation=++run;final PhoneApi a=api;final String id=doc;final String old=token;token="";renderScope="";offlineMissing=-1;releasePlayer();audioSessionId=audio.generateAudioSessionId();active=true;ticking=false;reconnecting=true;retryConnectAt=0;ordinal=Math.max(0,Math.min(count>0?count-1:Integer.MAX_VALUE,target));status=a.offline?"Preparing saved audio...":"Preparing PC audio...";publish();ensureForeground();
         if(requestFocus()!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){fail(generation,"Could not obtain audio focus");return;}
@@ -653,6 +654,6 @@ public class PhonePlaybackService extends Service {
         if(playbackWake!=null&&playbackWake.isHeld())playbackWake.release();
         if(playbackWifi!=null&&playbackWifi.isHeld())playbackWifi.release();
     }
-    private void publish(){syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting()||sleepGate.waiting(),voice,renderScope,finished);if(floating!=null)floating.updateSource(api,snapshot);if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(finished?PlaybackState.STATE_STOPPED:playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?speed:0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
+    private void publish(){syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting()||sleepGate.waiting(),voice,renderScope,finished);if(floating!=null)floating.updateSource(api,snapshot);if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(finished?PlaybackState.STATE_STOPPED:playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?effectiveSpeed():0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
     @Override public void onDestroy(){if(instance==this)instance=null;if(floating!=null){floating.close();floating=null;}if(skipStore!=null)skipStore.prefs.unregisterOnSharedPreferenceChangeListener(skipChanged);resetSkipWindow();skipLoader.shutdownNow();diagnostic("Playback service destroyed");main.removeCallbacks(tick);main.removeCallbacks(expirePause);final PhoneApi a=api;final String t=token;final int n=ordinal;token="";active=false;releasePlaybackPower();++run;releasePlayer();if(a!=null&&!t.isEmpty())network.submit(()->{saveSegment(a,t,n);safeStop(a,t);});network.shutdown();localControl.shutdownNow();segmentLoader.shutdownNow();resumeGate.cancel();abandonFocus();try{unregisterReceiver(noisy);}catch(Exception ignored){}try{unregisterReceiver(screenEvents);}catch(Exception ignored){}sleepGate.cancel();if(session!=null)session.release();snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);super.onDestroy();}
 }
