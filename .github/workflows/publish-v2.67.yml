@@ -1,0 +1,22 @@
+name: Publish v2.67
+on:
+  push:
+    branches: [release/v2.67]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/ca3c72477a7b47aad1278bb33356fb190f2d9383" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '184aee9ababf8c12182986a7ff80c96c3e90c9e57af15c8969fb86ae7fd2eafc' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 250957
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":71,"versionName":"2.67","sha256":"184aee9ababf8c12182986a7ff80c96c3e90c9e57af15c8969fb86ae7fd2eafc","size":250957,"commit":"1c6afa0ffe29b5239b3035ff6ee83657b8ca1424"}
+          EOF
+          gh release create v2.67 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "1c6afa0ffe29b5239b3035ff6ee83657b8ca1424" --title "OpenReader Remote v2.67" --notes "Sleep timer picker now uses five-minute increments from 5 to 120 minutes. Existing unusual saved durations are rounded to the closest five-minute increment. No changes to playback semantics or bridge. 39 Android regression test programs passed." --latest
