@@ -32,6 +32,7 @@ Keep the PC awake with OpenReader, the bridge and Tailscale running for online p
 
 - **Player:** stream PC-generated Kokoro narration to your phone, with screen-lock media controls, speed from 0.5x to 3x, app-only volume boost and automatic resume after temporary audio interruptions.
 - **Read along:** follow the spoken word, choose natural or top-pinned scrolling, tap a sentence to seek, jump to chapters, create and manage local bookmarks.
+- **Floating Read along:** tap Float in Read along (or Options → Floating read along) during a phone playback session. Choose background opacity and grant Android display-over-other-apps permission. Drag the card to move it, hold it to return to the reader, or close it without interrupting playback. It follows exact word timing when available, works with saved text and audio, and stays hidden on the lock screen.
 - **RSVP (silent speed reading):** switch from Read along to one word at a time (150-1200 WPM) and back to audio at the same sentence. Reading position is kept in sync between these modes.
 - **Appearance:** nine themes, separate reading and RSVP text styles, brightness, and optional theme-matched word highlighting.
 - **Auto-skip:** long-press a sentence to create an editable rule for translator notes, chapter-number markers or decorative separators. Skipped text remains visible and marked; it does not change the original book.

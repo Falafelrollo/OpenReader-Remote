@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.64 (development preview)
+- Optional floating Read along: live sentence and spoken-word highlighting over other apps, adjustable translucent background, drag to move, hold to return to the full reader, pause/resume and close controls. Uses existing phone playback and saved text, hides on the lock screen, and does not inspect other apps. No bridge update required.
+
 ## 2.63 (development preview)
 - Download queues wait through temporary PC outages with progressively slower retries rather than pausing after eight quick HTTP errors. Restarted sessions reconnect and reuse verified saved audio; permanent render, authorization and storage errors retain bounded or terminal handling. Switching Offline mode ON remembers a download paused by that switch, and switching OFF resumes it automatically. User-paused downloads stay paused. No bridge update required.
 

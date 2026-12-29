@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor(),libraryLoader=Executors.newSingleThreadExecutor();private LibraryPanel libraryPanel;
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
-    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved,offlineSwitchPending,resumeCancelledOffline;private Toast errorToast;private Switch offlineButton;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
+    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved,offlineSwitchPending,resumeCancelledOffline;private Toast errorToast;private Switch offlineButton;private boolean floatingPermissionPending,openFromFloating;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
     private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
     private PreviewSentenceView previewText;private PlayerIconButton playerMore;
@@ -33,7 +33,7 @@ public class PhonePlayerActivity extends Activity {
         else updatePreviewWord();
         h.removeCallbacks(this);h.postDelayed(this,PhonePlaybackService.snapshot.playing?32:180);
     }};private ProgressBar progress;private final ExecutorService previewLoader=Executors.newSingleThreadExecutor();private final PlayerScreenModel.Preview preview=new PlayerScreenModel.Preview();private PhoneApi previewApi;private boolean previewLoading;private long previewRetryAt;private TransportButton play,previous,next;private Button slower,faster,books,chapters,bookmarks,readAlong;private ReaderPanel reader;private BridgeUpdateDialog bridgeUpdateDialog;private ReleaseNotesDialog releaseNotes;
-    private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){if(resumeCancelledOffline&&!PhoneDownloadService.snapshot.running&&!PhoneCache.get(PhonePlayerActivity.this).offline()){resumeCancelledOffline=false;DownloadRecovery.tryOfflineResume(PhonePlayerActivity.this);}render();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
+    private final Runnable tick=new Runnable(){@Override public void run(){if(resumed){if(resumeCancelledOffline&&!PhoneDownloadService.snapshot.running&&!PhoneCache.get(PhonePlayerActivity.this).offline()){resumeCancelledOffline=false;DownloadRecovery.tryOfflineResume(PhonePlayerActivity.this);}render();openFloatingReaderReturn();h.postDelayed(this,reader!=null&&reader.following?350:800);}}};
     @Override public void onCreate(Bundle state){appearance=AppearanceSettings.load(this);appearance.apply(this);super.onCreate(state);AppearancePalette p=appearance.palette;BG=p.bg;PANEL=p.panel;INSET_CONTROL=p.inset;FG=p.fg;MUTED=p.muted;ACCENT=p.accent;ON_ACCENT=p.onAccent;WARNING=p.warning;appearance.bars(getWindow());connection=new ConnectionStore(this);loadApi();skipStore=new SkipRuleStore(this);releaseNotes=new ReleaseNotesDialog(this);
         speed=playerPreferences().getFloat("speed",1f);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.VERTICAL);shell.setBackgroundColor(BG);
@@ -85,6 +85,7 @@ public class PhonePlayerActivity extends Activity {
         add(settingsRoot,text("Options",27,FG,true),-2,16);
         add(settingsRoot,text("APPEARANCE",12,ACCENT,true),-2,8);
         Button appearanceButton=button("Appearance: "+appearance.palette.label,false);add(settingsRoot,appearanceButton,50,8);appearanceButton.setOnClickListener(v->showAppearance());
+        Button floatingOptions=button("Floating read along",false);add(settingsRoot,floatingOptions,50,8);floatingOptions.setOnClickListener(v->floatingSettings());
         Button rsvpAppearanceButton=button("RSVP text appearance",false);add(settingsRoot,rsvpAppearanceButton,50,16);rsvpAppearanceButton.setOnClickListener(v->new RsvpAppearanceDialog(this,appearance).show());
         RsvpAppearance.load(this,appearance); // migrate the previous inherited style once
         add(settingsRoot,text("CONNECTION",12,ACCENT,true),-2,8);
@@ -142,6 +143,7 @@ public class PhonePlayerActivity extends Activity {
         boolean refreshed=state!=null&&state.getBoolean("appearance_refresh",false);
         if(refreshed&&state.getBoolean("appearance_ready",false)&&api!=null){doc=state.getString("appearance_doc","");name=state.getString("appearance_name","");voice=state.getString("appearance_voice","");renderScope=state.getString("appearance_scope","");bookFinished=state.getBoolean("appearance_finished");ordinal=state.getInt("appearance_ordinal");count=state.getInt("appearance_count");pcOrdinal=state.getInt("appearance_pc");phoneResume=state.getInt("appearance_resume",-1);selectedReady=!doc.isEmpty();}
         showTab(refreshed?2:api==null?2:0);if(api!=null&&!selectedReady)restoreBook();render();
+        openFromFloating=getIntent().getBooleanExtra(FloatingReader.OPEN_READER,false);if(state!=null)floatingPermissionPending=state.getBoolean("floating_permission_pending");
         boolean openedNotes=releaseNotes.showOnUpgrade(api);if(api==null&&!openedNotes&&!refreshed)configure();
     }
     /** Reparent the existing controls, preserving all listeners, playback and preview state. */
@@ -210,10 +212,39 @@ public class PhonePlayerActivity extends Activity {
         }).show();
     }
     @Override protected void onSaveInstanceState(Bundle state){
-        super.onSaveInstanceState(state);
+        super.onSaveInstanceState(state);state.putBoolean("floating_permission_pending",floatingPermissionPending);
         if(appearanceRefresh){state.putBoolean("appearance_refresh",true);state.putBoolean("appearance_ready",selectedReady);state.putString("appearance_doc",doc);state.putString("appearance_name",name);state.putString("appearance_voice",voice);state.putString("appearance_scope",renderScope);state.putBoolean("appearance_finished",bookFinished);state.putInt("appearance_ordinal",currentOrdinal());state.putInt("appearance_count",count);state.putInt("appearance_pc",pcOrdinal);state.putInt("appearance_resume",phoneResume);}
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);showTab(api==null?2:0);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);openFromFloating=intent.getBooleanExtra(FloatingReader.OPEN_READER,false);showTab(api==null?2:0);if(openFromFloating)h.post(this::openFloatingReaderReturn);}
+    private void openFloatingReaderReturn(){
+        if(!openFromFloating||!resumed||busy||changingVoice||api==null)return;
+        openFromFloating=false;getIntent().removeExtra(FloatingReader.OPEN_READER);
+        PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;if(s.doc.isEmpty()||s.finished)return;
+        if(reader!=null)reader.close();restoreBook();showTab(0);render();openReader();
+    }
+    private void floatingSettings(){
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(20),dp(8),dp(20),dp(8));
+        TextView info=text("Follow the spoken sentence over other apps. Drag to move; hold to return here. Close with × without stopping playback.",14,MUTED,false);add(panel,info,-2,12);
+        TextView label=text("Background opacity: "+FloatingReader.opacity(this)+"%",16,FG,true);add(panel,label,-2,4);
+        SeekBar slider=new SeekBar(this);slider.setMax(65);slider.setProgress(FloatingReader.opacity(this)-35);slider.setContentDescription("Floating reader background opacity");slider.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));slider.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));add(panel,slider,48,0);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int n,boolean user){label.setText("Background opacity: "+(n+35)+"%");}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Floating read along").setView(panel).setPositiveButton("Show overlay",(d,w)->{FloatingReader.opacity(this,35+slider.getProgress());requestFloatingReader();}).setNegativeButton("Cancel",null);
+        if(PhonePlaybackService.floatingEnabled())b.setNeutralButton("Hide overlay",(d,w)->PhonePlaybackService.hideFloating());b.show();
+    }
+    private void requestFloatingReader(){
+        PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
+        if(s.doc.isEmpty()||s.finished||changingVoice||(reader!=null&&reader.rsvpMode)){
+            Toast.makeText(this,"Start audio playback first.",Toast.LENGTH_SHORT).show();return;
+        }
+        if(!android.provider.Settings.canDrawOverlays(this)){
+            new AlertDialog.Builder(this).setTitle("Allow floating read along?").setMessage("Android requires permission to display the reading card over other apps. OpenReader does not inspect or record those apps. Enable the permission for OpenReader Remote, then return here.").setPositiveButton("Open settings",(d,w)->{
+                floatingPermissionPending=true;
+                try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+getPackageName())));}catch(RuntimeException e){floatingPermissionPending=false;Toast.makeText(this,"Overlay permission unavailable.",Toast.LENGTH_LONG).show();}
+            }).setNegativeButton("Cancel",null).show();return;
+        }
+        if(PhonePlaybackService.showFloating()){if(reader!=null)reader.close();moveTaskToBack(true);}
+        else Toast.makeText(this,"Start audio playback first.",Toast.LENGTH_SHORT).show();
+    }
     private void showSavedAudio(){
         if(busy||changingVoice)return;
         final PhoneCache storage=PhoneCache.get(this);
@@ -408,7 +439,7 @@ public class PhonePlayerActivity extends Activity {
         ArrayList<String> labels=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
         if(selectedReady&&!busy){if(api!=null&&!api.offline){labels.add("Change voice"+(voice.isEmpty()?"":" ("+voice+")"));actions.add(()->chooseVoice());labels.add("Use PC position");actions.add(()->task("Loading PC position...",()->api.post("/v1/phone/prepare",PhoneApi.data("documentId",doc)),r->selectPosition(r.getInt("ordinal"))));}if(phoneResume>=0){labels.add("Resume saved phone position");actions.add(()->selectPosition(phoneResume));}}
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;
-        if(!s.doc.isEmpty()&&!changingVoice){if(s.interrupted){labels.add("Stay paused");actions.add(()->send(PhonePlaybackService.PAUSE));}labels.add("Stop phone playback");actions.add(()->send(PhonePlaybackService.STOP));}
+        if(!s.doc.isEmpty()&&!changingVoice){labels.add("Floating read along");actions.add(()->floatingSettings());if(s.interrupted){labels.add("Stay paused");actions.add(()->send(PhonePlaybackService.PAUSE));}labels.add("Stop phone playback");actions.add(()->send(PhonePlaybackService.STOP));}
         if(labels.isEmpty()){Toast.makeText(this,"Choose a book first",Toast.LENGTH_SHORT).show();return;}
         new PopupLists.Builder(this,appearance).setTitle("Playback actions").setItems(labels.toArray(new String[0]),(d,i)->actions.get(i).run()).setNegativeButton("Cancel",null).show();
     }
@@ -645,7 +676,7 @@ public class PhonePlayerActivity extends Activity {
     private Button button(String s,boolean primary){Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextSize(15);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);tintButton(b,primary?ACCENT:PANEL);b.setTextColor(primary?ON_ACCENT:FG);return b;}
     private void add(LinearLayout root,View v,int height,int gap){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height<0?height:dp(height));lp.bottomMargin=dp(gap);root.addView(v,lp);}
     private void row(LinearLayout root,Button a,Button b){LinearLayout r=new LinearLayout(this);r.setOrientation(0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(54),1);p.rightMargin=dp(8);r.addView(a,p);r.addView(b,new LinearLayout.LayoutParams(0,dp(54),1));add(root,r,-2,12);}
-    @Override protected void onResume(){super.onResume();resumed=true;DownloadRecovery.tryStart(this,false);if(!offlineSwitchPending)DownloadRecovery.tryOfflineResume(this);if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();refreshPreviewWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;h.removeCallbacks(previewWordTick);if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(libraryPanel!=null)libraryPanel.close();libraryLoader.shutdownNow();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();offlineWorker.shutdownNow();previewLoader.shutdownNow();if(errorToast!=null)errorToast.cancel();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();resumed=true;PhonePlaybackService.playerVisible(true);if(floatingPermissionPending){floatingPermissionPending=false;if(android.provider.Settings.canDrawOverlays(this))h.post(this::requestFloatingReader);}DownloadRecovery.tryStart(this,false);if(!offlineSwitchPending)DownloadRecovery.tryOfflineResume(this);if(currentTab==2)refreshConnectionStatus();if(remote!=null)remote.setVisible(currentTab==1);if(batteryStatus!=null){PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);batteryStatus.setText(p.isIgnoringBatteryOptimizations(getPackageName())?"Background battery: unrestricted":"Background battery: optimized (may interrupt locked-screen streaming)");}if(reader!=null&&!reader.rsvpMode&&same()&&PhonePlaybackService.snapshot.active){reader.setFollowing(true);reader.current=-1;reader.jumpOnUpdate=true;}if(reader!=null)reader.startWordUpdates();refreshPreviewWordUpdates();h.removeCallbacks(tick);h.post(tick);} @Override protected void onPause(){super.onPause();resumed=false;PhonePlaybackService.playerVisible(false);h.removeCallbacks(previewWordTick);if(reader!=null){reader.stopWordUpdates();reader.pauseRsvp();}if(remote!=null)remote.setVisible(false);h.removeCallbacks(tick);} @Override protected void onDestroy(){if(reader!=null)reader.close();if(libraryPanel!=null)libraryPanel.close();libraryLoader.shutdownNow();if(remote!=null)remote.close();if(bridgeUpdateDialog!=null)bridgeUpdateDialog.close();if(releaseNotes!=null)releaseNotes.close();++authorizationGeneration;authorizationWorker.shutdownNow();worker.shutdownNow();offlineWorker.shutdownNow();previewLoader.shutdownNow();if(errorToast!=null)errorToast.cancel();super.onDestroy();}
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);layoutPlayer(config);if(reader!=null)reader.layoutReader();}
     private boolean same(){return !(reader!=null&&reader.rsvpMode)&&!doc.isEmpty()&&doc.equals(PhonePlaybackService.snapshot.doc);}
     private void render(){
@@ -1435,12 +1466,12 @@ public class PhonePlayerActivity extends Activity {
         boolean rsvpMode,rsvpRunning,rsvpFinished;int wpm=RsvpCursor.speed(playerPreferences().getInt("rsvp_wpm",RsvpCursor.DEFAULT_WPM));RsvpCursor cursor;
         String tokenText;java.util.List<RsvpCursor.Word> tokenWords;int tokenOrdinal=-1,shownOrdinal=-1,shownOffset=-1;long shownAt,lastRsvpSave;
         final Runnable rsvpStep=new Runnable(){public void run(){if(!rsvpMode||!rsvpRunning||closed||!resumed)return;advanceRsvp();}};
-        View followSpacer,textFade;TextView caption;TransportButton playPause,prev,next;Button follow,done,chapterNav,marks;SentenceAdapter adapter;
+        View followSpacer,textFade;TextView caption;TransportButton playPause,prev,next;Button follow,done,chapterNav,marks,floatReader;SentenceAdapter adapter;
         WordTiming lastTiming;String lastTimedText;boolean timingMatches;int wordOrdinal=-1;WordTiming.Span wordSpan;
         final Runnable wordTick=new Runnable(){public void run(){if(closed||!resumed||!appearance.wordHighlight)return;updateWordHighlight();h.postDelayed(this,32);}};
         boolean following=true,loading=false,closed=false,jumpOnUpdate=false,applyingPage=false;int current=-1,highlight=-1,loadGeneration,browseFirst=-1,browseDirection=0;long retryAfter=0;
         void show(){
-            caption=text("Loading text...",14,MUTED,false);
+            caption=text("Loading text...",14,MUTED,false);floatReader=button("Float",false);floatReader.setTextSize(12);floatReader.setContentDescription("Floating read along");floatReader.setOnClickListener(v->floatingSettings());
             done=button("RSVP",false);done.setTextSize(13);done.setPadding(dp(4),0,dp(4),0);playerBack=button("Player",false);playerBack.setTextSize(13);playerBack.setPadding(dp(4),0,dp(4),0);playerBack.setOnClickListener(v->close());playerBack.setVisibility(View.GONE);follow=button("Following audio",true);follow.setTextSize(13);follow.setPadding(dp(4),0,dp(4),0);done.setOnClickListener(v->toggleRsvp());follow.setOnClickListener(v->{if(rsvpMode)return;setFollowing(!following);if(following){current=-1;retryAfter=0;update();}});follow.setOnLongClickListener(v->{if(!rsvpMode)chooseFollowMode();return true;});
             list=new ListView(PhonePlayerActivity.this);list.setDivider(null);list.setDividerHeight(dp(4));list.setCacheColorHint(Color.TRANSPARENT);list.setFooterDividersEnabled(false);followSpacer=new View(PhonePlayerActivity.this);followSpacer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);followSpacer.setLayoutParams(new AbsListView.LayoutParams(-1,0));list.addFooterView(followSpacer,null,false);adapter=new SentenceAdapter();list.setAdapter(adapter);setFollowing(true);
             textViewport=new FrameLayout(PhonePlayerActivity.this);textViewport.setBackgroundColor(BG);textViewport.setClipChildren(true);textViewport.addView(list,new FrameLayout.LayoutParams(-1,-1));
@@ -1506,10 +1537,10 @@ public class PhonePlayerActivity extends Activity {
                 RsvpCursor entry=audio!=null?RsvpCursor.fromAudio(n,audio):saved!=null&&saved.ordinal==n?saved:RsvpCursor.sentence(n);
                 if(!PhonePlaybackService.stopForRsvp(id)){Toast.makeText(PhonePlayerActivity.this,"Stop other playback first.",Toast.LENGTH_SHORT).show();return;}
                 rsvpMode=true;rsvpFinished=false;rsvpRunning=false;shownOrdinal=-1;shownOffset=-1;cursor=entry;ordinal=n;phoneResume=n;stopWordUpdates();setFollowing(true);current=-1;retryAfter=0;
-                done.setText("Read along");playerBack.setVisibility(View.VISIBLE);follow.setText("Silent reading");follow.setEnabled(false);follow.setVisibility(View.GONE);list.setVisibility(View.GONE);rsvpPanel.setVisibility(View.VISIBLE);rsvpWord.style(RsvpAppearance.load(PhonePlayerActivity.this,appearance));updateRsvpSpeedControls();updateTextFade();
+                done.setText("Read along");playerBack.setVisibility(View.VISIBLE);follow.setText("Silent reading");follow.setEnabled(false);follow.setVisibility(View.GONE);list.setVisibility(View.GONE);rsvpPanel.setVisibility(View.VISIBLE);floatReader.setVisibility(View.GONE);rsvpWord.style(RsvpAppearance.load(PhonePlayerActivity.this,appearance));updateRsvpSpeedControls();updateTextFade();
                 saveRsvp(true);updateRsvp();
             }else{
-                pauseRsvp();rsvpMode=false;done.setText("RSVP");playerBack.setVisibility(View.GONE);follow.setEnabled(true);follow.setVisibility(View.VISIBLE);rsvpPanel.setVisibility(View.GONE);list.setVisibility(View.VISIBLE);restoreReaderControls();
+                pauseRsvp();rsvpMode=false;done.setText("RSVP");playerBack.setVisibility(View.GONE);follow.setEnabled(true);follow.setVisibility(View.VISIBLE);floatReader.setVisibility(View.VISIBLE);rsvpPanel.setVisibility(View.GONE);list.setVisibility(View.VISIBLE);restoreReaderControls();
                 setFollowing(true);wordOrdinal=-1;wordSpan=null;current=-1;jumpOnUpdate=true;retryAfter=0;adapter.notifyDataSetChanged();update();updateTextFade();startWordUpdates();
             }
         }
@@ -1576,7 +1607,7 @@ public class PhonePlayerActivity extends Activity {
         void layoutReader(){
             if(closed||list==null)return;
             int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
-            for(View v:new View[]{caption,textViewport,done,playerBack,follow,prev,playPause,next,chapterNav,marks}){
+            for(View v:new View[]{caption,textViewport,done,playerBack,follow,prev,playPause,next,chapterNav,marks,floatReader}){
                 if(v.getParent() instanceof ViewGroup)((ViewGroup)v.getParent()).removeView(v);
             }
             boolean wide=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
@@ -1584,18 +1615,23 @@ public class PhonePlayerActivity extends Activity {
             if(wide){
                 LinearLayout reading=new LinearLayout(PhonePlayerActivity.this);reading.setOrientation(1);
                 LinearLayout.LayoutParams readingParams=new LinearLayout.LayoutParams(0,-1,1);readingParams.rightMargin=dp(12);panel.addView(reading,readingParams);
-                add(reading,caption,-2,5);reading.addView(textViewport,new LinearLayout.LayoutParams(-1,0,1));
+                addReaderCaption(reading,5);reading.addView(textViewport,new LinearLayout.LayoutParams(-1,0,1));
                 ScrollView scroll=new ScrollView(PhonePlayerActivity.this);scroll.setFillViewport(false);panel.addView(scroll,new LinearLayout.LayoutParams(dp(214),-1));
                 LinearLayout rail=new LinearLayout(PhonePlayerActivity.this);rail.setOrientation(1);scroll.addView(rail);
                 add(rail,playPause,48,6);row(rail,prev,next);add(rail,follow,48,6);row(rail,chapterNav,marks);row(rail,done,playerBack);
             }else{
-                add(panel,caption,-2,8);LinearLayout modes=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{done,follow,playerBack}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),b==follow?1.5f:1f);if(b!=done)lp.leftMargin=dp(6);modes.addView(b,lp);}add(panel,modes,-2,8);
+                addReaderCaption(panel,8);LinearLayout modes=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{done,follow,playerBack}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),b==follow?1.5f:1f);if(b!=done)lp.leftMargin=dp(6);modes.addView(b,lp);}add(panel,modes,-2,8);
                 LinearLayout.LayoutParams textArea=new LinearLayout.LayoutParams(-1,0,1);textArea.bottomMargin=dp(8);panel.addView(textViewport,textArea);
                 LinearLayout controls=new LinearLayout(PhonePlayerActivity.this);for(Button b:new Button[]{prev,playPause,next}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),1);if(b!=prev)lp.leftMargin=dp(6);controls.addView(b,lp);}add(panel,controls,-2,8);row(panel,chapterNav,marks);
             }
             dialog.setContentView(panel);
             if(dialog.getWindow()!=null){dialog.getWindow().setLayout(-1,-1);appearance.bars(dialog.getWindow());}
             list.post(()->{if(closed||rsvpMode)return;syncFollowSpacer();updateTextFade();int n=following?indices.indexOf(currentOrdinal()):-1;if(n>=0)list.setSelectionFromTop(n,ReaderFollowMode.offset(following,appearance.followTop,dp(wide?24:72)));else if(!indices.isEmpty())list.setSelectionFromTop(Math.max(0,Math.min(first,indices.size()-1)),top);});
+        }
+        void addReaderCaption(LinearLayout parent,int margin){
+            LinearLayout row=new LinearLayout(PhonePlayerActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(caption,new LinearLayout.LayoutParams(0,-2,1));
+            row.addView(floatReader,new LinearLayout.LayoutParams(dp(64),dp(36)));add(parent,row,-2,margin);
         }
         void close(){if(closed)return;pauseRsvp();closed=true;stopWordUpdates();loader.shutdownNow();if(reader==this){reader=null;refreshPreviewWordUpdates();}if(dialog.isShowing())dialog.dismiss();}
         void updateTextFade(){if(textFade!=null&&!closed)textFade.setVisibility(!rsvpMode&&!contents.isEmpty()&&(list.canScrollVertically(1)||indices.get(indices.size()-1)<count-1)?View.VISIBLE:View.INVISIBLE);}

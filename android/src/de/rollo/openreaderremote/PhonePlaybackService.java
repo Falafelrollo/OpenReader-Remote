@@ -19,6 +19,19 @@ public class PhonePlaybackService extends Service {
     static final String CHANNEL="openreader_phone_audio";static final int NOTIFY=731;
     static volatile Snapshot snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);
     private static PhonePlaybackService instance;
+    private static boolean playerVisible;
+    private FloatingReader floating;
+    static boolean floatingEnabled(){return instance!=null&&instance.floating!=null&&instance.floating.enabled();}
+    static boolean showFloating(){
+        PhonePlaybackService s=instance;
+        if(s==null||s.doc.isEmpty()||s.finished||s.releasingVoice)return false;
+        if(s.floating==null)s.floating=new FloatingReader(s);
+        s.floating.updateSource(s.api,snapshot);
+        return s.floating.show(playerVisible);
+    }
+    static void hideFloating(){PhonePlaybackService s=instance;if(s!=null&&s.floating!=null)s.floating.hide();}
+    static void playerVisible(boolean value){playerVisible=value;PhonePlaybackService s=instance;if(s!=null&&s.floating!=null)s.floating.foreground(value);}
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);if(floating!=null)floating.configurationChanged();}
     private final TreeMap<Integer,WordTiming> wordTimings=new TreeMap<>();
     // Both the Activity UI and Service run on the main looper. Read actual decoder
     // media position, which already incorporates any selected playback speed.
@@ -444,7 +457,7 @@ public class PhonePlaybackService extends Service {
         // replacement cannot lose the audible sentence. Server closure is best effort.
         if(api==null||!UpdateCheckpointStore.save(this,target,api.base,doc,ordinal)){result.send(0,null);return;}
         if(active||pausedPlayer||!token.isEmpty())saveAndClose();else pauseSession();
-        diagnostic("Playback paused for verified app update");result.send(1,null);
+        if(floating!=null)floating.hide();diagnostic("Playback paused for verified app update");result.send(1,null);
     }
     private void pauseSession(){pauseSession(false);}
     private void pauseSession(boolean keepFocus){
@@ -586,6 +599,6 @@ public class PhonePlaybackService extends Service {
         if(playbackWake!=null&&playbackWake.isHeld())playbackWake.release();
         if(playbackWifi!=null&&playbackWifi.isHeld())playbackWifi.release();
     }
-    private void publish(){syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting(),voice,renderScope,finished);if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(finished?PlaybackState.STATE_STOPPED:playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?speed:0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
-    @Override public void onDestroy(){if(instance==this)instance=null;if(skipStore!=null)skipStore.prefs.unregisterOnSharedPreferenceChangeListener(skipChanged);resetSkipWindow();skipLoader.shutdownNow();diagnostic("Playback service destroyed");main.removeCallbacks(tick);main.removeCallbacks(expirePause);final PhoneApi a=api;final String t=token;final int n=ordinal;token="";active=false;releasePlaybackPower();++run;releasePlayer();if(a!=null&&!t.isEmpty())network.submit(()->{saveSegment(a,t,n);safeStop(a,t);});network.shutdown();localControl.shutdownNow();segmentLoader.shutdownNow();resumeGate.cancel();abandonFocus();try{unregisterReceiver(noisy);}catch(Exception ignored){}if(session!=null)session.release();snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);super.onDestroy();}
+    private void publish(){syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting(),voice,renderScope,finished);if(floating!=null)floating.updateSource(api,snapshot);if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(finished?PlaybackState.STATE_STOPPED:playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?speed:0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
+    @Override public void onDestroy(){if(instance==this)instance=null;if(floating!=null){floating.close();floating=null;}if(skipStore!=null)skipStore.prefs.unregisterOnSharedPreferenceChangeListener(skipChanged);resetSkipWindow();skipLoader.shutdownNow();diagnostic("Playback service destroyed");main.removeCallbacks(tick);main.removeCallbacks(expirePause);final PhoneApi a=api;final String t=token;final int n=ordinal;token="";active=false;releasePlaybackPower();++run;releasePlayer();if(a!=null&&!t.isEmpty())network.submit(()->{saveSegment(a,t,n);safeStop(a,t);});network.shutdown();localControl.shutdownNow();segmentLoader.shutdownNow();resumeGate.cancel();abandonFocus();try{unregisterReceiver(noisy);}catch(Exception ignored){}if(session!=null)session.release();snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);super.onDestroy();}
 }
