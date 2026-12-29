@@ -1,0 +1,22 @@
+name: Publish v2.68
+on:
+  push:
+    branches: [release/v2.68]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/cc675004dfea6e5fee6d2ab3adab529b5b857c44" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '79e8372e639cacc039b998bd3082662ba296e1be8a2cb7725afd5d24f1c66bd4' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 255053
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":72,"versionName":"2.68","sha256":"79e8372e639cacc039b998bd3082662ba296e1be8a2cb7725afd5d24f1c66bd4","size":255053,"commit":"2ef6cb86ebc5ed86604e1bb93dedd1823d49e95b"}
+          EOF
+          gh release create v2.68 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "2ef6cb86ebc5ed86604e1bb93dedd1823d49e95b" --title "OpenReader Remote v2.68" --notes "Persistent per-book verified Library coverage index survives upgrades. Unchanged render directories reuse last-verified summaries; known mutations invalidate them, and actual playback and explicit repair continue to validate audio. The first update with this index requires a one-time scan. No bridge update required. 40 Android regression test programs passed." --latest
