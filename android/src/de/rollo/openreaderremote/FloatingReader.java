@@ -94,7 +94,7 @@ final class FloatingReader {
         appearance=new AppearanceSettings(appearance.palette,appearance.compact,appearance.readingSize,appearance.brightnessPercent,appearance.followTop,true,appearance.textColor,appearance.textStrength);
         Point screen=bounds();int width=Math.min(dp(420),Math.max(dp(160),screen.x-dp(20)));
         params=new WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|(ReaderScreenPolicy.keepOn(ReaderScreenSettings.mode(context),false)?WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON:0),PixelFormat.TRANSLUCENT);
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|(ReaderScreenSettings.keepOn(context,false)?WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON:0),PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.LEFT;params.x=FloatingReaderPolicy.clamp(prefs.getInt("x",(screen.x-width)/2),screen.x,width);
         params.y=FloatingReaderPolicy.clamp(prefs.getInt("y",screen.y/5),screen.y,dp(180));
         card=new LinearLayout(context);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(4),dp(12),dp(10));
@@ -144,6 +144,12 @@ final class FloatingReader {
     }
     private void update(){
         if(snapshot==null||text==null||api==null)return;
+        int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        boolean keep=ReaderScreenSettings.keepOn(context,false);
+        if(keep!=((params.flags&flag)!=0)){
+            params.flags=keep?params.flags|flag:params.flags&~flag;
+            try{wm.updateViewLayout(card,params);}catch(RuntimeException ignored){}
+        }
         final PhonePlaybackService.Snapshot s=snapshot;
         String nextTitle=s.active?"READ ALONG":"READ ALONG · PAUSED";
         if(!nextTitle.contentEquals(title.getText()))title.setText(nextTitle);

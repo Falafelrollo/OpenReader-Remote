@@ -21,7 +21,27 @@ public class PhonePlaybackService extends Service {
     private static PhonePlaybackService instance;
     private static boolean playerVisible;
     private FloatingReader floating;
-    private final ReaderScreenPolicy.Gate sleepGate=new ReaderScreenPolicy.Gate();
+    private final ReaderScreenPolicy.Timer sleepGate=new ReaderScreenPolicy.Timer();
+    static boolean sleepEnabled(){PhonePlaybackService s=instance;return s!=null&&s.sleepGate.enabled();}
+    static String sleepLabel(){
+        PhonePlaybackService s=instance;
+        int n=s==null?0:s.sleepGate.remaining(SystemClock.elapsedRealtime());
+        return n>0?"Zzz "+n+"m":"Zzz";
+    }
+    static boolean toggleSleep(){
+        PhonePlaybackService s=instance;if(s==null||s.doc.isEmpty()||s.finished||s.releasingVoice)return false;
+        if(s.sleepGate.cancel()){
+            if(!s.active){s.resumeWhenSaved=false;s.status=s.pausedStatus();}
+        }else{
+            s.sleepGate.start(SystemClock.elapsedRealtime(),ReaderScreenSettings.minutes(s),s.screenBlocked());
+            if(!s.active&&!s.resumeWhenSaved&&!s.resumeGate.isWaiting())s.sleepGate.suspend();
+        }
+        s.publish();return true;
+    }
+    static void sleepDurationChanged(int minutes){
+        PhonePlaybackService s=instance;
+        if(s!=null){s.sleepGate.duration(SystemClock.elapsedRealtime(),minutes,s.screenBlocked());s.publish();}
+    }
     static void screenModeChanged(){PhonePlaybackService s=instance;if(s!=null){if(s.floating!=null)s.floating.configurationChanged();s.screenStateChanged(false);}}
     private boolean screenBlocked(){
         PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);
@@ -29,18 +49,15 @@ public class PhonePlaybackService extends Service {
         return ReaderScreenPolicy.blocked(power.isInteractive(),keyguard.isKeyguardLocked());
     }
     private void screenStateChanged(boolean screenOff){
-        boolean sleep=ReaderScreenSettings.sleep(this);
-        if(!sleep){
-            if(sleepGate.cancel()&&!active){resumeWhenSaved=false;status=pausedStatus();publish();}
-            return;
-        }
+        if(!sleepGate.enabled())return;
         boolean blocked=screenOff||screenBlocked();
-        if(sleepGate.pause(true,blocked,active||resumeWhenSaved)){
-            diagnostic("Screen sleep: paused until unlock");
+        int action=sleepGate.update(SystemClock.elapsedRealtime(),blocked,active||resumeWhenSaved||resumeGate.isWaiting());
+        if(action==ReaderScreenPolicy.PAUSE){
+            diagnostic("Sleep timer expired: paused until unlock");
             if(active)pauseSession(false);
             else {resumeGate.cancel();resumeWhenSaved=false;abandonFocus();status=pausedStatus();publish();}
-        }else if(sleepGate.unlock(true,blocked)){
-            diagnostic("Screen unlocked: resuming lock-paused playback");
+        }else if(action==ReaderScreenPolicy.RESUME){
+            diagnostic("Screen unlocked: restarted sleep timer and resumed playback");
             resumeSession();
         }
     }
@@ -171,11 +188,11 @@ public class PhonePlaybackService extends Service {
     }
     private int requestFocus(){return audio.requestAudioFocus(focusRequest);}
     private void abandonFocus(){audio.abandonAudioFocusRequest(focusRequest);}
-    private String pausedStatus(){return !finished&&sleepGate.waiting()?"Sleeping - unlock to resume":PlaybackCompletion.pausedStatus(finished,resumeGate.isWaiting());}
+    private String pausedStatus(){return !finished&&sleepGate.waiting()?"Sleep timer ended - unlock to resume":PlaybackCompletion.pausedStatus(finished,resumeGate.isWaiting());}
     private final BroadcastReceiver noisy=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())&&(active||resumeGate.isWaiting()||sleepGate.waiting()))pauseSession();}};
     private final Runnable expirePause=()->{if(pausedPlayer)parkConnection();};
     private final Runnable tick=new Runnable(){@Override public void run(){
-        if(ReaderScreenSettings.sleep(PhonePlaybackService.this)&&(active||sleepGate.waiting()||resumeGate.isWaiting()||resumeWhenSaved))screenStateChanged(false);
+        if(sleepGate.enabled())screenStateChanged(false);
         if(active){
             long now=SystemClock.elapsedRealtime();
             inspectPlayback(now);
@@ -234,9 +251,9 @@ public class PhonePlaybackService extends Service {
         if(RELEASE_VOICE.equals(action)){releaseForVoice(i.getStringExtra("request"),i.getStringExtra("doc"));return START_NOT_STICKY;}
         if(releasingVoice)return START_NOT_STICKY;
         if(START.equals(action)){
-        sleepGate.cancel();try{boolean explicit=PhoneCache.get(this).offline(),preferSaved=!explicit&&i.getBooleanExtra("preferSaved",false);PhoneApi nextApi=new PhoneApi(this,i.getStringExtra("base"),i.getStringExtra("key"),explicit||preferSaved);String id=i.getStringExtra("doc");if(id==null||!id.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Choose a book first");
+        try{boolean explicit=PhoneCache.get(this).offline(),preferSaved=!explicit&&i.getBooleanExtra("preferSaved",false);PhoneApi nextApi=new PhoneApi(this,i.getStringExtra("base"),i.getStringExtra("key"),explicit||preferSaved);String id=i.getStringExtra("doc");if(id==null||!id.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Choose a book first");
             // Cancel old playback using its original API before changing credentials.
-            if(active||pausedPlayer)saveAndClose();resetSkipWindow();api=nextApi;localFallback=preferSaved;pcUnavailable=preferSaved;doc=id;voice="";finished=false;title=i.getStringExtra("title");if(title==null)title="Current book";ordinal=i.getIntExtra("ordinal",0);count=i.getIntExtra("count",0);speed=clamp(i.getFloatExtra("speed",1f));begin(ordinal);
+            if(active||pausedPlayer)saveAndClose();resetSkipWindow();api=nextApi;localFallback=preferSaved;pcUnavailable=preferSaved;doc=id;voice="";finished=false;title=i.getStringExtra("title");if(title==null)title="Current book";ordinal=i.getIntExtra("ordinal",0);count=i.getIntExtra("count",0);speed=clamp(i.getFloatExtra("speed",1f));if(sleepGate.enabled())sleepGate.restart(SystemClock.elapsedRealtime(),screenBlocked());begin(ordinal);
         }catch(Exception e){status=message(e);publish();if(foreground)stopForeground(true);stopSelf();}
     }else if(PLAY.equals(action))resumeSession();else if(PAUSE.equals(action))pauseSession();else if(STOP.equals(action))stopAll();else if(NEXT.equals(action))skip(1);else if(PREVIOUS.equals(action))skip(-1);else if(SEEK.equals(action))seek(i.getIntExtra("ordinal",ordinal));else if(SPEED.equals(action)){speed=clamp(i.getFloatExtra("speed",speed));applySpeed();publish();}else if(BOOST.equals(action)){applyBoost();}return START_NOT_STICKY;}
     private static float clamp(float s){return Math.max(0.5f,Math.min(3f,s));}
@@ -452,7 +469,7 @@ public class PhonePlaybackService extends Service {
         if(!api.offline&&token.isEmpty())reconnectCurrent();
     }
     private void finishBook(){
-        sleepGate.cancel();finished=true;if(api!=null){api.savePosition(doc,renderScope,Math.max(0,count-1));api.cache.finished(api.cacheHost,doc,renderScope,true);}
+        sleepGate.suspend();finished=true;if(api!=null){api.savePosition(doc,renderScope,Math.max(0,count-1));api.cache.finished(api.cacheHost,doc,renderScope,true);}
         saveAndClose();
     }
     private void advanceSegment(int g,PhoneApi a,int n,MediaPlayer p){
@@ -462,8 +479,9 @@ public class PhonePlaybackService extends Service {
     }
     private void startSegment(int g,PhoneApi a,int n,MediaPlayer p){
         if(g!=run||!active){try{p.release();}catch(Exception ignored){}return;}
-        if(ReaderScreenSettings.sleep(this)&&screenBlocked()){
-            try{p.release();}catch(Exception ignored){}ordinal=n;screenStateChanged(true);return;
+        if(sleepGate.enabled()){
+            screenStateChanged(false);
+            if(!active||g!=run){try{p.release();}catch(Exception ignored){}return;}
         }
         player=p;ordinal=n;watchedPlayer=null;
         try{if(audioSessionId<=0)releaseBoost();applyBoost();p.start();playing=true;RsvpProgressStore.audio(this,a.base,doc,count,n);a.savePosition(doc,renderScope,n);status=playingStatus();applySpeed();publish();}
@@ -490,7 +508,7 @@ public class PhonePlaybackService extends Service {
         if(floating!=null)floating.hide();diagnostic("Playback paused for verified app update");result.send(1,null);
     }
     private void pauseSession(){
-        if(sleepGate.cancel()&&!active){resumeWhenSaved=false;status=pausedStatus();publish();}
+        if(sleepGate.suspend()&&!active){resumeWhenSaved=false;status=pausedStatus();publish();}
         pauseSession(false);
     }
     private void pauseSession(boolean keepFocus){
@@ -555,10 +573,9 @@ public class PhonePlaybackService extends Service {
     }
     private void resumeSession(){
         if(releasingVoice||active||api==null||doc.isEmpty()||finished)return;
-        if(ReaderScreenSettings.sleep(this)&&screenBlocked()){
-            sleepGate.pause(true,true,true);resumeGate.cancel();resumeWhenSaved=false;status=pausedStatus();publish();return;
-        }
-        sleepGate.cancel();resumeGate.cancel();diagnostic("Resume playback");watchedPlayer=null;
+        if(sleepGate.waiting()&&screenBlocked()){status=pausedStatus();publish();return;}
+        if(sleepGate.waiting()||sleepGate.suspended())sleepGate.restart(SystemClock.elapsedRealtime(),screenBlocked());
+        resumeGate.cancel();diagnostic("Resume playback");watchedPlayer=null;
         if(pausedPlayer&&player!=null){
             main.removeCallbacks(expirePause);
             if(requestFocus()!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){status="Could not obtain audio focus";publish();main.postDelayed(expirePause,20000);return;}
@@ -569,7 +586,7 @@ public class PhonePlaybackService extends Service {
         begin(ordinal);
     }
     private void seek(int target){
-        if(releasingVoice)return;sleepGate.cancel();
+        if(releasingVoice)return;if(!active)sleepGate.suspend();
         finished=false;if(api!=null){api.cache.finished(api.cacheHost,doc,renderScope,false);UpdateCheckpointStore.clearMatching(this,api.base,doc);}
         if(count>0)target=Math.max(0,Math.min(count-1,target));
         if(api!=null)RsvpProgressStore.audio(this,api.base,doc,count,target);
