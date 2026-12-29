@@ -1,0 +1,22 @@
+name: Publish v2.74
+on:
+  push:
+    branches: [release/v2.74]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/25e9c39057726ae6a916941ad4defd826728965e" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '8e7b745ec2ae48e0d29bf3c0797c612f9d6c41a7f8fe870f9cbe5f85965d290f' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 267464
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":78,"versionName":"2.74","sha256":"8e7b745ec2ae48e0d29bf3c0797c612f9d6c41a7f8fe870f9cbe5f85965d290f","size":267464,"commit":"3716a18a534d4ecafc9e8de1031de050c0567f25"}
+          EOF
+          gh release create v2.74 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "3716a18a534d4ecafc9e8de1031de050c0567f25" --title "OpenReader Remote v2.74" --notes "In-app updater now opens the Android package installer in its own task, matching a successful manual reinstall test. Existing verified APK and playback checkpoint behavior is unchanged. Applies to updates initiated from v2.74 onward. 43 Android JVM test programs passed. No PC bridge change." --latest
