@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.73 (development preview)
+- Android launcher compatibility attempt for the installer Open button: use the default launcher activity mode and defer release notes/initial settings until the reader window has focus. The existing launcher component and saved data stay unchanged. Minimal diagnostic entries record activity creation, resume, intent delivery and window focus to distinguish a system launch failure from an app startup issue. No bridge update required; physical installer test pending.
+
 ## 2.72 (development preview)
 - Finish a book in sleep mode without remaining stuck at minimum brightness or a reduced speed. Saved Library scans and offline/floating text reads avoid the shared playback cache lock; new records store an independently verified text header while existing saved audio remains readable. Library completion summaries expire and are rechecked to detect later file damage.
 - When changing a pairing key or PC address, explicitly choose whether it is the same PC and keep its existing saved audio/queue after verifying its known persistent bridge identity, or keep separate storage. For older bridges, update to 2.72 and open Options online before changing credentials to establish the identity. No files are moved or deleted. The PC bridge now bounds concurrent connections and times out inactive sockets. Update the PC bridge to 2.72 for that hardening. Added synthetic regression CI without signing credentials.
