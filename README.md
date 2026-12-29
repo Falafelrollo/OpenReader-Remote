@@ -91,6 +91,10 @@ This is a development preview. Lock-screen reliability, mobile network changes a
 
 Found a bug or have an idea? [Open a GitHub issue](https://github.com/Falafelrollo/OpenReader-Remote/issues). Include Android, app, bridge and OpenReader versions, and the steps to reproduce it. Remove private book text, pairing keys, addresses and identifying information from screenshots or logs.
 
+## Acknowledgements
+
+Developed by Falafelrollo with Rook (ChatGPT).
+
 ## License
 
 OpenReader Remote is licensed under the [Apache License, Version 2.0](LICENSE) (SPDX: Apache-2.0). See [NOTICE](NOTICE) for attribution and third-party components. OpenReader Desktop, Tailscale, the bundled Python runtime, and other third-party dependencies retain their respective licenses. User-provided books and generated audio are not covered by this project license.
