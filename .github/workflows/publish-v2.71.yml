@@ -1,0 +1,22 @@
+name: Publish v2.71
+on:
+  push:
+    branches: [release/v2.71]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/2a272ad7c5ec11435acf5e50f88539054093cf31" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '278f11be185b9de75ef36615adfc34704eb3dad4dd8af56ecf6c77466be2b019' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 263368
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":75,"versionName":"2.71","sha256":"278f11be185b9de75ef36615adfc34704eb3dad4dd8af56ecf6c77466be2b019","size":263368,"commit":"e9d36ef291caead64390759540930b65275afc66"}
+          EOF
+          gh release create v2.71 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "e9d36ef291caead64390759540930b65275afc66" --title "OpenReader Remote v2.71" --notes "Clarify the Zzz setting: reduce playback speed by 0.2, not multiply it. The optional sleep slowdown behavior is unchanged. Android-only wording correction; all 40 regression test programs passed." --latest
