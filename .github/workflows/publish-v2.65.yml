@@ -1,0 +1,22 @@
+name: Publish v2.65
+on:
+  push:
+    branches: [release/v2.65]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/b43c70bb5eb95e83aa0dd7eab8ca26156fbb408c" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' 'f60abad1cc4f529267cabcd8a752cf6ed974f4620c90a7b040ef846609edf535' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 250957
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":69,"versionName":"2.65","sha256":"f60abad1cc4f529267cabcd8a752cf6ed974f4620c90a7b040ef846609edf535","size":250957,"commit":"3ec0d70429b011463ad9cc7c1262246c55ad27ea"}
+          EOF
+          gh release create v2.65 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "3ec0d70429b011463ad9cc7c1262246c55ad27ea" --title "OpenReader Remote v2.65" --notes "Options: Keep screen on or Sleep on screen lock. Sleep mode uses Android's normal timeout; lock-paused playback resumes after unlock, manual pauses remain paused. No new permissions or bridge update required. 39 Android regression test programs passed." --latest
