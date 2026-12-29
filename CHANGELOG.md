@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.65 (development preview)
+- Two optional screen modes in Options: Keep screen on while the player, reader or floating reader is visible; or Sleep on screen lock using Android’s normal screen timeout. Lock-paused narration resumes only after unlock, not on screen-on while the keyguard is still showing. Manual pauses, stops, seeks, changes of book or lost audio focus cancel auto-resume. No bridge update or new permission required.
+
 ## 2.64 (development preview)
 - Optional floating Read along: live sentence and spoken-word highlighting over other apps, adjustable translucent background, drag to move, hold to return to the full reader, pause/resume and close controls. Uses existing phone playback and saved text, hides on the lock screen, and does not inspect other apps. No bridge update required.
 

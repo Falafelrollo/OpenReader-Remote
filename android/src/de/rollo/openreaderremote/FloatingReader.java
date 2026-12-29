@@ -94,7 +94,7 @@ final class FloatingReader {
         appearance=new AppearanceSettings(appearance.palette,appearance.compact,appearance.readingSize,appearance.brightnessPercent,appearance.followTop,true,appearance.textColor,appearance.textStrength);
         Point screen=bounds();int width=Math.min(dp(420),Math.max(dp(160),screen.x-dp(20)));
         params=new WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|(ReaderScreenPolicy.keepOn(ReaderScreenSettings.mode(context),false)?WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON:0),PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.LEFT;params.x=FloatingReaderPolicy.clamp(prefs.getInt("x",(screen.x-width)/2),screen.x,width);
         params.y=FloatingReaderPolicy.clamp(prefs.getInt("y",screen.y/5),screen.y,dp(180));
         card=new LinearLayout(context);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(4),dp(12),dp(10));
