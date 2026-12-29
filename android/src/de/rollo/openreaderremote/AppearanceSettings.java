@@ -33,7 +33,7 @@ final class AppearanceSettings {
     // Window-local only: no system settings permission, no display change when the app is backgrounded.
     void brightness(Window w){
         if(w==null)return;
-        WindowManager.LayoutParams a=w.getAttributes();float value=BrightnessLevel.windowValue(brightnessPercent);
+        WindowManager.LayoutParams a=w.getAttributes();float value=BrightnessLevel.windowValue(brightnessPercent,PhonePlaybackService.sleepEnabled());
         if(Float.compare(a.screenBrightness,value)!=0){a.screenBrightness=value;w.setAttributes(a);}
     }
     GradientDrawable box(Context c,int color,int normalRadius){

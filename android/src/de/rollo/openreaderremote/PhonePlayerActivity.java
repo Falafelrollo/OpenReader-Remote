@@ -24,7 +24,7 @@ public class PhonePlayerActivity extends Activity {
     private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
     private PreviewSentenceView previewText;private PlayerIconButton playerMore;
-    private boolean playerWide;
+    private boolean playerWide;private Boolean brightnessSleepState;
     private final WordTiming.Marker previewMarker=new WordTiming.Marker();
     private WordTiming.Span paintedPreviewWord;private String previewDocument="";private int previewOrdinal=-1;
     private final Runnable previewWordTick=new Runnable(){public void run(){
@@ -219,6 +219,13 @@ public class PhonePlayerActivity extends Activity {
         refreshSleepButton(playerSleep);if(reader!=null)refreshSleepButton(reader.sleepButton);
         ReaderScreenSettings.window(this,getWindow(),false);
         if(reader!=null)ReaderScreenSettings.window(this,reader.dialog.getWindow(),reader.rsvpMode&&reader.rsvpRunning);
+        // Only reapply when sleep mode changes, not on every refresh: the
+        // Appearance dialog must retain its live normal-brightness preview.
+        boolean dim=PhonePlaybackService.sleepEnabled();
+        if(brightnessSleepState==null||brightnessSleepState!=dim){
+            brightnessSleepState=dim;appearance.brightness(getWindow());
+            if(reader!=null)appearance.brightness(reader.dialog.getWindow());
+        }
     }
     private Button sleepButton(){
         Button b=button("Zzz",false);b.setTextSize(12);b.setPadding(dp(3),0,dp(3),0);b.setMinWidth(0);b.setMinimumWidth(0);b.setSingleLine(true);b.setAllCaps(false);
@@ -245,9 +252,9 @@ public class PhonePlayerActivity extends Activity {
         picker.setDisplayedValues(times);picker.setValue(ReaderScreenPolicy.minuteIndex(ReaderScreenSettings.minutes(this)));picker.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);picker.setContentDescription("Sleep duration in five-minute increments");
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(160),dp(150));lp.gravity=Gravity.CENTER;panel.addView(picker,lp);
         TextView minutes=text("Minutes",14,FG,true);minutes.setGravity(Gravity.CENTER);add(panel,minutes,-2,4);
-        new AlertDialog.Builder(this).setTitle("Sleep timer").setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+        AlertDialog timerDialog=new AlertDialog.Builder(this).setTitle("Sleep timer").setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
             picker.clearFocus();int value=ReaderScreenPolicy.fromMinuteIndex(picker.getValue());ReaderScreenSettings.minutes(this,value);PhonePlaybackService.sleepDurationChanged(value);refreshScreenMode();
-        }).show();
+        }).create();timerDialog.show();appearance.brightness(timerDialog.getWindow());
     }
     private void showAppearance(){
         if(busy||changingVoice){Toast.makeText(this,"Wait for the current book operation to finish.",Toast.LENGTH_SHORT).show();return;}

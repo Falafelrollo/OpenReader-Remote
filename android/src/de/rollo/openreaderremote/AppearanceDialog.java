@@ -31,7 +31,7 @@ final class AppearanceDialog {
         AppearanceSettings next=selected();AppearancePalette p=next.palette;
         sizeLabel.setText("Reading text size: "+next.readingSize+" sp");
         strengthLabel.setText("Text intensity: "+next.textStrength+"%");
-        brightnessLabel.setText(next.brightnessPercent==BrightnessLevel.SYSTEM?"Brightness: System default":"Brightness: "+next.brightnessPercent+"%");brightness.setEnabled(next.brightnessPercent!=BrightnessLevel.SYSTEM);
+        brightnessLabel.setText((next.brightnessPercent==BrightnessLevel.SYSTEM?"Brightness: System default":"Brightness: "+next.brightnessPercent+"%")+(PhonePlaybackService.sleepEnabled()?" (Zzz dimming)":""));brightness.setEnabled(next.brightnessPercent!=BrightnessLevel.SYSTEM);
         if(dialog!=null&&dialog.isShowing()){next.brightness(host.getWindow());next.brightness(dialog.getWindow());}
         preview.setBackground(next.box(host,p.bg,14));previewHeading.setTextColor(p.accent);
         previewText.setTextSize(next.readingSize);previewText.setTextColor(next.readerColor(false,false));previewText.setBackground(next.box(host,p.panel,14));

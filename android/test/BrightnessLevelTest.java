@@ -9,6 +9,11 @@ public class BrightnessLevelTest {
         yes(BrightnessLevel.windowValue(40)==0.4f,"mid brightness");
         yes(BrightnessLevel.windowValue(100)==1f&&BrightnessLevel.windowValue(999)==1f,"maximum clamp");
         for(int p=1;p<=100;p++)yes(BrightnessLevel.windowValue(p)>0f&&BrightnessLevel.windowValue(p)<=1f,"valid brightness");
-        System.out.println("Brightness level tests passed");
+        for(int p=-1;p<=100;p++){
+            yes(BrightnessLevel.windowValue(p,true)==BrightnessLevel.windowValue(BrightnessLevel.MIN),"sleep dims "+p);
+            yes(BrightnessLevel.windowValue(p,false)==BrightnessLevel.windowValue(p),"normal restored "+p);
+        }
+        yes(BrightnessLevel.windowValue(-1,false)==-1f,"system default restored after sleep");
+        System.out.println("Brightness level and sleep override tests passed");
     }
 }

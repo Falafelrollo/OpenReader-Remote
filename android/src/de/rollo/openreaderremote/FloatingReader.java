@@ -95,7 +95,7 @@ final class FloatingReader {
         Point screen=bounds();int width=Math.min(dp(420),Math.max(dp(160),screen.x-dp(20)));
         params=new WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|(ReaderScreenSettings.keepOn(context,false)?WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON:0),PixelFormat.TRANSLUCENT);
-        params.gravity=Gravity.TOP|Gravity.LEFT;params.x=FloatingReaderPolicy.clamp(prefs.getInt("x",(screen.x-width)/2),screen.x,width);
+        params.screenBrightness=BrightnessLevel.windowValue(BrightnessLevel.SYSTEM,PhonePlaybackService.sleepEnabled());params.gravity=Gravity.TOP|Gravity.LEFT;params.x=FloatingReaderPolicy.clamp(prefs.getInt("x",(screen.x-width)/2),screen.x,width);
         params.y=FloatingReaderPolicy.clamp(prefs.getInt("y",screen.y/5),screen.y,dp(180));
         card=new LinearLayout(context);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(4),dp(12),dp(10));
         android.graphics.drawable.GradientDrawable bg=appearance.box(context,FloatingReaderPolicy.background(appearance.palette.panel,opacity(context)),18);
@@ -146,8 +146,9 @@ final class FloatingReader {
         if(snapshot==null||text==null||api==null)return;
         int flag=WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         boolean keep=ReaderScreenSettings.keepOn(context,false);
-        if(keep!=((params.flags&flag)!=0)){
-            params.flags=keep?params.flags|flag:params.flags&~flag;
+        float brightness=BrightnessLevel.windowValue(BrightnessLevel.SYSTEM,PhonePlaybackService.sleepEnabled());
+        if(keep!=((params.flags&flag)!=0)||Float.compare(params.screenBrightness,brightness)!=0){
+            params.flags=keep?params.flags|flag:params.flags&~flag;params.screenBrightness=brightness;
             try{wm.updateViewLayout(card,params);}catch(RuntimeException ignored){}
         }
         final PhonePlaybackService.Snapshot s=snapshot;

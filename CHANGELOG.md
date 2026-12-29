@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.69 (development preview)
+- Zzz sleep mode uses the reader’s minimum usable window brightness while enabled (1% request, device-adjusted), then restores the selected normal brightness or system default when disabled. Saved appearance and global system brightness are unchanged. No new permission or bridge update required.
+
 ## 2.68 (development preview)
 - Persist verified Library audio coverage per paired PC, storage volume, book and render across app restarts and APK updates. Unchanged render directories reuse a compact private index rather than reopening and hashing every sentence; changed or unknown books are checked progressively. Actual audio playback and explicit Verify / repair still validate the records. The first update with this index requires a one-time scan. No bridge update required.
 
