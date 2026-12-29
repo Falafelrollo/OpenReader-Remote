@@ -18,7 +18,15 @@ final class PhoneCache {
     }
     private long used=-1;private final StoredCoverage coverage=new StoredCoverage();
     private final LibraryStatusMemo libraryMemo=new LibraryStatusMemo();
-    private PhoneCache(Context context){this.context=context;internal=new File(context.getFilesDir(),"saved_audio_v1");prefs=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE);}
+    private final LibraryStatusIndex libraryIndex;
+    // All durable-index writes and invalidations are serialized by PhoneCache.
+    private void invalidateLibrary(String host,String location,String id){
+        libraryMemo.invalidate(host,location,id);libraryIndex.invalidate(host,location,id);
+    }
+    private void modifiedLibrary(String host,String location,String id){
+        libraryMemo.modified(host,location,id);libraryIndex.invalidate(host,location,id);
+    }
+    private PhoneCache(Context context){this.context=context;internal=new File(context.getFilesDir(),"saved_audio_v1");prefs=context.getSharedPreferences(PREFS,Context.MODE_PRIVATE);libraryIndex=new LibraryStatusIndex(new File(context.getFilesDir(),"library_index_v1"));}
     synchronized ArrayList<Location> locations(){
         ArrayList<Location> out=new ArrayList<>();out.add(new Location("internal","Internal storage",internal));
         try{
@@ -61,8 +69,13 @@ final class PhoneCache {
     boolean autoWhole(){return prefs.getBoolean("auto_whole",false);}
     void autoWhole(boolean value){prefs.edit().putBoolean("auto_whole",value).apply();}
     boolean complete(String host,String id,String render,int start,int end){
-        try{File folder;synchronized(this){folder=scope(host,id,render);}
-            return coverage.complete(folder,render,start,end);
+        try{
+            final File folder;final String location;
+            synchronized(this){location=selectedLocation();folder=scope(host,id,render);}
+            boolean marked=new File(folder,"complete-"+start+"-"+end).isFile();
+            boolean complete=coverage.complete(folder,render,start,end);
+            if(marked&&!complete)synchronized(this){invalidateLibrary(host,location,id);}
+            return complete;
         }catch(Exception e){return false;}
     }
     synchronized void markComplete(String host,String id,String render,int start,int end){
@@ -81,6 +94,17 @@ final class PhoneCache {
     private File metadata(String host,String id){return new File(book(host,id),"book.json");}
     private static long size(File dir){if(java.nio.file.Files.isSymbolicLink(dir.toPath()))return 0;if(dir.isFile())return dir.length();long sum=0;File[] children=dir.listFiles();if(children!=null)for(File f:children)sum+=size(f);return sum;}
     synchronized long usage(){File folder=activeRoot();if(folder==null)return 0;if(used<0)used=size(folder);return used;}
+    private boolean writeRenderMetadata(String host,String id,String render,File f,byte[] bytes,boolean budget){
+        String location=selectedLocation();LibraryStatusIndex.Entry previous=libraryIndex.read(host,location,id);
+        LibraryStatusIndex.Stamp before=previous!=null&&previous.scope.equals(render)?LibraryStatusIndex.Stamp.capture(f.getParentFile()):null;
+        boolean verified=previous!=null&&previous.matches(render,previous.total,before);
+        boolean ok=write(f,bytes,budget);
+        if(ok&&verified){
+            LibraryStatusIndex.Stamp after=LibraryStatusIndex.Stamp.capture(f.getParentFile());
+            if(after!=null)libraryIndex.write(host,location,id,new LibraryStatusIndex.Entry(render,previous.saved,previous.total,after));
+        }
+        return ok;
+    }
     private boolean write(File f,byte[] bytes,boolean checkBudget){
         try{
             long before=f.isFile()?f.length():0,additional=Math.max(0,bytes.length-before);
@@ -106,8 +130,8 @@ final class PhoneCache {
             try{JSONObject before=info(host,id);oldRender=before.optString("renderScope");oldCount=before.optInt("count");}catch(Exception ignored){}
             boolean ok=write(metadata(host,id),bytes,true);
             if(ok){
-                if(!render.equals(oldRender)||count!=oldCount)libraryMemo.invalidate(host,selectedLocation(),id);
-                write(new File(scope(host,id,render),"render.json"),bytes,true);
+                if(!render.equals(oldRender)||count!=oldCount)invalidateLibrary(host,selectedLocation(),id);
+                writeRenderMetadata(host,id,render,new File(scope(host,id,render),"render.json"),bytes,true);
             }
             return ok;
         }catch(Exception ignored){return false;}
@@ -143,7 +167,12 @@ final class PhoneCache {
                 // Ordinary missing future segments do not invalidate verified
                 // partial coverage; damaged records and a missing record in a
                 // previously complete render do.
-                if(f.isFile()||last!=null&&last.stored()&&render.equals(last.scope))libraryMemo.invalidate(host,selectedLocation(),id);
+                boolean expected=last!=null&&last.stored()&&render.equals(last.scope);
+                if(!expected&&last==null){
+                    LibraryStatusIndex.Entry disk=libraryIndex.read(host,selectedLocation(),id);
+                    expected=disk!=null&&disk.saved==disk.total&&render.equals(disk.scope)&&n<disk.total;
+                }
+                if(f.isFile()||expected)invalidateLibrary(host,selectedLocation(),id);
                 return null;
             }
         }catch(Exception unavailable){return null;}
@@ -151,12 +180,12 @@ final class PhoneCache {
     synchronized boolean save(String host,String id,StoredAudio record){return save(host,id,record,false);}
     synchronized boolean save(String host,String id,StoredAudio record,boolean explicit){
         if(!explicit&&!enabled())return false;
-        try{File f=audio(host,id,record.scope,record.ordinal);boolean ok=write(f,record.encode(),true);
+        try{File f=audio(host,id,record.scope,record.ordinal);modifiedLibrary(host,selectedLocation(),id);boolean ok=write(f,record.encode(),true);
             if(ok)coverage.written(f,record.scope,record.ordinal);return ok;
         }catch(Exception e){return false;}
     }
     synchronized void invalidate(String host,String id,String render,int n){
-        if(!StoredAudio.validScope(render))return;try{File f=audio(host,id,render,n);long len=f.length();if(f.delete()&&used>=0)used=Math.max(0,used-len);coverage.forget(f);libraryMemo.invalidate(host,selectedLocation(),id);}catch(Exception ignored){}
+        if(!StoredAudio.validScope(render))return;try{File f=audio(host,id,render,n);invalidateLibrary(host,selectedLocation(),id);long len=f.length();if(f.delete()&&used>=0)used=Math.max(0,used-len);coverage.forget(f);}catch(Exception ignored){}
     }
     synchronized void rememberText(String host,String id,JSONObject response){
         if(!enabled()||!id.equals(response.optString("documentId")))return;
@@ -170,7 +199,7 @@ final class PhoneCache {
             }
             if(hi<lo||hi-lo>=100)return;
             File f=window(host,id,render,lo);byte[] bytes=new JSONObject().put("segments",clean).toString().getBytes(StandardCharsets.UTF_8);
-            if(bytes.length<=8000000&&!f.exists())write(f,bytes,true);
+            if(bytes.length<=8000000&&!f.exists())writeRenderMetadata(host,id,render,f,bytes,true);
         }catch(Exception ignored){}
     }
     synchronized JSONObject textWindow(String host,String id,int n)throws Exception{
@@ -189,7 +218,7 @@ final class PhoneCache {
     synchronized void rememberChapters(String host,String id,JSONObject result){rememberChapters(host,id,result,false);}
     synchronized boolean rememberChapters(String host,String id,JSONObject result,boolean explicit){
         if(!explicit&&!enabled())return false;
-        try{String render=info(host,id).getString("renderScope");return write(new File(scope(host,id,render),"chapters.json"),result.toString().getBytes(StandardCharsets.UTF_8),true);}catch(Exception ignored){return false;}
+        try{String render=info(host,id).getString("renderScope");return writeRenderMetadata(host,id,render,new File(scope(host,id,render),"chapters.json"),result.toString().getBytes(StandardCharsets.UTF_8),true);}catch(Exception ignored){return false;}
     }
     synchronized JSONObject chapters(String host,String id)throws Exception{return json(new File(scope(host,id,info(host,id).getString("renderScope")),"chapters.json"));}
     LibraryDownloadStatus cachedLibraryStatus(String host,String id,String location){
@@ -198,21 +227,62 @@ final class PhoneCache {
         if(!location.equals(selectedLocation()))return null;
         return libraryMemo.get(host,location,id);
     }
-    LibraryDownloadStatus libraryStatus(String host,String id){
-        final String location=selectedLocation();final long revision=libraryMemo.revision();LibraryDownloadStatus value;
-        try{
-            final JSONObject j;final File folder;
-            synchronized(this){if(!location.equals(selectedLocation())||activeRoot()==null)return null;j=info(host,id);folder=scope(host,id,j.getString("renderScope"));}
-            String render=j.getString("renderScope");int total=j.getInt("count");
-            // Disk verification runs outside the playback/cache write lock.
-            value=new LibraryDownloadStatus(coverage.count(folder,render,total),total,j.optString("voice",""),render,
-                position(host,id,render,total),finished(host,id,render));
-        }catch(Exception e){value=LibraryDownloadStatus.EMPTY;}
-        if(!location.equals(selectedLocation()))return null;
-        if(libraryMemo.put(host,location,id,revision,value))return value;
-        // A storage/voice change happened during the scan; never publish the
-        // stale result as current. The next refresh will verify it again.
-        return libraryMemo.get(host,location,id);
+    /** Warm inexpensive persisted summaries off the UI thread, but cap the
+        pre-open budget so even a library of thousands opens promptly. */
+    void warmLibraryStatus(String host,JSONArray books){
+        if(books==null)return;long until=System.nanoTime()+180_000_000L;
+        for(int i=0;i<books.length()&&System.nanoTime()<until;i++){
+            if(Thread.currentThread().isInterrupted())return;
+            JSONObject row=books.optJSONObject(i);if(row==null)continue;String id=row.optString("id");
+            if(StoredAudio.validScope(id))libraryStatus(host,id,false);
+        }
+    }
+    LibraryDownloadStatus libraryStatus(String host,String id){return libraryStatus(host,id,true);}
+    private LibraryDownloadStatus summary(String host,String id,String render,int count,int saved,String voice){
+        return new LibraryDownloadStatus(saved,count,voice,render,position(host,id,render,count),finished(host,id,render));
+    }
+    private LibraryDownloadStatus libraryStatus(String host,String id,boolean allowScan){
+        final String location=selectedLocation(),render,voice;final int total;final File folder;
+        final LibraryStatusIndex.Stamp before;final long revision,mutation;
+        synchronized(this){
+            if(!location.equals(selectedLocation())||activeRoot()==null)return null;
+            revision=libraryMemo.revision(host,location,id);mutation=libraryMemo.mutation(host,location,id);
+            try{
+                JSONObject j=info(host,id);render=j.getString("renderScope");total=j.getInt("count");voice=j.optString("voice","");folder=scope(host,id,render);
+            }catch(Exception e){
+                libraryIndex.invalidate(host,location,id);libraryMemo.put(host,location,id,revision,LibraryDownloadStatus.EMPTY);return LibraryDownloadStatus.EMPTY;
+            }
+            before=LibraryStatusIndex.Stamp.capture(folder);
+            LibraryStatusIndex.Entry cached=libraryIndex.read(host,location,id);
+            if(cached!=null&&cached.matches(render,total,before)){
+                LibraryDownloadStatus value=summary(host,id,render,total,cached.saved,voice);
+                libraryMemo.put(host,location,id,revision,value);return value;
+            }
+            if(before==null){
+                libraryIndex.invalidate(host,location,id);
+                if(!folder.exists()){
+                    LibraryDownloadStatus value=summary(host,id,render,total,0,voice);
+                    libraryMemo.put(host,location,id,revision,value);return value;
+                }
+                return null;
+            }
+            if(!allowScan)return null;
+        }
+        // Only a missing or changed index needs a record scan. Hash validation
+        // runs outside the playback/cache write lock, as before.
+        int saved=coverage.count(folder,render,total);
+        synchronized(this){
+            if(!location.equals(selectedLocation())||activeRoot()==null)return null;
+            if(libraryMemo.revision(host,location,id)!=revision)return libraryMemo.get(host,location,id);
+            LibraryStatusIndex.Stamp after=LibraryStatusIndex.Stamp.capture(folder);
+            boolean changed=libraryMemo.mutation(host,location,id)!=mutation;
+            if(after==null||(!changed&&!before.same(after)))return null; // external change during scan
+            LibraryDownloadStatus value=summary(host,id,render,total,saved,voice);
+            if(!changed&&before.same(after))libraryIndex.write(host,location,id,new LibraryStatusIndex.Entry(render,saved,total,after));
+            // An ongoing download may add verified records while counting;
+            // this provisional result is usable for live UI only, never persisted.
+            return libraryMemo.put(host,location,id,revision,value)?value:libraryMemo.get(host,location,id);
+        }
     }
     synchronized JSONObject library(String host)throws Exception{
         JSONArray rows=new JSONArray();File folderRoot=activeRoot();if(folderRoot==null)throw new IOException("Selected storage unavailable");File[] books=new File(folderRoot,host).listFiles();
@@ -241,13 +311,13 @@ final class PhoneCache {
     }
     boolean deleteRender(String host,String id,String render,String expectedLocation){
         final File selected;
-        synchronized(this){if(!expectedLocation.equals(selectedLocation()))return false;selected=activeRoot();libraryMemo.invalidate(host,expectedLocation,id);}
+        synchronized(this){if(!expectedLocation.equals(selectedLocation()))return false;selected=activeRoot();invalidateLibrary(host,expectedLocation,id);}
         // Use the exact confirmed volume and render; do not hold the shared
         // playback lock during a potentially large directory removal.
         boolean ok=RenderStorageFiles.removeRender(selected,host,id,render);
-        synchronized(this){used=-1;coverage.clear();libraryMemo.invalidate(host,expectedLocation,id);}
+        synchronized(this){used=-1;coverage.clear();invalidateLibrary(host,expectedLocation,id);}
         return ok;
     }
     // Clear only the private store, never books on the PC or other app files.
-    synchronized boolean clear(){File folder=activeRoot();if(folder==null)return false;libraryMemo.clear();boolean ok=RenderStorageFiles.removeTree(folder);coverage.clear();libraryMemo.clear();used=size(folder);return ok;}
+    synchronized boolean clear(){File folder=activeRoot();if(folder==null)return false;libraryMemo.clear();libraryIndex.clearLocation(selectedLocation());boolean ok=RenderStorageFiles.removeTree(folder);coverage.clear();libraryMemo.clear();used=size(folder);return ok;}
 }

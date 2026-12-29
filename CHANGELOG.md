@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.68 (development preview)
+- Persist verified Library audio coverage per paired PC, storage volume, book and render across app restarts and APK updates. Unchanged render directories reuse a compact private index rather than reopening and hashing every sentence; changed or unknown books are checked progressively. Actual audio playback and explicit Verify / repair still validate the records. The first update with this index requires a one-time scan. No bridge update required.
+
 ## 2.67 (development preview)
 - Sleep timer duration picker now steps through 5, 10, 15, … 120 minutes. Existing unusual saved durations are rounded to the closest five-minute value. No playback behavior or bridge change.
 

@@ -835,7 +835,7 @@ public class PhonePlayerActivity extends Activity {
     private void rate(float d){speed=Math.max(0.5f,Math.min(3f,Math.round((speed+d)*10f)/10f));playerPreferences().edit().putFloat("speed",speed).apply();if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SPEED).putExtra("speed",speed));else render();}
     private void selectBooks(){
         final PhoneApi source=api;if(source==null)return;
-        task(source.offline?"Loading saved library...":"Loading library...",()->source.phoneLibrary(null),j->{
+        task(source.offline?"Loading saved library...":"Loading library...",()->{JSONObject result=source.phoneLibrary(null);source.cache.warmLibraryStatus(source.cacheHost,result.optJSONArray("data"));return result;},j->{
             showLibraryResult(source,j);
         });
     }
@@ -936,7 +936,7 @@ public class PhonePlayerActivity extends Activity {
             if(more&&!savedOnly){
                 Button searchPc=button("Search all books on PC",false);add(panel,searchPc,42,4);
                 searchPc.setOnClickListener(v->{String q=search.getText().toString().trim();if(q.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"Enter a search term first.",Toast.LENGTH_SHORT).show();return;}
-                    task("Searching PC library...",()->source.phoneLibrary(q),j->showLibraryResult(source,j,true));});
+                    task("Searching PC library...",()->{JSONObject result=source.phoneLibrary(q);source.cache.warmLibraryStatus(source.cacheHost,result.optJSONArray("data"));return result;},j->showLibraryResult(source,j,true));});
             }
             int nextPart=bookFinished?PlayerScreenModel.nextPart(name,labels):-1;
             if(nextPart>=0){Button suggestion=button("Next part: "+labels[nextPart],true);suggestion.setSingleLine(true);suggestion.setEllipsize(android.text.TextUtils.TruncateAt.END);add(panel,suggestion,48,6);suggestion.setOnClickListener(v->select(nextPart));}
