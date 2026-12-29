@@ -6,7 +6,10 @@ final class ReaderScreenPolicy {
     static int normalize(int mode){return mode==KEEP_ON?KEEP_ON:SYSTEM;}
     static boolean keepOn(int mode,boolean runningRsvp,boolean sleepEnabled){return !sleepEnabled&&(mode==KEEP_ON||runningRsvp);}
     static boolean blocked(boolean interactive,boolean keyguard){return !interactive||keyguard;}
-    static int minutes(int value){return Math.max(1,Math.min(120,value));}
+    static final int MINUTES_STEP=5,MAX_MINUTES=120,MINUTE_CHOICES=MAX_MINUTES/MINUTES_STEP;
+    static int minutes(int value){int bounded=Math.max(MINUTES_STEP,Math.min(MAX_MINUTES,value));return ((bounded+MINUTES_STEP/2)/MINUTES_STEP)*MINUTES_STEP;}
+    static int minuteIndex(int mins){return minutes(mins)/MINUTES_STEP;}
+    static int fromMinuteIndex(int index){return Math.max(1,Math.min(MINUTE_CHOICES,index))*MINUTES_STEP;}
     static final int NONE=0,PAUSE=1,RESUME=2;
     static final class Timer {
         private static final int OFF=0,COUNTING=1,WAIT_SCREEN_OFF=2,WAIT_UNLOCK=3,SUSPENDED=4;

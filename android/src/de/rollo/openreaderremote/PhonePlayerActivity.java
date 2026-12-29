@@ -240,11 +240,13 @@ public class PhonePlayerActivity extends Activity {
     private void showSleepTimer(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(20),dp(8),dp(20),dp(12));
         add(panel,text("Audio plays for the selected time even if the screen turns off. Unlocking resets the countdown and resumes only timer-paused audio.",14,MUTED,false),-2,8);
-        NumberPicker picker=new NumberPicker(this);picker.setMinValue(1);picker.setMaxValue(120);picker.setWrapSelectorWheel(false);picker.setValue(ReaderScreenSettings.minutes(this));picker.setContentDescription("Sleep duration in minutes");
+        NumberPicker picker=new NumberPicker(this);picker.setMinValue(1);picker.setMaxValue(ReaderScreenPolicy.MINUTE_CHOICES);picker.setWrapSelectorWheel(false);
+        String[] times=new String[ReaderScreenPolicy.MINUTE_CHOICES];for(int i=0;i<times.length;i++)times[i]=String.valueOf(ReaderScreenPolicy.fromMinuteIndex(i+1));
+        picker.setDisplayedValues(times);picker.setValue(ReaderScreenPolicy.minuteIndex(ReaderScreenSettings.minutes(this)));picker.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);picker.setContentDescription("Sleep duration in five-minute increments");
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(160),dp(150));lp.gravity=Gravity.CENTER;panel.addView(picker,lp);
         TextView minutes=text("Minutes",14,FG,true);minutes.setGravity(Gravity.CENTER);add(panel,minutes,-2,4);
         new AlertDialog.Builder(this).setTitle("Sleep timer").setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
-            picker.clearFocus();int value=picker.getValue();ReaderScreenSettings.minutes(this,value);PhonePlaybackService.sleepDurationChanged(value);refreshScreenMode();
+            picker.clearFocus();int value=ReaderScreenPolicy.fromMinuteIndex(picker.getValue());ReaderScreenSettings.minutes(this,value);PhonePlaybackService.sleepDurationChanged(value);refreshScreenMode();
         }).show();
     }
     private void showAppearance(){

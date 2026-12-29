@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.67 (development preview)
+- Sleep timer duration picker now steps through 5, 10, 15, … 120 minutes. Existing unusual saved durations are rounded to the closest five-minute value. No playback behavior or bridge change.
+
 ## 2.66 (development preview)
 - Replace Sleep on screen lock with a small Zzz button in Player and Read along. Tap to toggle sleep mode; hold to choose 1–120 minutes. Audio continues while the screen is off until the countdown expires. Unlocking resets the countdown and resumes only timer-paused playback. Manual pause suspends auto-resume, and Keep screen on is temporarily bypassed while Zzz is enabled. No new permission or bridge update required.
 
