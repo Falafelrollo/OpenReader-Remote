@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.74 (development preview)
+- Launch updates in the Android system installer's own task, rather than the reader task. Manual installation of the same v2.73 APK successfully opened the reader, isolating the issue to the in-app installer flow. The playback checkpoint, verified APK and explicit package install confirmation are unchanged. This behavior applies to updates initiated from v2.74 onward. Physical test of the next in-app update pending. No bridge update required.
+
 ## 2.73 (development preview)
 - Android launcher compatibility attempt for the installer Open button: use the default launcher activity mode and defer release notes/initial settings until the reader window has focus. The existing launcher component and saved data stay unchanged. Minimal diagnostic entries record activity creation, resume, intent delivery and window focus to distinguish a system launch failure from an app startup issue. No bridge update required; physical installer test pending.
 

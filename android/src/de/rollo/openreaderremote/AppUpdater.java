@@ -116,7 +116,12 @@ final class AppUpdater {
         if(!alive())return;
         try{
             File f=UpdateFileProvider.file(host,r.digest);verify(f,r);
-            Intent i=new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateFileProvider.uri(r.digest),UpdateFileProvider.MIME).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Keep the system package installer out of the reader task, like a
+            // Downloads/My Files installation. It can then launch a clean reader
+            // task after package replacement, rather than returning to its old stack.
+            Intent i=new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateFileProvider.uri(r.digest),UpdateFileProvider.MIME)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);
+            DiagnosticEvents.record(host,"Opening system installer in separate task");
             host.startActivity(i);
         }catch(Exception e){toast("Update could not be opened by Android installer.");}
     }
