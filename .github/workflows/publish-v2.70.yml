@@ -1,0 +1,22 @@
+name: Publish v2.70
+on:
+  push:
+    branches: [release/v2.70]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/5e51d558af65f853337444d09393895e734904fd" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '891e295f45c4562994c9fe69a3fe5100bcfd6b0986220e2521e79dbcf8c616d4' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 263368
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":74,"versionName":"2.70","sha256":"891e295f45c4562994c9fe69a3fe5100bcfd6b0986220e2521e79dbcf8c616d4","size":263368,"commit":"1ead87ab69503e4b05d1ae17f40579b2d4531e5d"}
+          EOF
+          gh release create v2.70 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "1ead87ab69503e4b05d1ae17f40579b2d4531e5d" --title "OpenReader Remote v2.70" --notes "Zzz optionally reduces normal playback speed by 0.2x, down to 0.5x minimum. Long-press Zzz to disable the slowdown; it is enabled by default. Turning Zzz off restores the selected normal rate. No new permissions or bridge update. 40 Android regression test programs passed." --latest
