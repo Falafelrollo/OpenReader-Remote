@@ -252,7 +252,7 @@ public class PhonePlayerActivity extends Activity {
         picker.setDisplayedValues(times);picker.setValue(ReaderScreenPolicy.minuteIndex(ReaderScreenSettings.minutes(this)));picker.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);picker.setContentDescription("Sleep duration in five-minute increments");
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(160),dp(150));lp.gravity=Gravity.CENTER;panel.addView(picker,lp);
         TextView minutes=text("Minutes",14,FG,true);minutes.setGravity(Gravity.CENTER);add(panel,minutes,-2,4);
-        Switch slow=screenSwitch("Slow playback by 0.2x");slow.setChecked(ReaderScreenSettings.slowPlayback(this));add(panel,slow,52,4);
+        Switch slow=screenSwitch("Reduce playback speed by 0.2");slow.setChecked(ReaderScreenSettings.slowPlayback(this));add(panel,slow,52,4);
         AlertDialog timerDialog=new AlertDialog.Builder(this).setTitle("Sleep timer").setView(panel).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
             picker.clearFocus();int value=ReaderScreenPolicy.fromMinuteIndex(picker.getValue());ReaderScreenSettings.minutes(this,value);ReaderScreenSettings.slowPlayback(this,slow.isChecked());PhonePlaybackService.sleepSettingsChanged(value);render();
         }).create();timerDialog.show();appearance.brightness(timerDialog.getWindow());

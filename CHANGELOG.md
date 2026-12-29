@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.71 (development preview)
+- Clarify the optional sleep speed setting: subtract 0.2 from the selected speed, not a multiplier. Playback behavior is unchanged.
+
 ## 2.70 (development preview)
 - Optional sleep-mode slowdown: Zzz reduces the selected normal playback speed by 0.2x (minimum 0.5x), shows the effective rate, and restores normal speed on exit. Long-press Zzz to disable the slowdown; it is enabled by default. Normal speed is preserved and the sleep countdown/brightness behavior is unchanged. No bridge update required.
 
