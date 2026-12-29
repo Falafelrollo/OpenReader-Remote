@@ -29,7 +29,7 @@ public class PhonePlaybackService extends Service {
         return n>0?"Zzz "+n+"m":"Zzz";
     }
     static boolean toggleSleep(){
-        PhonePlaybackService s=instance;if(s==null||s.doc.isEmpty()||s.finished||s.releasingVoice)return false;
+        PhonePlaybackService s=instance;if(s==null||!ReaderScreenPolicy.canToggleSleep(!s.doc.isEmpty(),s.finished,s.releasingVoice,s.sleepGate.enabled()))return false;
         if(s.sleepGate.cancel()){
             if(!s.active){s.resumeWhenSaved=false;s.status=s.pausedStatus();}
         }else{
@@ -470,7 +470,7 @@ public class PhonePlaybackService extends Service {
         if(!api.offline&&token.isEmpty())reconnectCurrent();
     }
     private void finishBook(){
-        sleepGate.suspend();finished=true;if(api!=null){api.savePosition(doc,renderScope,Math.max(0,count-1));api.cache.finished(api.cacheHost,doc,renderScope,true);}
+        sleepGate.cancel();finished=true;if(api!=null){api.savePosition(doc,renderScope,Math.max(0,count-1));api.cache.finished(api.cacheHost,doc,renderScope,true);}
         saveAndClose();
     }
     private void advanceSegment(int g,PhoneApi a,int n,MediaPlayer p){

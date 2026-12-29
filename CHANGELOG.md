@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.72 (development preview)
+- Finish a book in sleep mode without remaining stuck at minimum brightness or a reduced speed. Saved Library scans and offline/floating text reads avoid the shared playback cache lock; new records store an independently verified text header while existing saved audio remains readable. Library completion summaries expire and are rechecked to detect later file damage.
+- When changing a pairing key or PC address, explicitly choose whether it is the same PC and keep its existing saved audio/queue after verifying its known persistent bridge identity, or keep separate storage. For older bridges, update to 2.72 and open Options online before changing credentials to establish the identity. No files are moved or deleted. The PC bridge now bounds concurrent connections and times out inactive sockets. Update the PC bridge to 2.72 for that hardening. Added synthetic regression CI without signing credentials.
+
 ## 2.71 (development preview)
 - Clarify the optional sleep speed setting: subtract 0.2 from the selected speed, not a multiplier. Playback behavior is unchanged.
 

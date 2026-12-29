@@ -1,11 +1,11 @@
 from __future__ import annotations
-import argparse, hmac, http.server, json, os, re, secrets, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
+import argparse, hmac, http.server, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
 from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
 PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-BRIDGE_VERSION = "2.55"
-BRIDGE_VERSION_CODE = 59
+BRIDGE_VERSION = "2.72"
+BRIDGE_VERSION_CODE = 76
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -33,6 +33,14 @@ def key():
         p=STATE/"pairing.json"
         if not p.exists(): save_json(p,{"key":secrets.token_urlsafe(32)})
         return read_json(p)["key"]
+def bridge_identity():
+    with LOCK:
+        p=STATE/"bridge_identity.json"
+        if not p.exists():save_json(p,{"id":secrets.token_hex(32)})
+        value=read_json(p).get("id","")
+        if not isinstance(value,str) or not ID.fullmatch(value):raise APIError(503,{"error":"PC bridge identity unavailable"})
+        return value
+
 def http_json(url, *, form=None, obj=None, bearer=None, timeout=70, method=None):
     h={"Accept":"application/json"}; data=None
     if form is not None: data=urllib.parse.urlencode(form).encode(); h["Content-Type"]="application/x-www-form-urlencoded"
@@ -425,9 +433,9 @@ def dispatch(method,path,body=None):
         try: return latest_update(STATE/"updates")
         except UpdateError: raise APIError(503,{"error":"Update is unavailable"}) from None
     if method=="GET" and path=="/v1/bridge/health":
-        return {"ok":True,"version":BRIDGE_VERSION}
+        return {"ok":True,"version":BRIDGE_VERSION,"bridgeId":bridge_identity()}
     if method=="GET" and path=="/v1/bridge/authorization":
-        return authorization_status()
+        return {**authorization_status(),"bridgeId":bridge_identity()}
     if path=="/v1/bridge/update":
         if method=="GET":return manager_status()
         if method=="POST":return manager_request(body)
@@ -478,6 +486,32 @@ def dispatch(method,path,body=None):
             elif at is not None or page is not None: raise APIError(400,{"error":"Invalid location"})
         return {"outcome":api("/reader/commands",cmd).get("outcome")}
     raise APIError(404,{"error":"Not found"})
+class BoundedBridgeServer(http.server.ThreadingHTTPServer):
+    """Bound accepted sockets, including clients that never send headers."""
+    request_queue_size=32
+    def __init__(self,address,handler,*,max_connections=24,idle_timeout=15):
+        self._slots=threading.BoundedSemaphore(max_connections)
+        self.idle_timeout=idle_timeout
+        super().__init__(address,handler)
+    def get_request(self):
+        request,client=super().get_request()
+        request.settimeout(self.idle_timeout)
+        return request,client
+    def process_request(self,request,client_address):
+        if not self._slots.acquire(blocking=False):
+            # Do not let a slow reader hold the accept loop while overloaded.
+            try:
+                request.settimeout(0.1)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:pass
+            self.shutdown_request(request);return
+        try:super().process_request(request,client_address)
+        except BaseException:
+            self._slots.release();raise
+    def process_request_thread(self,request,client_address):
+        try:super().process_request_thread(request,client_address)
+        finally:self._slots.release()
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version="OpenReaderRemote/1.0"
     def log_message(self,*args): pass
@@ -487,8 +521,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try: self.wfile.write(raw)
         except (BrokenPipeError,ConnectionResetError): pass
     def run(self):
-        expected="Bearer "+key()
-        if not hmac.compare_digest(self.headers.get("Authorization",""),expected): self.answer(401,{"error":"Invalid pairing key"});return
+        expected=("Bearer "+key()).encode("ascii")
+        supplied=self.headers.get("Authorization","").encode("latin-1",errors="replace")
+        if not hmac.compare_digest(supplied,expected): self.answer(401,{"error":"Invalid pairing key"});return
         try:
             body=None
             if self.command=="POST":
@@ -515,6 +550,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.command=="GET" and audio:
                 PHONE.relay(self,audio.group(1));return
             self.answer(200,dispatch(self.command,self.path,body))
+        except (socket.timeout,BrokenPipeError,ConnectionResetError): return
         except APIError as e: self.answer(e.status,e.data)
         except (ValueError,TypeError): self.answer(400,{"error":"Invalid request"})
         except Exception: self.answer(500,{"error":"Bridge error; check PC"})
@@ -538,5 +574,5 @@ def main():
         print("OpenReader Remote bridge: http://127.0.0.1:8770 (loopback only)")
         threading.Thread(target=PHONE.sweep,daemon=True).start()
         threading.Thread(target=BACKGROUND.sweep,daemon=True).start()
-        http.server.ThreadingHTTPServer(("127.0.0.1",8770),Handler).serve_forever()
+        BoundedBridgeServer(("127.0.0.1",8770),Handler).serve_forever()
 if __name__=="__main__": main()

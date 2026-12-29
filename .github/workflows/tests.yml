@@ -1,0 +1,23 @@
+name: Regression tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Bridge and installer policy tests
+        run: python -B -m unittest -v test_bridge test_phone_stream test_update_channel test_bridge_management test_background_audit test_library_pagination
+      - name: Android JVM policy and storage tests
+        run: python -B run_android_tests.py

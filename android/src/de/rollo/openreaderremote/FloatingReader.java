@@ -175,9 +175,9 @@ final class FloatingReader {
             TreeMap<Integer,String> result=null;
             try{
                 JSONObject window=null;
-                try{window=source.cache.textWindow(source.cacheHost,id,n);}catch(Exception ignored){}
+                try{window=source.cache.textWindow(source.cacheHost,id,n,2,12);}catch(Exception ignored){}
                 result=parse(window,id,render,size,n);
-                if(result==null)result=parse(source.textWindow(id,n),id,render,size,n);
+                if(result==null&&!source.offline)result=parse(source.textWindow(id,n),id,render,size,n);
             }catch(Exception ignored){}
             final TreeMap<Integer,String> received=result;
             main.post(()->{if(closed||g!=generation||source!=api)return;loading=false;

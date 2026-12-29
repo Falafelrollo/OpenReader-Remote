@@ -13,7 +13,8 @@ import java.util.Arrays;
  * separately keyed by paired PC, selected volume and document.
  */
 final class LibraryStatusIndex {
-    private static final int MAGIC=0x4f524c31,MAX_BYTES=4096;
+    private static final int MAGIC=0x4f524c32,MAX_BYTES=4096;
+    static final long MAX_AGE_MS=15*60*1000L;
     private final File root;
     LibraryStatusIndex(File root){this.root=root;}
     static final class Stamp {
@@ -30,16 +31,18 @@ final class LibraryStatusIndex {
         }
     }
     static final class Entry {
-        final String scope;final int saved,total;final Stamp stamp;
-        Entry(String scope,int saved,int total,Stamp stamp){
-            if(!StoredAudio.validScope(scope)||total<=0||saved<0||saved>total||stamp==null)throw new IllegalArgumentException("Invalid library summary");
-            this.scope=scope;this.saved=saved;this.total=total;this.stamp=stamp;
+        final String scope;final int saved,total;final Stamp stamp;final long checkedAt;
+        Entry(String scope,int saved,int total,Stamp stamp){this(scope,saved,total,stamp,System.currentTimeMillis());}
+        Entry(String scope,int saved,int total,Stamp stamp,long checkedAt){
+            if(!StoredAudio.validScope(scope)||total<=0||saved<0||saved>total||stamp==null||checkedAt<=0)throw new IllegalArgumentException("Invalid library summary");
+            this.scope=scope;this.saved=saved;this.total=total;this.stamp=stamp;this.checkedAt=checkedAt;
         }
-        boolean matches(String render,int count,Stamp current){return scope.equals(render)&&total==count&&stamp.same(current);}
+        boolean matches(String render,int count,Stamp current){return matches(render,count,current,System.currentTimeMillis());}
+        boolean matches(String render,int count,Stamp current,long now){return scope.equals(render)&&total==count&&stamp.same(current)&&now>=checkedAt&&now-checkedAt<MAX_AGE_MS;}
         byte[] encode()throws IOException{
             ByteArrayOutputStream data=new ByteArrayOutputStream();
             try(DataOutputStream out=new DataOutputStream(data)){
-                out.writeInt(MAGIC);out.writeUTF(scope);out.writeInt(saved);out.writeInt(total);out.writeLong(stamp.modified);out.writeLong(stamp.created);out.writeUTF(stamp.fileKey);
+                out.writeInt(MAGIC);out.writeUTF(scope);out.writeInt(saved);out.writeInt(total);out.writeLong(stamp.modified);out.writeLong(stamp.created);out.writeUTF(stamp.fileKey);out.writeLong(checkedAt);
             }
             byte[] raw=data.toByteArray();data.write(StoredAudio.hash(raw));return data.toByteArray();
         }
@@ -49,7 +52,7 @@ final class LibraryStatusIndex {
             if(!MessageDigest.isEqual(StoredAudio.hash(raw),Arrays.copyOfRange(data,end,data.length)))throw new IOException("Damaged library index");
             try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(raw))){
                 if(in.readInt()!=MAGIC)throw new IOException("Unsupported library index");
-                Entry e=new Entry(in.readUTF(),in.readInt(),in.readInt(),new Stamp(in.readLong(),in.readLong(),in.readUTF()));
+                Entry e=new Entry(in.readUTF(),in.readInt(),in.readInt(),new Stamp(in.readLong(),in.readLong(),in.readUTF()),in.readLong());
                 if(in.read()!=-1)throw new IOException("Invalid trailing data");return e;
             }catch(IllegalArgumentException e){throw new IOException(e);}
         }

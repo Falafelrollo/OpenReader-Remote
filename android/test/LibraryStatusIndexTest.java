@@ -27,6 +27,14 @@ public class LibraryStatusIndexTest {
             yes(reopened.read(WordTiming.digest("other PC"),"internal",doc)==null);
             yes(reopened.read(host,"internal",WordTiming.digest("other book"))==null);
             yes(!saved.matches(WordTiming.digest("other voice"),1,stamp)&&!saved.matches(scope,2,stamp));
+            yes(saved.matches(scope,1,stamp,saved.checkedAt));
+            yes(!saved.matches(scope,1,stamp,saved.checkedAt+LibraryStatusIndex.MAX_AGE_MS));
+            yes(!saved.matches(scope,1,stamp,saved.checkedAt-1));
+            // In-place damage may not affect directory stamps. Bounded validity
+            // forces a recheck, and playback/repair verifies actual checksums.
+            try(RandomAccessFile corrupt=new RandomAccessFile(record,"rw")){corrupt.seek(20);corrupt.write(0);}
+            yes(!new StoredCoverage().valid(record,scope,0,true));
+            yes(!saved.matches(scope,1,LibraryStatusIndex.Stamp.capture(renderDir),saved.checkedAt+LibraryStatusIndex.MAX_AGE_MS));
             // An unchanged directory requires only a stat, not reopening the audio.
             // A directory mutation invalidates the cheap summary.
             Files.delete(record.toPath());

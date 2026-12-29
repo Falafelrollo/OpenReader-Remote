@@ -46,6 +46,11 @@ public class ReaderScreenPolicyTest {
         yes(ReaderScreenPolicy.playbackSpeed(1.4f,true,true)==1.2f,"usual 1.4x to 1.2x");
         yes(ReaderScreenPolicy.playbackSpeed(1.4f,false,true)==1.4f,"toggle off returns normal");
         yes(ReaderScreenPolicy.playbackSpeed(1.5f,true,true)==1.3f,"speed adjusted while sleeping");
+        yes(ReaderScreenPolicy.canToggleSleep(true,true,false,true),"finished book allows cancelling an enabled mode");
+        yes(!ReaderScreenPolicy.canToggleSleep(true,true,false,false),"finished book cannot enable a new mode");
+        yes(!ReaderScreenPolicy.canToggleSleep(false,false,false,true),"requires selected book");
+        yes(!ReaderScreenPolicy.canToggleSleep(true,false,true,true),"voice change guard");
+        t.start(1000,5,false);t.cancel();yes(!t.enabled()&&t.update(500000,false,false)==ReaderScreenPolicy.NONE,"completion cancels timer and dimming");
         System.out.println("Reader sleep countdown, screen wake reset and manual pause policy tests passed");
     }
 }

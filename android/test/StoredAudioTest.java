@@ -21,6 +21,21 @@ public final class StoredAudioTest {
             // New reader of the actual file, with no network or session token.
             StoredAudio b=StoredAudio.decode(StoredAudio.read(f,StoredAudio.MAX_AUDIO+StoredAudio.MAX_TEXT+20000),scope,7);
             ok(Arrays.equals(mp3,b.audio));ok(b.text.equals(text));ok(b.timing.matches(text));ok(b.timing.at(300).first==6);
+            ok(StoredAudio.readText(f,scope,7).equals(text));
+            byte[] damagedText=encoded.clone();damagedText[4+2+64+4+4]^=1;StoredAudio.atomic(f,damagedText);
+            try{StoredAudio.readText(f,scope,7);throw new AssertionError("Corrupt text accepted");}catch(IOException expected){checks++;}
+            byte[] damagedAudio=encoded.clone();damagedAudio[damagedAudio.length-40]^=1;StoredAudio.atomic(f,damagedAudio);
+            ok(StoredAudio.readText(f,scope,7).equals(text));reject(damagedAudio,scope,7); // text display cannot authorize audio
+            ByteArrayOutputStream oldBytes=new ByteArrayOutputStream();
+            try(DataOutputStream old=new DataOutputStream(oldBytes)){
+                old.writeInt(StoredAudio.MAGIC);old.writeUTF(scope);old.writeInt(7);
+                StoredAudio.putBytes(old,text.getBytes(java.nio.charset.StandardCharsets.UTF_8));old.writeInt(0);StoredAudio.putBytes(old,mp3);
+            }
+            byte[] oldRecord=oldBytes.toByteArray();oldBytes.write(StoredAudio.hash(oldRecord));
+            StoredAudio.atomic(f,oldBytes.toByteArray());
+            ok(StoredAudio.readText(f,scope,7).equals(text));
+            ok(Arrays.equals(StoredAudio.decode(oldBytes.toByteArray(),scope,7).audio,mp3));
+            StoredAudio.atomic(f,encoded);
             for(double speed:new double[]{0.5,1,1.4,2,3}){
                 ok(b.timing.at((int)Math.round(300/speed*speed)).first==6);
             }

@@ -17,6 +17,8 @@ public class LibraryStatusMemoTest {
         memo.invalidate(host,loc,doc);yes(memo.get(host,loc,doc)==null);yes(!memo.put(host,loc,doc,first,done));
         yes(memo.get(host,loc,"empty")==LibraryDownloadStatus.EMPTY);yes(memo.put(host,loc,"empty",empty,LibraryDownloadStatus.EMPTY));
         long fresh=memo.revision(host,loc,doc);yes(memo.put(host,loc,doc,fresh,done));yes(memo.get(host,loc,doc).stored());
+        yes(memo.put(host,loc,doc,fresh,done,1000));yes(!memo.due(host,loc,doc,1000));
+        yes(memo.due(host,loc,doc,1000+LibraryStatusIndex.MAX_AGE_MS));yes(memo.due(host,loc,doc,999));
         memo.clear();yes(memo.get(host,loc,doc)==null&&memo.get(host,loc,"empty")==null);yes(!memo.put(host,loc,doc,fresh,done));
         yes(memo.put(host,loc,doc,memo.revision(host,loc,doc),done));
         System.out.println(n+" verified-status caching, scope and concurrent invalidation checks passed");

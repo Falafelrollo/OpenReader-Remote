@@ -1,4 +1,4 @@
-import json, tempfile, threading, unittest, urllib.request, urllib.error
+import json, socket, tempfile, threading, time, unittest, urllib.request, urllib.error
 from pathlib import Path
 from unittest.mock import patch
 import bridge
@@ -43,6 +43,41 @@ class Tests(unittest.TestCase):
      self.assertEqual(err.exception.code,401)
     dispatch.assert_not_called()
     with urllib.request.urlopen(urllib.request.Request(url,headers={"Authorization":"Bearer "+bridge.key()})) as r:self.assertEqual(json.load(r),{"ok":True})
+   finally:ser.shutdown();ser.server_close();t.join()
+ def test_bounded_connections_and_idle_timeout(self):
+  with tempfile.TemporaryDirectory() as d,patch.object(bridge,"STATE",Path(d)),patch.object(bridge,"dispatch",return_value={"ok":True}) as dispatch:
+   ser=bridge.BoundedBridgeServer(("127.0.0.1",0),bridge.Handler,max_connections=1,idle_timeout=0.25)
+   t=threading.Thread(target=ser.serve_forever,daemon=True);t.start()
+   addr=("127.0.0.1",ser.server_port)
+   try:
+    with socket.create_connection(addr,timeout=2) as idle:
+     idle.sendall(b"GET /v1/status HTTP/1.1\r\n")
+     # First connection occupied; a second gets a bounded retryable response.
+     with socket.create_connection(addr,timeout=2) as extra:
+      self.assertIn(b"503 Service Unavailable",extra.recv(4096))
+     dispatch.assert_not_called()
+     self.assertEqual(idle.recv(4096),b"") # read timeout closed incomplete headers
+    url="http://127.0.0.1:"+str(ser.server_port)+"/v1/status"
+    request=urllib.request.Request(url,headers={"Authorization":"Bearer "+bridge.key()})
+    for i in range(10):
+     try:
+      with urllib.request.urlopen(request,timeout=2) as response:self.assertEqual(json.load(response),{"ok":True})
+      break
+     except urllib.error.HTTPError as error:
+      if error.code!=503 or i==9:raise
+      time.sleep(0.05)
+    dispatch.assert_called_once()
+   finally:ser.shutdown();ser.server_close();t.join()
+ def test_socket_timeout_is_not_render_deadline(self):
+  with tempfile.TemporaryDirectory() as d,patch.object(bridge,"STATE",Path(d)),patch.object(bridge,"dispatch") as dispatch:
+   def rendering(*args):time.sleep(0.35);return {"ok":True}
+   dispatch.side_effect=rendering
+   ser=bridge.BoundedBridgeServer(("127.0.0.1",0),bridge.Handler,idle_timeout=0.1)
+   t=threading.Thread(target=ser.serve_forever,daemon=True);t.start()
+   try:
+    url="http://127.0.0.1:"+str(ser.server_port)+"/v1/status"
+    request=urllib.request.Request(url,headers={"Authorization":"Bearer "+bridge.key()})
+    with urllib.request.urlopen(request,timeout=2) as response:self.assertEqual(json.load(response),{"ok":True})
    finally:ser.shutdown();ser.server_close();t.join()
 if __name__=="__main__":unittest.main()
 

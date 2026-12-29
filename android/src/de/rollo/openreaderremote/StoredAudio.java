@@ -8,7 +8,7 @@ import java.util.ArrayList;
 
 /** A single atomic, integrity-checked audio + text + timing record. */
 final class StoredAudio {
-    static final int MAGIC=0x4f524131, MAX_AUDIO=3200000, MAX_TEXT=400000;
+    static final int MAGIC=0x4f524131, TEXT_MAGIC=0x4f524132, MAX_AUDIO=3200000, MAX_TEXT=400000;
     final int ordinal; final String scope,text; final byte[] audio; final WordTiming timing;
     StoredAudio(String scope,int n,String text,byte[] audio,WordTiming timing){
         if(!validScope(scope)||n<0||text==null||text.isEmpty()||text.getBytes(StandardCharsets.UTF_8).length>MAX_TEXT||audio==null||audio.length<4||audio.length>MAX_AUDIO)throw new IllegalArgumentException("Invalid stored audio");
@@ -21,7 +21,7 @@ final class StoredAudio {
     byte[] encode()throws IOException{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         try(DataOutputStream out=new DataOutputStream(bytes)){
-            out.writeInt(MAGIC);out.writeUTF(scope);out.writeInt(ordinal);putBytes(out,text.getBytes(StandardCharsets.UTF_8));
+            out.writeInt(TEXT_MAGIC);out.writeUTF(scope);out.writeInt(ordinal);byte[] words=text.getBytes(StandardCharsets.UTF_8);putBytes(out,words);out.write(textHash(scope,ordinal,words));
             out.writeInt(timing==null?0:timing.spans.size());
             if(timing!=null)for(WordTiming.Span w:timing.spans){out.writeInt(w.first);out.writeInt(w.end);out.writeInt(w.startMs);out.writeInt(w.endMs);}
             putBytes(out,audio);
@@ -34,14 +34,41 @@ final class StoredAudio {
         byte[] raw=java.util.Arrays.copyOf(bytes,length);
         if(!MessageDigest.isEqual(hash(raw),java.util.Arrays.copyOfRange(bytes,length,bytes.length)))throw new IOException("Damaged audio record");
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(raw))){
-            if(in.readInt()!=MAGIC||!scope.equals(in.readUTF())||ordinal!=in.readInt())throw new IOException("Wrong audio identity");
-            String text=new String(getBytes(in,MAX_TEXT),StandardCharsets.UTF_8);int count=in.readInt();
+            int magic=in.readInt();if((magic!=MAGIC&&magic!=TEXT_MAGIC)||!scope.equals(in.readUTF())||ordinal!=in.readInt())throw new IOException("Wrong audio identity");
+            byte[] words=getBytes(in,MAX_TEXT);
+            if(magic==TEXT_MAGIC)checkTextHash(in,scope,ordinal,words);
+            String text=new String(words,StandardCharsets.UTF_8);int count=in.readInt();
             if(count<0||count>WordTiming.MAX_WORDS)throw new IOException("Invalid timing");
             ArrayList<WordTiming.Span> spans=new ArrayList<>();
             for(int i=0;i<count;i++)spans.add(new WordTiming.Span(in.readInt(),in.readInt(),in.readInt(),in.readInt()));
             byte[] audio=getBytes(in,MAX_AUDIO);if(in.read()!=-1)throw new IOException("Unexpected trailing data");
             return new StoredAudio(scope,ordinal,text,audio,WordTiming.create(ordinal,WordTiming.digest(text),spans));
         }catch(IllegalArgumentException ex){throw new IOException(ex);}
+    }
+    private static byte[] textHash(String scope,int ordinal,byte[] words)throws IOException{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(DataOutputStream out=new DataOutputStream(bytes)){out.writeUTF(scope);out.writeInt(ordinal);putBytes(out,words);}
+        return hash(bytes.toByteArray());
+    }
+    private static void checkTextHash(DataInputStream in,String scope,int ordinal,byte[] words)throws IOException{
+        byte[] expected=new byte[32];in.readFully(expected);
+        if(!MessageDigest.isEqual(textHash(scope,ordinal,words),expected))throw new IOException("Damaged sentence text");
+    }
+    /** For reading only; playback and repair still verify the complete audio record. */
+    static String readText(File file,String scope,int ordinal)throws IOException{
+        if(!file.isFile()||file.length()>MAX_AUDIO+MAX_TEXT+20000)throw new IOException("Saved file unavailable");
+        try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
+            int magic=in.readInt();
+            if(magic==TEXT_MAGIC){
+                if(!scope.equals(in.readUTF())||ordinal!=in.readInt())throw new IOException("Wrong text identity");
+                byte[] words=getBytes(in,MAX_TEXT);checkTextHash(in,scope,ordinal,words);
+                if(words.length==0)throw new IOException("Empty sentence");
+                return new String(words,StandardCharsets.UTF_8);
+            }
+            if(magic!=MAGIC)throw new IOException("Wrong audio identity");
+        }
+        // Old records have only the full checksum. Decode once, without the cache lock.
+        return decode(read(file,MAX_AUDIO+MAX_TEXT+20000),scope,ordinal).text;
     }
     static byte[] read(File file,int max)throws IOException{
         if(!file.isFile()||file.length()>max)throw new IOException("Saved file unavailable");

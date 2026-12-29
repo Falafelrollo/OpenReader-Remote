@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.json.*;
 final class PhoneApi {
-    final String base,key,cacheHost;final PhoneCache cache;final boolean offline;private volatile boolean retired;
+    final String base,key,cacheHost;final PhoneCache cache;final boolean offline;private final android.content.Context context;private volatile boolean retired;
     void retire(){retired=true;}
     static final class NotSaved extends IOException {NotSaved(){super("This sentence is not saved. Switch to online playback to stream it.");}}
     static final class HttpError extends IOException {
@@ -15,7 +15,7 @@ final class PhoneApi {
     }
     PhoneApi(android.content.Context context,String base,String key,boolean offline)throws Exception {
         URI u=new URI(base);if(!"https".equals(u.getScheme())||u.getHost()==null||!u.getHost().toLowerCase(Locale.ROOT).endsWith(".ts.net")||u.getUserInfo()!=null||u.getQuery()!=null||u.getFragment()!=null||(u.getPath()!=null&&!u.getPath().isEmpty()&&!u.getPath().equals("/"))||(u.getPort()!=-1&&u.getPort()!=443)||key==null||!key.matches("[A-Za-z0-9_-]{32,128}"))throw new IOException("Set your private connection first");
-        this.base=base.replaceAll("/+$","");this.key=key;this.offline=offline;cache=PhoneCache.get(context);cacheHost=PhoneCache.host(this.base,key);
+        this.base=base.replaceAll("/+$","");this.key=key;this.offline=offline;this.context=context.getApplicationContext();cache=PhoneCache.get(context);cacheHost=ConnectionStore.cacheHost(context,this.base,key);
     }
     JSONObject get(String path)throws Exception{
         if(offline){
@@ -153,8 +153,21 @@ final class PhoneApi {
     }
     JSONObject bridgeUpdate(JSONObject command)throws Exception{return req("/v1/bridge/update",command,8000);}
     JSONObject bookmarks(String documentId)throws Exception{return req("/v1/bookmarks/"+voiceDocument(documentId),null,5000,4000);}
-    JSONObject bridgeHealth()throws Exception{return req("/v1/bridge/health",null,4000,4000);}
-    JSONObject authorizationStatus()throws Exception{return req("/v1/bridge/authorization",null,4000,4000);}
+    JSONObject bridgeHealth()throws Exception{
+        JSONObject health=req("/v1/bridge/health",null,4000,4000);
+        if(!retired&&health.optBoolean("ok"))ConnectionStore.rememberBridge(context,base,key,health.optString("bridgeId"));
+        return health;
+    }
+    String probeBridgeIdentity()throws Exception{
+        JSONObject health=req("/v1/bridge/health",null,4000,4000);String id=health.optString("bridgeId");
+        if(!health.optBoolean("ok")||!StoredAudio.validScope(id))throw new IOException("PC bridge identity unavailable; update the PC bridge first.");
+        return id;
+    }
+    JSONObject authorizationStatus()throws Exception{
+        JSONObject status=req("/v1/bridge/authorization",null,4000,4000);
+        if(!retired)ConnectionStore.rememberBridge(context,base,key,status.optString("bridgeId"));
+        return status;
+    }
     static AuthorizationNotice authorizationNotice(JSONObject response){
         ArrayList<String> scopes=new ArrayList<>();JSONArray missing=response.optJSONArray("missingScopes");
         if(missing!=null)for(int i=0;i<Math.min(missing.length(),100);i++){

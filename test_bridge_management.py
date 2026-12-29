@@ -31,7 +31,10 @@ class ManagementTests(unittest.TestCase):
         self.status(updated=time.time()-60);self.assertFalse(bridge.manager_status()["managerOnline"])
         self.status(managed=False);self.assertFalse(bridge.manager_status()["managed"])
         self.status(version="1.0");self.assertFalse(bridge.manager_status()["managed"])
-        self.assertEqual(bridge.dispatch("GET","/v1/bridge/health"),{"ok":True,"version":bridge.BRIDGE_VERSION})
+        health=bridge.dispatch("GET","/v1/bridge/health")
+        self.assertEqual(health,{"ok":True,"version":bridge.BRIDGE_VERSION,"bridgeId":bridge.bridge_identity()})
+        bridge.save_json(self.state/"pairing.json",{"key":"x"*43})
+        self.assertEqual(bridge.bridge_identity(),health["bridgeId"])
     def test_manager_requests(self):
         self.status()
         with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":OTHER_VERSION})

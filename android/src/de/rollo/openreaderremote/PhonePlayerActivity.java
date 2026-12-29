@@ -631,16 +631,45 @@ public class PhonePlayerActivity extends Activity {
             if(!k.matches("[A-Za-z0-9_-]{32,128}")){password.setError("Enter the full PC pairing key");return;}
             if(b.equals(base)&&k.equals(key)){dialog.dismiss();return;}
             if(PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause downloads before changing the paired PC.",Toast.LENGTH_LONG).show();return;}
-            Runnable apply=()->{try{
+            java.util.function.BiConsumer<Boolean,String> apply=(samePc,identity)->{try{
                 if(PhoneDownloadService.snapshot.running){Toast.makeText(this,"Pause downloads before changing the paired PC.",Toast.LENGTH_LONG).show();return;}
                 boolean wasPlaying=!PhonePlaybackService.snapshot.doc.isEmpty();
-                connection.save(b,k);loadApi();if(wasPlaying)send(PhonePlaybackService.STOP);
-                playerPreferences().edit().remove("last_base").remove("last_doc").remove("last_title").apply();
+                connection.save(b,k,samePc,identity);loadApi();if(wasPlaying)send(PhonePlaybackService.STOP);
+                SharedPreferences prefs=playerPreferences();
+                if(samePc&&prefs.getString("last_doc","").matches("[a-f0-9]{64}"))prefs.edit().putString("last_base",b).apply();
+                else prefs.edit().remove("last_base").remove("last_doc").remove("last_title").apply();
                 doc="";name="";count=0;ordinal=0;phoneResume=-1;voice="";renderScope="";bookFinished=false;selectedReady=false;
                 remote.close();remote=new RemotePanel(this,connection);refreshConnectionStatus();dialog.dismiss();showTab(0);render();
                 if(!wasPlaying)restoreBook();
-            }catch(Exception e){password.setError("Could not save credentials securely");}};
-            if(!PhonePlaybackService.snapshot.doc.isEmpty())new AlertDialog.Builder(this).setTitle("Change connection?").setMessage("Changing the paired PC stops current phone playback.").setPositiveButton("Change",(d,i)->apply.run()).setNegativeButton("Cancel",null).show();else apply.run();
+            }catch(Exception e){password.setError("Could not save credentials or verify the stored PC identity.");}};
+            java.util.function.Consumer<Boolean> verify=samePc->{
+                final String known=base.isEmpty()||key.isEmpty()?"":ConnectionStore.knownBridge(this,base,key);
+                if(samePc&&!StoredAudio.validScope(known)){
+                    password.setError("Keep the old connection, update its PC bridge to v2.72 and open Options online before changing the key/address. Or choose Different PC; existing files stay.");
+                    return;
+                }
+                if(PhoneCache.get(this).offline()){
+                    if(samePc){password.setError("Switch online to verify the PC before reusing saved audio.");return;}
+                    apply.accept(false,"");return;
+                }
+                dialog.getButton(-1).setEnabled(false);
+                authorizationWorker.submit(()->{
+                    String verified="";
+                    try{verified=new PhoneApi(this,b,k,false).probeBridgeIdentity();}catch(Exception ignored){}
+                    final String id=verified;
+                    runOnUiThread(()->{
+                        if(isDestroyed()||!dialog.isShowing())return;dialog.getButton(-1).setEnabled(true);
+                        if(samePc&&!CacheIdentity.sameBridge(known,id)){password.setError("The same PC could not be verified. Existing audio was not changed.");return;}
+                        apply.accept(samePc,id);
+                    });
+                });
+            };
+            if(!base.isEmpty()&&!key.isEmpty()){
+                new AlertDialog.Builder(this).setTitle("Is this the same PC?")
+                    .setMessage("Same PC keeps its existing saved audio and queue only after verifying the previously known PC identity. Different PC keeps storage separate. Existing files are never deleted or moved. Changing the connection stops current playback.")
+                    .setPositiveButton("Same PC",(d,i)->verify.accept(true))
+                    .setNeutralButton("Different PC",(d,i)->verify.accept(false)).setNegativeButton("Cancel",null).show();
+            }else verify.accept(false);
         }));dialog.show();
     }
     private void refreshSkipRules(){
@@ -1274,7 +1303,8 @@ public class PhonePlayerActivity extends Activity {
             scan.addAll(visibleBooks);
             for(int i=0;i<ids.length;i++)scan.add(i);
             final ArrayList<Integer> wanted=new ArrayList<>();
-            for(int i:scan)if(all||!known[i]||ids[i].equals(active)||ids[i].equals(before)||ids[i].equals(playing))wanted.add(i);
+            final long nowMs=System.currentTimeMillis();
+            for(int i:scan)if(all||!known[i]||ids[i].equals(active)||ids[i].equals(before)||ids[i].equals(playing)||source.cache.libraryStatusDue(source.cacheHost,ids[i],location,nowMs))wanted.add(i);
             libraryLoader.submit(()->{
                 java.util.HashMap<Integer,LibraryDownloadStatus> updates=new java.util.HashMap<>();final ArrayList<DownloadQueue.Item> nextQueue=queue.items();
                 long posted=SystemClock.elapsedRealtime();

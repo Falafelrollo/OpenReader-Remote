@@ -16,7 +16,7 @@ final class PhoneCache {
         final String id,label;final File root;
         Location(String id,String label,File root){this.id=id;this.label=label;this.root=root;}
     }
-    private long used=-1;private final StoredCoverage coverage=new StoredCoverage();
+    private long used=-1;private final StoredCoverage coverage=new StoredCoverage();private final SavedReadFiles.TextMemo textMemo=new SavedReadFiles.TextMemo();
     private final LibraryStatusMemo libraryMemo=new LibraryStatusMemo();
     private final LibraryStatusIndex libraryIndex;
     // All durable-index writes and invalidations are serialized by PhoneCache.
@@ -86,7 +86,6 @@ final class PhoneCache {
     int limit(){return Math.max(256,Math.min(131072,prefs.getInt(LIMIT,1024)));}
     void limit(int mb){prefs.edit().putInt(LIMIT,mb).apply();}
     void enabled(boolean value){prefs.edit().putBoolean(ENABLED,value).apply();}
-    static String host(String base,String key){return WordTiming.digest(base+"\n"+key);}
     private File book(String host,String id){if(!StoredAudio.validScope(host)||!StoredAudio.validScope(id))throw new IllegalArgumentException("Invalid book");File folder=activeRoot();if(folder==null)throw new IllegalStateException("Selected storage unavailable");return new File(new File(folder,host),id);}
     private File scope(String host,String id,String render){if(!StoredAudio.validScope(render))throw new IllegalArgumentException("Invalid render");return new File(book(host,id),render);}
     private File audio(String host,String id,String render,int n){return new File(scope(host,id,render),n+".ora");}
@@ -101,7 +100,7 @@ final class PhoneCache {
         boolean ok=write(f,bytes,budget);
         if(ok&&verified){
             LibraryStatusIndex.Stamp after=LibraryStatusIndex.Stamp.capture(f.getParentFile());
-            if(after!=null)libraryIndex.write(host,location,id,new LibraryStatusIndex.Entry(render,previous.saved,previous.total,after));
+            if(after!=null)libraryIndex.write(host,location,id,new LibraryStatusIndex.Entry(render,previous.saved,previous.total,after,previous.checkedAt));
         }
         return ok;
     }
@@ -113,8 +112,9 @@ final class PhoneCache {
         }catch(Exception e){return false;}
     }
     private JSONObject json(File f)throws Exception{return new JSONObject(new String(StoredAudio.read(f,8000000),StandardCharsets.UTF_8));}
-    synchronized JSONObject info(String host,String id)throws Exception{
-        File meta=metadata(host,id);JSONObject j;
+    synchronized JSONObject info(String host,String id)throws Exception{return readInfo(metadata(host,id),id);}
+    private JSONObject readInfo(File meta,String id)throws Exception{
+        if(!StoredAudio.validScope(id))throw new IOException("Invalid book");JSONObject j;
         try{j=json(meta);}catch(Exception e){throw new IOException("No saved information for this book. Choose a saved book from Library.");}
         if(!id.equals(j.getString("documentId"))||!StoredAudio.validScope(j.getString("renderScope"))||j.getInt("count")<=0)throw new IOException("No saved book");
         return j;
@@ -161,9 +161,9 @@ final class PhoneCache {
     synchronized StoredAudio read(String host,String id,String render,int n){
         if(!StoredAudio.validScope(render)||n<0)return null;
         try{File f=audio(host,id,render,n);
-            try{return StoredAudio.decode(StoredAudio.read(f,StoredAudio.MAX_AUDIO+StoredAudio.MAX_TEXT+20000),render,n);}
+            try{StoredAudio value=StoredAudio.decode(StoredAudio.read(f,StoredAudio.MAX_AUDIO+StoredAudio.MAX_TEXT+20000),render,n);textMemo.remember(f,render,n,value.text);return value;}
             catch(Exception corrupt){
-                coverage.forget(f);LibraryDownloadStatus last=libraryMemo.get(host,selectedLocation(),id);
+                coverage.forget(f);textMemo.forget(f);LibraryDownloadStatus last=libraryMemo.get(host,selectedLocation(),id);
                 // Ordinary missing future segments do not invalidate verified
                 // partial coverage; damaged records and a missing record in a
                 // previously complete render do.
@@ -181,11 +181,11 @@ final class PhoneCache {
     synchronized boolean save(String host,String id,StoredAudio record,boolean explicit){
         if(!explicit&&!enabled())return false;
         try{File f=audio(host,id,record.scope,record.ordinal);modifiedLibrary(host,selectedLocation(),id);boolean ok=write(f,record.encode(),true);
-            if(ok)coverage.written(f,record.scope,record.ordinal);return ok;
+            if(ok){coverage.written(f,record.scope,record.ordinal);textMemo.remember(f,record.scope,record.ordinal,record.text);}return ok;
         }catch(Exception e){return false;}
     }
     synchronized void invalidate(String host,String id,String render,int n){
-        if(!StoredAudio.validScope(render))return;try{File f=audio(host,id,render,n);invalidateLibrary(host,selectedLocation(),id);long len=f.length();if(f.delete()&&used>=0)used=Math.max(0,used-len);coverage.forget(f);}catch(Exception ignored){}
+        if(!StoredAudio.validScope(render))return;try{File f=audio(host,id,render,n);invalidateLibrary(host,selectedLocation(),id);long len=f.length();if(f.delete()&&used>=0)used=Math.max(0,used-len);coverage.forget(f);textMemo.forget(f);}catch(Exception ignored){}
     }
     synchronized void rememberText(String host,String id,JSONObject response){
         if(!enabled()||!id.equals(response.optString("documentId")))return;
@@ -202,17 +202,26 @@ final class PhoneCache {
             if(bytes.length<=8000000&&!f.exists())writeRenderMetadata(host,id,render,f,bytes,true);
         }catch(Exception ignored){}
     }
-    synchronized JSONObject textWindow(String host,String id,int n)throws Exception{
-        JSONObject j=info(host,id);String render=j.getString("renderScope");int count=j.getInt("count");
-        if(n<0||n>=count)throw new IOException("Sentence unavailable offline");
-        TreeMap<Integer,String> found=new TreeMap<>();int start=Math.max(0,n-20),end=Math.min(count,start+100);
+    JSONObject textWindow(String host,String id,int n)throws Exception{return textWindow(host,id,n,20,100);}
+    JSONObject textWindow(String host,String id,int n,int before,int size)throws Exception{
+        final JSONObject j;final File folder;final String location,render;
+        synchronized(this){location=selectedLocation();j=info(host,id);render=j.getString("renderScope");folder=scope(host,id,render);}
+        int count=j.getInt("count");
+        if(n<0||n>=count||before<0||size<=before||size>100)throw new IOException("Sentence unavailable offline");
+        TreeMap<Integer,String> found=new TreeMap<>();int start=Math.max(0,n-before),end=Math.min(count,start+size);
         for(int k=Math.max(0,start-99);k<end;k++)try{
-            File f=window(host,id,render,k);if(!f.isFile())continue;JSONArray rows=json(f).getJSONArray("segments");
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            File f=new File(folder,"text-"+k+".json");if(!f.isFile())continue;JSONArray rows=json(f).getJSONArray("segments");
             for(int i=0;i<Math.min(100,rows.length());i++){JSONObject row=rows.getJSONObject(i);int index=row.getInt("ordinal");
                 if(index>=start&&index<end)found.put(index,row.getString("text"));}
-        }catch(Exception ignored){}
+        }catch(InterruptedIOException interrupted){throw interrupted;}catch(Exception ignored){}
         JSONArray rows=new JSONArray();
-        for(int k=start;k<end;k++){String t=found.get(k);if(t==null){StoredAudio a=read(host,id,render,k);if(a!=null)t=a.text;}if(t!=null)rows.put(new JSONObject().put("ordinal",k).put("text",t));}
+        for(int k=start;k<end;k++){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            String t=found.get(k);if(t==null)try{t=textMemo.text(new File(folder,k+".ora"),render,k);}catch(IOException ignored){}
+            if(t!=null)rows.put(new JSONObject().put("ordinal",k).put("text",t));
+        }
+        if(!location.equals(selectedLocation()))throw new IOException("Storage location changed");
         return new JSONObject().put("documentId",id).put("count",count).put("renderScope",render).put("segments",rows);
     }
     synchronized void rememberChapters(String host,String id,JSONObject result){rememberChapters(host,id,result,false);}
@@ -225,8 +234,9 @@ final class PhoneCache {
         // No file scan on opening the dialog. A null result is "checking",
         // whereas EMPTY is a verified book with no saved render.
         if(!location.equals(selectedLocation()))return null;
-        return libraryMemo.get(host,location,id);
+        return libraryMemo.due(host,location,id,System.currentTimeMillis())?null:libraryMemo.get(host,location,id);
     }
+    boolean libraryStatusDue(String host,String id,String location,long now){return libraryMemo.due(host,location,id,now);}
     /** Warm inexpensive persisted summaries off the UI thread, but cap the
         pre-open budget so even a library of thousands opens promptly. */
     void warmLibraryStatus(String host,JSONArray books){
@@ -256,7 +266,7 @@ final class PhoneCache {
             LibraryStatusIndex.Entry cached=libraryIndex.read(host,location,id);
             if(cached!=null&&cached.matches(render,total,before)){
                 LibraryDownloadStatus value=summary(host,id,render,total,cached.saved,voice);
-                libraryMemo.put(host,location,id,revision,value);return value;
+                libraryMemo.put(host,location,id,revision,value,cached.checkedAt);return value;
             }
             if(before==null){
                 libraryIndex.invalidate(host,location,id);
@@ -284,13 +294,19 @@ final class PhoneCache {
             return libraryMemo.put(host,location,id,revision,value)?value:libraryMemo.get(host,location,id);
         }
     }
-    synchronized JSONObject library(String host)throws Exception{
-        JSONArray rows=new JSONArray();File folderRoot=activeRoot();if(folderRoot==null)throw new IOException("Selected storage unavailable");File[] books=new File(folderRoot,host).listFiles();
-        if(books!=null)for(File book:books)try{
-            JSONObject j=info(host,book.getName());File folder=scope(host,book.getName(),j.getString("renderScope"));
-            String[] files=folder.list((d,name)->name.endsWith(".ora"));
-            if(files!=null&&files.length>0)rows.put(new JSONObject().put("id",book.getName()).put("name",j.getString("name")));
-        }catch(Exception ignored){}
+    JSONObject library(String host)throws Exception{
+        final File folderRoot;final String location;
+        synchronized(this){folderRoot=activeRoot();location=selectedLocation();}
+        if(folderRoot==null||!StoredAudio.validScope(host))throw new IOException("Selected storage unavailable");
+        JSONArray rows=new JSONArray();File[] books=new File(folderRoot,host).listFiles();
+        if(books!=null)for(File book:books){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            try{
+                JSONObject j=readInfo(new File(book,"book.json"),book.getName());File folder=new File(book,j.getString("renderScope"));
+                if(SavedReadFiles.hasAudio(folder,j.getInt("count")))rows.put(new JSONObject().put("id",book.getName()).put("name",j.getString("name")));
+            }catch(Exception ignored){}
+        }
+        if(!location.equals(selectedLocation()))throw new IOException("Storage location changed");
         return new JSONObject().put("data",rows);
     }
     static final class RenderStorage {
@@ -315,9 +331,9 @@ final class PhoneCache {
         // Use the exact confirmed volume and render; do not hold the shared
         // playback lock during a potentially large directory removal.
         boolean ok=RenderStorageFiles.removeRender(selected,host,id,render);
-        synchronized(this){used=-1;coverage.clear();invalidateLibrary(host,expectedLocation,id);}
+        synchronized(this){used=-1;coverage.clear();textMemo.clear();invalidateLibrary(host,expectedLocation,id);}
         return ok;
     }
     // Clear only the private store, never books on the PC or other app files.
-    synchronized boolean clear(){File folder=activeRoot();if(folder==null)return false;libraryMemo.clear();libraryIndex.clearLocation(selectedLocation());boolean ok=RenderStorageFiles.removeTree(folder);coverage.clear();libraryMemo.clear();used=size(folder);return ok;}
+    synchronized boolean clear(){File folder=activeRoot();if(folder==null)return false;libraryMemo.clear();libraryIndex.clearLocation(selectedLocation());boolean ok=RenderStorageFiles.removeTree(folder);coverage.clear();textMemo.clear();libraryMemo.clear();used=size(folder);return ok;}
 }

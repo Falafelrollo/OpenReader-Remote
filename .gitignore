@@ -25,6 +25,7 @@ __pycache__/
 *.key
 password.txt
 pairing.json
+bridge_identity.json
 oauth.json
 phone_positions.json
 /OpenReaderRemote/
