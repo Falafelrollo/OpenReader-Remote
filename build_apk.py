@@ -31,6 +31,7 @@ run(jdk/"javac.exe","-encoding","UTF-8","-source","8","-target","8","-classpath"
 run(jdk/"java.exe","-cp",buildtools/"lib"/"d8.jar","com.android.tools.r8.D8","--min-api","26","--lib",androidjar,"--output",dex,*list(classes.rglob("*.class")))
 with zipfile.ZipFile(work/"unsigned.apk","a",compression=zipfile.ZIP_DEFLATED) as z:
     for f in dex.glob("classes*.dex"):z.write(f,f.name)
+    for name in ("LICENSE","NOTICE"):z.write(root/name,"META-INF/"+name)
 run(buildtools/"zipalign.exe","-f","-p","4",work/"unsigned.apk",work/"aligned.apk")
 sign=Path(os.environ["LOCALAPPDATA"])/"OpenReaderRemote"/"signing"
 sign.mkdir(parents=True,exist_ok=True)
@@ -46,6 +47,8 @@ signer=[str(jdk/"java.exe"),"-jar",str(buildtools/"lib"/"apksigner.jar")]
 subprocess.run(signer+["sign","--ks",str(keystore),"--ks-key-alias","remote","--ks-pass","env:OR_SIGNING_PASSWORD","--key-pass","env:OR_SIGNING_PASSWORD","--out",str(apk),str(work/"aligned.apk")],check=True,env=env)
 run(*signer,"verify","--verbose","--print-certs",apk)
 run(buildtools/"aapt2.exe","dump","badging",apk)
-with zipfile.ZipFile(apk) as z:assert z.testzip() is None and "classes.dex" in z.namelist()
+with zipfile.ZipFile(apk) as z:
+    assert z.testzip() is None and "classes.dex" in z.namelist()
+    for name in ("LICENSE","NOTICE"):assert z.read("META-INF/"+name)==(root/name).read_bytes()
 print("APK_READY",apk,apk.stat().st_size,"SHA256",hashlib.sha256(apk.read_bytes()).hexdigest(),flush=True)
 

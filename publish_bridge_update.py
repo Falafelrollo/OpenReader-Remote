@@ -85,6 +85,9 @@ def main():
     envelope={"payload":base64.b64encode(payload).decode("ascii"),"signature":sign(payload,certificate)}
     if revision()!=head:raise SystemExit("Source changed during signing.")
     (RELEASE/"OpenReader-Bridge.zip").write_bytes(data)
+    # The signed update ZIP must keep its exact three-file compatibility contract.
+    # Distribute the license and notice as companion assets.
+    for name in ("LICENSE","NOTICE"):(RELEASE/name).write_bytes((ROOT/name).read_bytes())
     (RELEASE/"bridge-channel.json").write_text(json.dumps(envelope,separators=(",",":")),encoding="utf-8")
     print("BRIDGE_RELEASE_PREPARED",version,code,head,detail["sha256"],detail["size"])
 if __name__=="__main__":main()

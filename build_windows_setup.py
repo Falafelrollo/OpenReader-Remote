@@ -29,7 +29,7 @@ def main():
             if entry.is_dir():continue
             if "/" in entry.filename or "\\" in entry.filename:raise SystemExit("Unexpected Python archive structure")
             out.writestr("python/"+entry.filename,inp.read(entry))
-        for name in FILES:out.write(ROOT/name,name)
+        for name in FILES+("LICENSE","NOTICE"):out.write(ROOT/name,name)
     csc=pathlib.Path(os.environ["WINDIR"])/"Microsoft.NET"/"Framework64"/"v4.0.30319"/"csc.exe"
     if not csc.is_file():raise SystemExit("Microsoft .NET Framework 4.x compiler is required.")
     exe=BUILD/"OpenReader-Remote-Setup.exe"

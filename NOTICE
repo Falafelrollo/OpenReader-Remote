@@ -1,0 +1,6 @@
+OpenReader Remote
+Copyright 2026 Falafelrollo
+
+Original project source code and documentation are made available under the Apache License, Version 2.0. See LICENSE.
+
+OpenReader Desktop and Tailscale are independent third-party applications. The Windows setup includes the official Python embeddable runtime, whose separate license is retained under python/. Other third-party dependencies and tools retain their own licenses. User-provided books and generated audio are not licensed by this project.
