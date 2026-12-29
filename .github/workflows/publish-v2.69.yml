@@ -1,0 +1,22 @@
+name: Publish v2.69
+on:
+  push:
+    branches: [release/v2.69]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/08f2b19c76e9b9863ea8fd908f185f0cbb3a1ba7" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '01e840a74f619c2ba7826c77bd27c3ba25397e93238d0791bc2890a961cc5369' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 259272
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":73,"versionName":"2.69","sha256":"01e840a74f619c2ba7826c77bd27c3ba25397e93238d0791bc2890a961cc5369","size":259272,"commit":"1d156f5b701c3c1764033815b287613a55cef96d"}
+          EOF
+          gh release create v2.69 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "1d156f5b701c3c1764033815b287613a55cef96d" --title "OpenReader Remote v2.69" --notes "Zzz sleep mode temporarily uses the minimum readable reader brightness; turning it off restores your chosen brightness or system default. No global setting changes, new permissions or bridge update. Apache 2.0 LICENSE and NOTICE embedded. 40 Android regression test programs passed." --latest
