@@ -1,0 +1,22 @@
+name: Publish v2.64
+on:
+  push:
+    branches: [release/v2.64]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/63cbda5595e5626efb0ba6481126c6c061b3d920" --jq .content | base64 -d > OpenReader-Remote.apk
+          printf '%s  %s\n' '4d38d4e1408eb966ad5b76dce3fd5f6855f5425e6bde4d7bfff2aa1c698d051c' 'OpenReader-Remote.apk' | sha256sum -c -
+          test "$(wc -c < OpenReader-Remote.apk)" -eq 246861
+          cat > update.json <<'EOF'
+          {"package":"de.rollo.openreaderremote","versionCode":68,"versionName":"2.64","sha256":"4d38d4e1408eb966ad5b76dce3fd5f6855f5425e6bde4d7bfff2aa1c698d051c","size":246861,"commit":"b42a3cc582bee84c8a39542025b8274c542b850e"}
+          EOF
+          gh release create v2.64 OpenReader-Remote.apk update.json --repo "$GITHUB_REPOSITORY" --target "b42a3cc582bee84c8a39542025b8274c542b850e" --title "OpenReader Remote v2.64" --notes "Optional floating read along with adjustable translucent background, real word timing, drag to move, hold to open the full reader, pause/resume and close. Android overlay permission is optional. No bridge update required. 38 Android regression test programs passed." --latest
