@@ -15,7 +15,13 @@ The toolchain preparation script downloads JDK/Android SDK packages from the ven
 
 The first build creates a local signing key and password under %LOCALAPPDATA%/OpenReaderRemote/signing. Keep that folder secure and back it up separately if you intend to install future updates over the same package. It must never be published. Different machines generating new signing keys cannot update one another's builds without re-signing with the same key.
 
-The read-only GitHub Actions regression workflow runs the Python and pure JVM tests without the Android SDK, signing keys, real PC connection or book library. It does not publish releases or prove physical-device compatibility.
+The read-only GitHub Actions regression workflow runs automatically on branch pushes, pull requests and manual dispatch:
+
+- Python bridge regression discovery and pure JVM tests on Linux (Python 3.10, 3.13, 3.14) and Windows (Python 3.13, the bundled bridge version), with JDK 17.
+- Windows x64 setup compilation and isolated EXE self-tests, plus migration from the checksum-verified v2.18 legacy wizard on a **fresh GitHub-hosted Windows runner only**.
+- A complete Android APK build with the checksum-verified SDK/JDK and a newly generated, disposable CI signing key in the runner's temporary directory. The APK signature and package structure are verified; neither APK nor key is uploaded.
+
+All jobs use read-only repository permissions and do not publish releases, access the maintainer's signing keys, configure a live PC, or read real books. They do not prove physical-device compatibility.
 
 The Python tests exercise authorization/dispatch and numbered MP3 segmentation with synthetic delayed-tail, short-read, malformed-header, final-range and frame-rounding tests. They do not prove compatibility with a physical phone, Windows power transitions or every network condition. For physical testing, use a small authorized text file: playback, pause/resume, previous/next, speed, volume, read-along, bookmarks, screen rotation, screen lock and Wi-Fi-to-mobile-data transitions.
 

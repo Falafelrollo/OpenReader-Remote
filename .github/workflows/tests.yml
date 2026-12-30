@@ -2,22 +2,75 @@ name: Regression tests
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: Python ${{ matrix.python }} / ${{ matrix.os }} + Android JVM tests
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.10"
+          - os: ubuntu-latest
+            python: "3.13"
+          - os: ubuntu-latest
+            python: "3.14"
+          - os: windows-latest
+            python: "3.13"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
       - name: Bridge and installer policy tests
-        run: python -B -m unittest -v test_bridge test_phone_stream test_update_channel test_bridge_management test_background_audit test_library_pagination
+        run: python -B -m unittest discover -s . -p "test_*.py" -v
       - name: Android JVM policy and storage tests
         run: python -B run_android_tests.py
+
+  windows-installer:
+    name: Windows setup build and migration
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build installer and run isolated self-tests
+        run: python -B build_windows_setup.py --self-test
+      - name: Migrate a checksum-verified legacy fixture
+        shell: pwsh
+        run: ./windows/test_legacy_migration.ps1 -NewExe android/build/windows-setup/OpenReader-Remote-Setup.exe
+
+  android-build:
+    name: Android APK build and signature verification
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Prepare checksum-verified Android SDK and JDK
+        run: python -B prepare_toolchain.py
+      # The build generates a throwaway signing key in the hosted runner's
+      # temporary directory. Do not upload the APK or signing material.
+      - name: Compile, package, sign with CI-only key and verify APK
+        env:
+          LOCALAPPDATA: ${{ runner.temp }}\openreader-ci
+        run: python -B build_apk.py
