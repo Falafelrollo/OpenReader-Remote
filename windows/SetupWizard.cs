@@ -17,8 +17,8 @@ using Microsoft.Win32;
 
 namespace OpenReaderRemote {
 static partial class Setup {
-    const string Version="2.8", BridgeVersion="2.55", ExeName="OpenReader-Remote-Setup.exe";
-    const int BridgeCode=59, MinimumBridgeCode=26;
+    const string Version="2.9", ExeName="OpenReader-Remote-Setup.exe";
+    const int MinimumBridgeCode=26;
     static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
     static string ProgramDir { get { return CurrentProgramDir(); } }
     static string Python(string dir) { return Path.Combine(dir,"python","python.exe"); }
@@ -86,18 +86,52 @@ static partial class Setup {
         File.WriteAllText(Path.Combine(dest,"installed.txt"),BridgeVersion);
         File.WriteAllText(Path.Combine(dest,"version-code.txt"),BridgeCode.ToString());
     }
+    // The previously distributed setup labelled the 2.72 payload as 2.55.
+    // Recognize only that known mismatch; don't replace a healthy older install.
+    static bool MispackagedBridge(string dir) {
+        if(!Installed(dir)||CurrentVersion(dir)!="2.55"||CurrentCode(dir)!=59)return false;
+        string source=ReadLimitedFile(Script(dir),1024*1024);
+        return PayloadIdentity(source,"2.72",76);
+    }
+    static bool PayloadIdentity(string source,string version,int code) {
+        return Regex.IsMatch(source,@"(?m)^BRIDGE_VERSION[ \t]*=[ \t]*"""+Regex.Escape(version)+@"""[ \t]*\r?$")
+            && Regex.IsMatch(source,@"(?m)^BRIDGE_VERSION_CODE[ \t]*=[ \t]*"+code.ToString(System.Globalization.CultureInfo.InvariantCulture)+@"[ \t]*\r?$");
+    }
     static void Install() {
-        string dir=ProgramDir;
-        if(!Installed(dir)) {
-            if(Directory.Exists(dir)) throw new IOException("An incomplete installation exists. Use a fresh manager installation folder rather than replacing files.");
-            Directory.CreateDirectory(Path.GetDirectoryName(dir));
-            string stage=dir+"-staging-"+Guid.NewGuid().ToString("N");
-            Extract(stage);
-            Directory.Move(stage,dir);
-            SelectVersion(dir);
+        using(var mutex=new Mutex(false,@"Local\OpenReaderRemoteSetupStart")) {
+            bool held=false;
+            try {
+                try{held=mutex.WaitOne(2500);}catch(AbandonedMutexException){held=true;}
+                if(!held)throw new InvalidOperationException("Another setup is starting the bridge.");
+                string dir=ProgramDir;
+                bool repair=MispackagedBridge(dir);
+                string target=dir;
+                if(repair){
+                    // Never switch away from a running process, or install an older payload.
+                    using(var owned=OwnedBridge(dir))if(owned!=null)
+                        throw new InvalidOperationException("Stop the managed bridge before repairing.");
+                    // A legacy wizard can remain running until the explicit migration step.
+                    int legacyPid;long legacyStarted;
+                    if((PortOpen()||ListenerPid()!=0)&&!TryLegacyIdentity(out legacyPid,out legacyStarted))
+                        throw new InvalidOperationException("An existing listener is running. Stop it yourself before repairing; no processes were stopped.");
+                    if(BridgeCode<76)throw new InvalidOperationException("A newer setup is required to repair this bridge.");
+                    target=Path.Combine(InstallRoot,"bridge-"+BridgeVersion+"-"+Guid.NewGuid().ToString("N"));
+                }
+                bool select=repair||!Installed(dir);
+                if(select) {
+                    if(Directory.Exists(target))throw new IOException("An incomplete installation exists. Use a fresh manager installation folder rather than replacing files.");
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    string stage=target+"-staging-"+Guid.NewGuid().ToString("N");
+                    Extract(stage);
+                    if(!Installed(stage)||!PayloadIdentity(ReadLimitedFile(Script(stage),1024*1024),BridgeVersion,BridgeCode))
+                        throw new InvalidDataException("Bundled bridge identity does not match setup.");
+                    Directory.Move(stage,target);
+                }
+                InstallStableManager();
+                EnsureManagerKey();
+                if(select)SelectVersion(target);
+            }finally{if(held)mutex.ReleaseMutex();}
         }
-        InstallStableManager();
-        EnsureManagerKey();
     }
     static bool PortOpen() {
         using(var c=new TcpClient()) {
@@ -322,7 +356,7 @@ static partial class Setup {
             try{TailPath();Append("Tailscale is installed. Sign in before step 4.");}catch{Append("Tailscale missing. Use its download button.");}
         }
         Button ButtonUrl(string name,string url){var b=new Button{Text=name,AutoSize=true,Height=28};b.Click+=(s,e)=>{try{LaunchUrl(url);}catch{Append("Open this address manually: "+url);}};return b;}
-        Panel Row(string name,string detail,params Control[] buttons){var p=new Panel{Dock=DockStyle.Fill};var flow=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=35,WrapContents=false};flow.Controls.AddRange(buttons);p.Controls.Add(flow);p.Controls.Add(new Label{Text=name+" — "+detail,Dock=DockStyle.Top,Height=28,AutoEllipsis=true});return p;}
+        Panel Row(string name,string detail,params Control[] buttons){var p=new Panel{Dock=DockStyle.Fill};var flow=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=35,WrapContents=false};flow.Controls.AddRange(buttons);p.Controls.Add(flow);p.Controls.Add(new Label{Text=name+" â€” "+detail,Dock=DockStyle.Top,Height=28,AutoEllipsis=true});return p;}
         Button Make(string name,Action action){var b=new Button{Text=name,AutoSize=true,Height=30};actions.Add(b);b.Click+=(s,e)=>RunAction(action);return b;}
         void RestoreWindow(){Show();WindowState=FormWindowState.Normal;Activate();}
         void ExitManager(){
@@ -382,9 +416,9 @@ static partial class Setup {
         string full=Path.GetFullPath(temp), parent=Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
         if(!full.StartsWith(parent,StringComparison.OrdinalIgnoreCase)||!Path.GetFileName(full).StartsWith("OpenReaderRemote-SetupTest-"))return 2;
         try{
-            Extract(full);if(!Installed(full))return 3;
+            Extract(full);if(!Installed(full)||!PayloadIdentity(ReadLimitedFile(Script(full),1024*1024),BridgeVersion,BridgeCode))return 3;
             var env=new Dictionary<string,string>{{"LOCALAPPDATA",Path.Combine(full,"isolated-local")},{"APPDATA",Path.Combine(full,"isolated-roaming")}};
-            var test=Py(full,"-c "+Quote("import sys, pathlib; sys.path.insert(0,str(pathlib.Path.cwd())); import bridge, phone_stream, update_channel; k=bridge.key(); assert len(k)>=32; assert 'isolated-local' in str(bridge.STATE); assert bridge.key()==k; assert bridge.STATE.joinpath('pairing.json').exists(); import http.server, threading, urllib.request, urllib.error; s=http.server.ThreadingHTTPServer(('127.0.0.1',0),bridge.Handler); threading.Thread(target=s.serve_forever,daemon=True).start(); url='http://127.0.0.1:'+str(s.server_port)+'/v1/update'; r=urllib.request.Request(url,headers={'Authorization':'Bearer '+k}); assert urllib.request.urlopen(r,timeout=3).status==200; s.shutdown(); s.server_close()"),25,null,env);
+            var test=Py(full,"-c "+Quote("import sys, pathlib, json; sys.path.insert(0,str(pathlib.Path.cwd())); import bridge, phone_stream, update_channel; assert bridge.BRIDGE_VERSION == pathlib.Path('installed.txt').read_text().strip(); assert bridge.BRIDGE_VERSION_CODE == int(pathlib.Path('version-code.txt').read_text()); k=bridge.key(); assert len(k)>=32; assert 'isolated-local' in str(bridge.STATE); assert bridge.key()==k; assert bridge.STATE.joinpath('pairing.json').exists(); import http.server, threading, urllib.request, urllib.error; s=http.server.ThreadingHTTPServer(('127.0.0.1',0),bridge.Handler); threading.Thread(target=s.serve_forever,daemon=True).start(); url='http://127.0.0.1:'+str(s.server_port)+'/v1/update'; r=urllib.request.Request(url,headers={'Authorization':'Bearer '+k}); assert urllib.request.urlopen(r,timeout=3).status==200; health=urllib.request.Request(url.replace('/v1/update','/v1/bridge/health'),headers={'Authorization':'Bearer '+k}); h=json.load(urllib.request.urlopen(health,timeout=3)); assert h['ok'] is True and h['version']==pathlib.Path('installed.txt').read_text().strip(); s.shutdown(); s.server_close()"),25,null,env);
             if(test.Code!=0)return 4;
             if(RouteState(Parse("{}"),"test.tail.ts.net")!=0)return 5;
             string good="{\"TCP\":{\"443\":{\"HTTPS\":true}},\"Web\":{\"test.tail.ts.net:443\":{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:8770\"}}}}}";
