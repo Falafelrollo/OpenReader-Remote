@@ -1,0 +1,39 @@
+name: Publish signed Android v2.76
+on:
+  push:
+    branches: [release/v2.76]
+permissions:
+  contents: read
+jobs:
+  publish:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: cd679e3b5dbba5d8353636f5e820919144caaa55
+          persist-credentials: false
+      - name: Publish and verify locally signed Android assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $data=gh api "repos/$($env:GITHUB_REPOSITORY)/git/blobs/3d313777bc2fbcb0da161e17709502ecdb804631" --jq .content
+          if($LASTEXITCODE -ne 0){throw 'Signed APK Git blob download failed'}
+          [IO.File]::WriteAllBytes((Join-Path (Get-Location) 'OpenReader-Remote.apk'),[Convert]::FromBase64String(($data -join "")))
+          $hash='47a4c2cf7df963027f91d630ad2c14c591f82b90adf299492071ca752d45089f'
+          if((Get-FileHash OpenReader-Remote.apk -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash -or (Get-Item OpenReader-Remote.apk).Length -ne 271560){throw 'APK mismatch'}
+          $m=@{package='de.rollo.openreaderremote';versionCode=80;versionName='2.76';sha256=$hash;size=271560;commit='cd679e3b5dbba5d8353636f5e820919144caaa55'} | ConvertTo-Json -Compress
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'update.json'),$m,[Text.UTF8Encoding]::new($false))
+          gh release create v2.76 OpenReader-Remote.apk update.json LICENSE NOTICE --repo $env:GITHUB_REPOSITORY --target 'cd679e3b5dbba5d8353636f5e820919144caaa55' --title 'OpenReader Remote v2.76' --notes 'Swipe left from Player to Options or right from Options to Player; Read-along, Remote, vertical scrolling, sliders and system back gestures are unchanged. Restore Library focus on the current book, including its assigned folder, and preserve explicit browsing. The app does not force the original book into view while the user is scrolling. All 44 Android JVM test programs and eight hosted CI jobs passed. Physical gesture and Library layout confirmation pending. No PC bridge update required.' --latest
+          if($LASTEXITCODE -ne 0){throw 'Android release creation failed'}
+          $verify=Join-Path $env:RUNNER_TEMP 'reader-v276-verify'
+          New-Item -ItemType Directory -Path $verify -Force | Out-Null
+          gh release download v2.76 --repo $env:GITHUB_REPOSITORY --pattern OpenReader-Remote.apk --pattern update.json --dir $verify
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash (Join-Path $verify 'OpenReader-Remote.apk') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash){throw 'Published APK mismatch'}
+          $published=Get-Content (Join-Path $verify 'update.json') -Raw|ConvertFrom-Json
+          if($published.sha256 -ne $hash -or $published.versionCode -ne 80 -or $published.commit -ne 'cd679e3b5dbba5d8353636f5e820919144caaa55') {throw 'Published update manifest mismatch'}
