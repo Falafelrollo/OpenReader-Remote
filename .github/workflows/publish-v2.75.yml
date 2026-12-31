@@ -1,0 +1,71 @@
+name: Publish signed Android v2.75 and Windows manager 2.9
+on:
+  push:
+    branches: [release/v2.75]
+permissions:
+  contents: read
+jobs:
+  windows:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6c29f60624024ec28431f58a92f0f586bb1445a2
+          persist-credentials: false
+      - name: Build and verify Windows setup from tested source
+        shell: pwsh
+        run: |
+          python -B build_windows_setup.py --self-test
+          if($LASTEXITCODE -ne 0){throw 'Windows manager build or self-test failed'}
+      - name: Publish new Windows-only release without changing Android latest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $exe='android/build/windows-setup/OpenReader-Remote-Setup.exe'
+          $digest=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'OpenReader-Remote-Setup.exe.sha256'),"$digest  OpenReader-Remote-Setup.exe"+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+          gh release create windows-manager-v2.9 $exe OpenReader-Remote-Setup.exe.sha256 LICENSE NOTICE --repo $env:GITHUB_REPOSITORY --target '6c29f60624024ec28431f58a92f0f586bb1445a2' --title 'Windows setup / manager 2.9' --notes 'Corrects the bundled bridge version identity (2.72/code 76). Fresh install, migration from v2.18 and repair of the exact previously mismatched v2.72 installer all passed on fresh Windows CI runners. Existing healthy bridges do not need an update. Close the old manager before opening this installer; click Install / check and Start bridge. No Android APK or bridge-channel change.' --latest=false
+          if($LASTEXITCODE -ne 0){throw 'Windows release creation failed'}
+          $verify=Join-Path $env:RUNNER_TEMP 'reader-win29-verify'
+          New-Item -ItemType Directory -Path $verify -Force | Out-Null
+          gh release download windows-manager-v2.9 --repo $env:GITHUB_REPOSITORY --pattern 'OpenReader-Remote-Setup.exe*' --dir $verify
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash (Join-Path $verify 'OpenReader-Remote-Setup.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest){throw 'Published Windows EXE mismatch'}
+          if((Get-Content (Join-Path $verify 'OpenReader-Remote-Setup.exe.sha256') -Raw).Trim() -ne "$digest  OpenReader-Remote-Setup.exe"){throw 'Published Windows checksum mismatch'}
+  android:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: eeda364538b22a76cf5ce5cd017fcce15f46c8ff
+          persist-credentials: false
+      - name: Publish and verify locally signed Android assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $data=gh api "repos/$($env:GITHUB_REPOSITORY)/git/blobs/b6107a7adc2f3b801f439fc5d78b5244f3d3fc77" --jq .content
+          if($LASTEXITCODE -ne 0){throw 'Signed APK Git blob download failed'}
+          [IO.File]::WriteAllBytes((Join-Path (Get-Location) 'OpenReader-Remote.apk'),[Convert]::FromBase64String(($data -join "")))
+          $hash='6c5d7e574c3e8916b2764d904959683430f914072388b55d400468a8c9236b08'
+          if((Get-FileHash OpenReader-Remote.apk -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash -or (Get-Item OpenReader-Remote.apk).Length -ne 267464){throw 'APK mismatch'}
+          $m=@{package='de.rollo.openreaderremote';versionCode=79;versionName='2.75';sha256=$hash;size=267464;commit='eeda364538b22a76cf5ce5cd017fcce15f46c8ff'} | ConvertTo-Json -Compress
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'update.json'),$m,[Text.UTF8Encoding]::new($false))
+          gh release create v2.75 OpenReader-Remote.apk update.json LICENSE NOTICE --repo $env:GITHUB_REPOSITORY --target 'eeda364538b22a76cf5ce5cd017fcce15f46c8ff' --title 'OpenReader Remote v2.75' --notes 'Faster playback and switching between books already saved on your phone. The app verifies the intended starting sentence without scanning the whole audio render or asking the PC to prepare it first. Background library verification stops when you close the Library. Missing audio falls back to the PC in online mode; explicit offline mode remains local. 51 Python regressions, 43 Android JVM test programs, complete Android compilation/signature verification and all eight CI jobs passed. No PC bridge update required. Real phone performance and installer Open behavior still require device verification.' --latest
+          if($LASTEXITCODE -ne 0){throw 'Android release creation failed'}
+          $verify=Join-Path $env:RUNNER_TEMP 'reader-v275-verify'
+          New-Item -ItemType Directory -Path $verify -Force | Out-Null
+          gh release download v2.75 --repo $env:GITHUB_REPOSITORY --pattern OpenReader-Remote.apk --pattern update.json --dir $verify
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash (Join-Path $verify 'OpenReader-Remote.apk') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash){throw 'Published APK mismatch'}
+          $published=Get-Content (Join-Path $verify 'update.json') -Raw|ConvertFrom-Json
+          if($published.sha256 -ne $hash -or $published.versionCode -ne 79 -or $published.commit -ne 'eeda364538b22a76cf5ce5cd017fcce15f46c8ff') {throw 'Published update manifest mismatch'}
