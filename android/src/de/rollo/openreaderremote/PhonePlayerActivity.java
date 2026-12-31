@@ -25,6 +25,65 @@ public class PhonePlayerActivity extends Activity {
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
     private PreviewSentenceView previewText;private PlayerIconButton playerMore;
     private boolean playerWide;private Boolean brightnessSleepState;
+    private TabSwipeGesture tabSwipe;
+    private final int[] swipeLocation=new int[2];
+    private boolean hit(View view,float x,float y){
+        if(view.getVisibility()!=View.VISIBLE||!view.isShown())return false;
+        view.getLocationOnScreen(swipeLocation);
+        return x>=swipeLocation[0]&&x<swipeLocation[0]+view.getWidth()
+            &&y>=swipeLocation[1]&&y<swipeLocation[1]+view.getHeight();
+    }
+    private boolean swipeControlAt(View view,float x,float y){
+        if(!hit(view,x,y))return false;
+        // Never steal drags from sliders, switches, editable text or horizontal scrollers.
+        if(view instanceof AbsSeekBar||view instanceof CompoundButton||view instanceof EditText
+            ||view instanceof HorizontalScrollView||view.canScrollHorizontally(-1)||view.canScrollHorizontally(1))return true;
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=group.getChildCount()-1;i>=0;i--)
+                if(swipeControlAt(group.getChildAt(i),x,y))return true;
+        }
+        return false;
+    }
+    private boolean swipePageAvailable(){
+        return content!=null&&reader==null&&resumed&&hasWindowFocus()&&(currentTab==0||currentTab==2);
+    }
+    private void cancelSwipeChild(MotionEvent event){
+        MotionEvent cancel=MotionEvent.obtain(event);
+        try{cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);}finally{cancel.recycle();}
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(tabSwipe==null)tabSwipe=new TabSwipeGesture(dp(68),ViewConfiguration.get(this).getScaledTouchSlop());
+        int action=event.getActionMasked();float x=event.getRawX(),y=event.getRawY();long now=event.getEventTime();
+        if(action==MotionEvent.ACTION_DOWN){
+            boolean allowed=swipePageAvailable()&&hit(content,x,y);
+            if(allowed){
+                content.getLocationOnScreen(swipeLocation);
+                float left=swipeLocation[0],right=left+content.getWidth();
+                // Respect the system back gesture on both sides.
+                allowed=x>=left+dp(24)&&x<=right-dp(24)&&!swipeControlAt(content,x,y);
+            }
+            tabSwipe.down(currentTab,x,y,now,allowed);
+        }else if(action==MotionEvent.ACTION_POINTER_DOWN||action==MotionEvent.ACTION_POINTER_UP){
+            tabSwipe.invalidate();if(tabSwipe.captured())return true;
+        }else if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){
+            if(!swipePageAvailable())tabSwipe.invalidate();
+            boolean was=tabSwipe.captured();
+            if(tabSwipe.move(x,y,now)){
+                if(!was)cancelSwipeChild(event);
+                if(action==MotionEvent.ACTION_UP){
+                    int target=tabSwipe.finish(currentTab,x,y,now,swipePageAvailable());
+                    if(target!=TabSwipeGesture.NONE)showTab(target);
+                }
+                return true;
+            }
+            if(action==MotionEvent.ACTION_UP)tabSwipe.reset();
+        }else if(action==MotionEvent.ACTION_CANCEL){
+            boolean was=tabSwipe.captured();tabSwipe.reset();if(was)return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
     private final WordTiming.Marker previewMarker=new WordTiming.Marker();
     private WordTiming.Span paintedPreviewWord;private String previewDocument="";private int previewOrdinal=-1;
     private final Runnable previewWordTick=new Runnable(){public void run(){
@@ -903,20 +962,21 @@ public class PhonePlayerActivity extends Activity {
     private void skip(int n){if(same())send(n<0?PhonePlaybackService.PREVIOUS:PhonePlaybackService.NEXT);else selectPosition(ordinal+n);}
     private static String boostText(int db){return db==0?"Volume boost: off":"Volume boost: +"+db+" dB";}
     private void rate(float d){speed=Math.max(0.5f,Math.min(3f,Math.round((speed+d)*10f)/10f));playerPreferences().edit().putFloat("speed",speed).apply();if(same())startService(new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.SPEED).putExtra("speed",speed));else render();}
-    private void selectBooks(){
+    private void selectBooks(){selectBooks(true);}
+    private void selectBooks(boolean followCurrent){
         final PhoneApi source=api;if(source==null)return;
         task(source.offline?"Loading saved library...":"Loading library...",()->{JSONObject result=source.phoneLibrary(null);source.cache.warmLibraryStatus(source.cacheHost,result.optJSONArray("data"));return result;},j->{
-            showLibraryResult(source,j);
+            showLibraryResult(source,j,false,followCurrent);
         });
     }
-    private void showLibraryResult(PhoneApi source,JSONObject j)throws Exception{showLibraryResult(source,j,false);}
-    private void showLibraryResult(PhoneApi source,JSONObject j,boolean serverSearch)throws Exception{
+    private void showLibraryResult(PhoneApi source,JSONObject j,boolean serverSearch)throws Exception{showLibraryResult(source,j,serverSearch,!serverSearch);}
+    private void showLibraryResult(PhoneApi source,JSONObject j,boolean serverSearch,boolean followCurrent)throws Exception{
         if(source!=api)return;
         JSONArray rows=j.optJSONArray("data");if(rows==null)throw new Exception("Invalid library response");
         String[] ids=new String[rows.length()],labels=new String[rows.length()];
         for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);ids[i]=row.optString("id");labels[i]=row.optString("name","Untitled");}
         if(libraryPanel!=null)libraryPanel.close();
-        libraryPanel=new LibraryPanel(source,ids,labels,PlayerScreenModel.currentBook(ids,doc),j.optBoolean("more"),serverSearch,j.optBoolean("localFallback"));
+        libraryPanel=new LibraryPanel(source,ids,labels,PlayerScreenModel.currentBook(ids,doc),j.optBoolean("more"),serverSearch,j.optBoolean("localFallback"),followCurrent);
         libraryPanel.show();
     }
     /** Book text selects playback; the trailing icon independently downloads
@@ -930,12 +990,18 @@ public class PhonePlayerActivity extends Activity {
         final java.util.HashMap<String,Long> folderRowIds=new java.util.HashMap<>();long nextFolderRowId=-1;
         private ArrayList<DownloadQueue.Item> queued=new ArrayList<>();AlertDialog dialog;BaseAdapter adapter;ListView list;EditText search;TextView libraryInfo,folderTitle;Button folderBack;
         volatile boolean closed;boolean loading,initial=true;String lastJob="";PhoneDownloadService.Snapshot previous;
+        int focusEpoch,scrollState=AbsListView.OnScrollListener.SCROLL_STATE_IDLE;
         final Runnable refresh=()->refreshStorage();
-        LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected,boolean more,boolean serverSearch,boolean fallback){
+        LibraryPanel(PhoneApi a,String[] ids,String[] labels,int selected,boolean more,boolean serverSearch,boolean fallback,boolean followCurrent){
             savedOnly=a.offline||fallback;
             this.source=a;this.ids=ids;this.labels=labels;this.selected=selected;this.more=more;this.serverSearch=serverSearch;
             location=a.cache.selectedLocation();queue=new DownloadQueueStore(PhonePlayerActivity.this,a.cacheHost,location);queued=queue.items();
-            folderStore=new LibraryFolderStore(PhonePlayerActivity.this,a.cacheHost);folders=folderStore.read();folderId=folders.last();rebuild("");
+            folderStore=new LibraryFolderStore(PhonePlayerActivity.this,a.cacheHost);folders=folderStore.read();
+            folderId=folders.openingFolder(ids,selected,followCurrent&&!serverSearch);
+            // Keep the displayed folder and in-memory model aligned for later
+            // management actions. Opening Library alone changes no preferences.
+            if(!serverSearch)folders.open(folderId);
+            rebuild("");
             stored=new LibraryDownloadStatus[ids.length];known=new boolean[ids.length];
             for(int i=0;i<ids.length;i++){LibraryDownloadStatus cached=a.cache.cachedLibraryStatus(a.cacheHost,ids[i],location);known[i]=cached!=null;stored[i]=cached==null?LibraryDownloadStatus.EMPTY:cached;}
         }
@@ -988,7 +1054,7 @@ public class PhonePlayerActivity extends Activity {
             LinearLayout panel=new LinearLayout(PhonePlayerActivity.this);panel.setOrientation(1);panel.setPadding(dp(16),dp(4),dp(16),0);panel.setFocusableInTouchMode(true);
             LinearLayout folderBar=new LinearLayout(PhonePlayerActivity.this);folderBar.setGravity(Gravity.CENTER_VERTICAL);folderBar.setOrientation(0);
             folderBack=button("\u2039",false);folderBack.setTextSize(24);folderBack.setMinWidth(0);folderBack.setMinimumWidth(0);folderBack.setPadding(0,0,0,0);folderBack.setContentDescription("Return to main library");
-            folderBack.setOnClickListener(v->{if(serverSearch)selectBooks();else enterFolder(LibraryFolders.ROOT);});folderBar.addView(folderBack,new LinearLayout.LayoutParams(dp(48),dp(44)));
+            folderBack.setOnClickListener(v->{if(serverSearch)selectBooks(false);else enterFolder(LibraryFolders.ROOT);});folderBar.addView(folderBack,new LinearLayout.LayoutParams(dp(48),dp(44)));
             folderTitle=text("",15,FG,true);folderTitle.setPadding(dp(4),0,dp(8),0);folderTitle.setMaxLines(2);folderTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);folderBar.addView(folderTitle,new LinearLayout.LayoutParams(0,-2,1));
             Button manage=button("Manage",false);manage.setTextSize(13);manage.setContentDescription("Manage library folders");manage.setOnClickListener(v->manageFolders());
             folderBar.addView(manage,new LinearLayout.LayoutParams(-2,dp(44)));add(panel,folderBar,-2,8);
@@ -1012,6 +1078,10 @@ public class PhonePlayerActivity extends Activity {
             if(nextPart>=0){Button suggestion=button("Next part: "+labels[nextPart],true);suggestion.setSingleLine(true);suggestion.setEllipsize(android.text.TextUtils.TruncateAt.END);add(panel,suggestion,48,6);suggestion.setOnClickListener(v->select(nextPart));}
             list=new ListView(PhonePlayerActivity.this);list.setAdapter(adapter);
             PopupLists.configure(list);
+            list.setOnScrollListener(new AbsListView.OnScrollListener(){
+                public void onScroll(AbsListView v,int first,int visible,int total){}
+                public void onScrollStateChanged(AbsListView v,int state){scrollState=state;if(state!=SCROLL_STATE_IDLE)++focusEpoch;}
+            });
             int height=Math.max(100,Math.min(420,getResources().getConfiguration().screenHeightDp-272-(more&&!savedOnly||savedOnly&&!source.offline?46:0)-(nextPart>=0?54:0)));add(panel,list,height,0);
             list.setOnItemClickListener((parent,view,i,id)->{if(i>=0&&i<rowCount()){if(i<visibleFolders.size())enterFolder(visibleFolders.get(i).id);else select(visibleBooks.get(i-visibleFolders.size()));}});
             list.setOnItemLongClickListener((parent,view,i,id)->{if(i>=0&&i<rowCount()){if(i<visibleFolders.size())folderActions(visibleFolders.get(i).id);else bookActions(visibleBooks.get(i-visibleFolders.size()));}return true;});
@@ -1021,8 +1091,7 @@ public class PhonePlayerActivity extends Activity {
             dialog.setOnDismissListener(d->close());
             dialog.setOnShowListener(v->{dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w->showQueue());updateQueueButton();
                 if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-                panel.requestFocus();int at=visibleBooks.indexOf(selected);if(at>=0){final int row=visibleFolders.size()+at;list.post(()->{if(!closed)list.setSelectionFromTop(row,dp(8));});}
-                refreshStorage();
+                panel.requestFocus();postCurrentFocus(true);
             });
             dialog.show();
         }
@@ -1047,7 +1116,31 @@ public class PhonePlayerActivity extends Activity {
             libraryInfo.setText(summary+(more?" (more on PC)":"")+hint);
         }
         void filter(String query){
-            rebuild(query);updateLibraryInfo();updateFolderBar();if(adapter!=null)adapter.notifyDataSetChanged();if(rowCount()>0&&list!=null)list.setSelection(0);
+            ++focusEpoch;rebuild(query);updateLibraryInfo();updateFolderBar();if(adapter!=null)adapter.notifyDataSetChanged();if(rowCount()>0&&list!=null)list.setSelection(0);
+        }
+        void postCurrentFocus(boolean initialOpen){
+            if(list==null||closed)return;
+            final int epoch=++focusEpoch,row=folders.focusRow(ids,selected,visibleBooks,visibleFolders);
+            list.post(()->{
+                if(closed)return;
+                if(epoch!=focusEpoch||row<0){
+                    if(initialOpen)refreshStorage();return;
+                }
+                list.setSelectionFromTop(row,dp(8));
+                if(!initialOpen)return;
+                // Wait for this requested position to be laid out. Otherwise a
+                // fast cache-summary update can capture row zero and undo it.
+                ViewTreeObserver observer=list.getViewTreeObserver();
+                if(!observer.isAlive()){refreshStorage();return;}
+                observer.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+                    public boolean onPreDraw(){
+                        ViewTreeObserver live=list.getViewTreeObserver();
+                        if(live.isAlive())live.removeOnPreDrawListener(this);
+                        if(!closed)list.post(()->{if(!closed)refreshStorage();});
+                        return true;
+                    }
+                });
+            });
         }
         boolean saveFolders(LibraryFolders updated){
             if(closed||source!=api)return false;
@@ -1057,10 +1150,9 @@ public class PhonePlayerActivity extends Activity {
         void enterFolder(String id){
             if(closed||source!=api)return;
             LibraryFolders next=folders.copy();if(!next.open(id)||!saveFolders(next))return;
-            if(serverSearch){selectBooks();return;}
+            if(serverSearch){selectBooks(false);return;}
             if(search!=null)search.setText("");else filter("");
-            int at=visibleBooks.indexOf(selected);
-            if(at>=0&&list!=null){final int row=visibleFolders.size()+at;list.post(()->{if(!closed)list.setSelectionFromTop(row,dp(8));});}
+            postCurrentFocus(false);
         }
         View folderRow(LibraryFolders.Folder folder){
             int available=folderCounts.getOrDefault(folder.id,0),assigned=folders.assigned(folder.id);
@@ -1357,7 +1449,11 @@ public class PhonePlayerActivity extends Activity {
                 int i=e.getKey();LibraryDownloadStatus value=e.getValue();boolean verified=value!=null;
                 if(known[i]!=verified||verified&&!stored[i].same(value)){known[i]=verified;stored[i]=verified?value:LibraryDownloadStatus.EMPTY;changed=true;}
             }
-            if(changed&&list!=null){int first=list.getFirstVisiblePosition(),top=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();adapter.notifyDataSetChanged();list.setSelectionFromTop(first,top);}
+            if(changed&&list!=null){
+                int first=list.getFirstVisiblePosition();View child=list.getChildAt(0);int top=child==null?0:child.getTop();
+                adapter.notifyDataSetChanged();
+                if(scrollState==AbsListView.OnScrollListener.SCROLL_STATE_IDLE&&child!=null&&first>=0&&first<rowCount())list.setSelectionFromTop(first,top);
+            }
             if(finished){loading=false;h.postDelayed(refresh,1800);}
         }
         void close(){if(closed)return;closed=true;h.removeCallbacks(refresh);if(libraryPanel==this)libraryPanel=null;if(dialog!=null&&dialog.isShowing())dialog.dismiss();}

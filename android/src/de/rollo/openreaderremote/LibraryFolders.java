@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 
 /** Phone-only virtual organization. Document IDs never become filesystem paths. */
@@ -56,6 +57,20 @@ final class LibraryFolders {
     }
     String last(){return exists(last)?last:ROOT;}
     boolean open(String id){if(!exists(id))return false;last=id;return true;}
+    /** A normal Library open follows the currently available book, not stale browsing history.
+        Partial/offline omissions and explicit navigation retain the remembered folder. */
+    String openingFolder(String[] ids,int selected,boolean followCurrent){
+        return followCurrent&&ids!=null&&selected>=0&&selected<ids.length&&validDoc(ids[selected])?folder(ids[selected]):last();
+    }
+    int focusRow(String[] ids,int selected,List<Integer> books,List<Folder> folderRows){
+        if(ids==null||selected<0||selected>=ids.length)return -1;
+        int at=books.indexOf(selected);
+        if(at>=0)return folderRows.size()+at;
+        // An explicitly opened root can show the current book's containing folder.
+        String assigned=folder(ids[selected]);
+        for(int i=0;i<folderRows.size();i++)if(assigned.equals(folderRows.get(i).id))return i;
+        return -1;
+    }
     ArrayList<Folder> list(){
         ArrayList<Folder> out=new ArrayList<>();for(Map.Entry<String,String> e:folders.entrySet())out.add(new Folder(e.getKey(),e.getValue()));
         out.sort((a,b)->natural(a.name,b.name));return out;

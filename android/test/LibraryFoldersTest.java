@@ -29,6 +29,26 @@ public class LibraryFoldersTest {
         yes(f.visible(ids,titles,second,"",false).equals(Arrays.asList(3)));
         yes(f.visible(ids,titles,first,"",true).equals(Arrays.asList(0,1,2,3,4,5)));
         yes(f.visible(new String[]{doc(1)},new String[]{"Archive Part 001"},first,"",false).equals(Arrays.asList(0)));
+        // A normal reopening follows the current book, including a different
+        // folder, root, or saved-only/partial response. Search and explicit
+        // navigation retain browse history; opening does not mutate it.
+        yes(f.last().equals(first));
+        yes(f.openingFolder(ids,3,true).equals(second));
+        yes(f.openingFolder(ids,1,true).equals(LibraryFolders.ROOT));
+        yes(f.openingFolder(ids,-1,true).equals(first));
+        yes(f.openingFolder(ids,ids.length,true).equals(first));
+        yes(f.openingFolder(new String[]{"invalid"},0,true).equals(first));
+        yes(f.openingFolder(ids,3,false).equals(first));
+        yes(f.last().equals(first));
+        String[] partial={doc(3)};
+        yes(f.openingFolder(partial,PlayerScreenModel.currentBook(partial,doc(1)),true).equals(first));
+        yes(f.openingFolder(partial,0,true).equals(second));
+        yes(f.focusRow(ids,0,f.visible(ids,titles,first,"",false),Collections.emptyList())==2); // natural sorted index
+        yes(f.focusRow(ids,1,f.visible(ids,titles,"","",false),f.list())==2); // folders precede unfiled books
+        yes(f.focusRow(ids,3,f.visible(ids,titles,"","",false),f.list())==1); // explicit root focuses containing folder
+        yes(f.focusRow(ids,3,f.visible(ids,titles,first,"",false),Collections.emptyList())==-1); // other folder remains where opened
+        yes(f.focusRow(ids,3,f.visible(ids,titles,first,"",true),Collections.emptyList())==3); // global server search
+        yes(f.focusRow(ids,-1,f.visible(ids,titles,"","",false),f.list())==-1);
         yes(f.assigned(first)==3); // no pruning when offline or partial
         LibraryFolders copy=f.copy();yes(copy.remove(first));yes(copy.last().equals("")&&copy.folder(doc(1)).equals(""));
         yes(f.folder(doc(1)).equals(first)&&f.last().equals(first));yes(f.assigned(second)==1);
