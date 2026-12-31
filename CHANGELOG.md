@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.75 (development preview)
+- Open already saved audio directly at the intended sentence, even in online mode, without waiting for the PC to prepare the book. Verify the starting audio record instead of enumerating the entire book, stop background library verification when closing the Library, and use smaller local preview/skip-text windows. Missing or damaged starting audio uses normal PC preparation; explicit offline mode stays local. No bridge update required.
+
 ## 2.74 (development preview)
 - Launch updates in the Android system installer's own task, rather than the reader task. Manual installation of the same v2.73 APK successfully opened the reader, isolating the issue to the in-app installer flow. The playback checkpoint, verified APK and explicit package install confirmation are unchanged. This behavior applies to updates initiated from v2.74 onward. Physical test of the next in-app update pending. No bridge update required.
 
@@ -17,19 +20,19 @@
 - Optional sleep-mode slowdown: Zzz reduces the selected normal playback speed by 0.2x (minimum 0.5x), shows the effective rate, and restores normal speed on exit. Long-press Zzz to disable the slowdown; it is enabled by default. Normal speed is preserved and the sleep countdown/brightness behavior is unchanged. No bridge update required.
 
 ## 2.69 (development preview)
-- Zzz sleep mode uses the reader’s minimum usable window brightness while enabled (1% request, device-adjusted), then restores the selected normal brightness or system default when disabled. Saved appearance and global system brightness are unchanged. No new permission or bridge update required.
+- Zzz sleep mode uses the readerâ€™s minimum usable window brightness while enabled (1% request, device-adjusted), then restores the selected normal brightness or system default when disabled. Saved appearance and global system brightness are unchanged. No new permission or bridge update required.
 
 ## 2.68 (development preview)
 - Persist verified Library audio coverage per paired PC, storage volume, book and render across app restarts and APK updates. Unchanged render directories reuse a compact private index rather than reopening and hashing every sentence; changed or unknown books are checked progressively. Actual audio playback and explicit Verify / repair still validate the records. The first update with this index requires a one-time scan. No bridge update required.
 
 ## 2.67 (development preview)
-- Sleep timer duration picker now steps through 5, 10, 15, … 120 minutes. Existing unusual saved durations are rounded to the closest five-minute value. No playback behavior or bridge change.
+- Sleep timer duration picker now steps through 5, 10, 15, â€¦ 120 minutes. Existing unusual saved durations are rounded to the closest five-minute value. No playback behavior or bridge change.
 
 ## 2.66 (development preview)
-- Replace Sleep on screen lock with a small Zzz button in Player and Read along. Tap to toggle sleep mode; hold to choose 1–120 minutes. Audio continues while the screen is off until the countdown expires. Unlocking resets the countdown and resumes only timer-paused playback. Manual pause suspends auto-resume, and Keep screen on is temporarily bypassed while Zzz is enabled. No new permission or bridge update required.
+- Replace Sleep on screen lock with a small Zzz button in Player and Read along. Tap to toggle sleep mode; hold to choose 1â€“120 minutes. Audio continues while the screen is off until the countdown expires. Unlocking resets the countdown and resumes only timer-paused playback. Manual pause suspends auto-resume, and Keep screen on is temporarily bypassed while Zzz is enabled. No new permission or bridge update required.
 
 ## 2.65 (development preview)
-- Two optional screen modes in Options: Keep screen on while the player, reader or floating reader is visible; or Sleep on screen lock using Android’s normal screen timeout. Lock-paused narration resumes only after unlock, not on screen-on while the keyguard is still showing. Manual pauses, stops, seeks, changes of book or lost audio focus cancel auto-resume. No bridge update or new permission required.
+- Two optional screen modes in Options: Keep screen on while the player, reader or floating reader is visible; or Sleep on screen lock using Androidâ€™s normal screen timeout. Lock-paused narration resumes only after unlock, not on screen-on while the keyguard is still showing. Manual pauses, stops, seeks, changes of book or lost audio focus cancel auto-resume. No bridge update or new permission required.
 
 ## 2.64 (development preview)
 - Optional floating Read along: live sentence and spoken-word highlighting over other apps, adjustable translucent background, drag to move, hold to return to the full reader, pause/resume and close controls. Uses existing phone playback and saved text, hides on the lock screen, and does not inspect other apps. No bridge update required.
@@ -151,7 +154,7 @@
 - Choose Natural scrolling or Current sentence at top in Options > Appearance, or long-press the Following audio/Browse text button in Read along. Top mode pins the current audible sentence to the top, leaves upcoming text below, and allows manual browsing normally. The preference is saved; rotation and returning to the app use the selected mode.
 
 ## 2.30 (development preview)
-- Options > Appearance now includes an app-only brightness slider (1–100%) with live preview and System default. Brightness applies to the app and Read along without changing Android system brightness or restarting playback.
+- Options > Appearance now includes an app-only brightness slider (1â€“100%) with live preview and System default. Brightness applies to the app and Read along without changing Android system brightness or restarting playback.
 - Keep playing while an app update downloads. After verification, save the actual listening sentence locally, pause playback and open the installer automatically. The checkpoint is scoped to the updated app version, paired PC and book.
 
 ## 2.29 (development preview)
@@ -243,11 +246,11 @@
 ## 2.7
 - Landscape read-along layout, preserving the reader across rotation.
 
-## 2.5–2.6
+## 2.5â€“2.6
 - Independently numbered MP3 segments and audible-segment read-along alignment.
 - Keep the paused native decoder and buffered audio; reconnect in the background.
 
-## 2.0–2.4
+## 2.0â€“2.4
 - Direct phone audio streaming, foreground notification controls, pause/resume checkpointing, app-specific volume boost, read-along, local bookmarks, speed-aware synchronization.
 
 ## 1.x

@@ -16,6 +16,12 @@ public final class SavedReadFilesTest {
             yes(SavedReadFiles.hasAudio(root,2));
             SavedReadFiles.TextMemo memo=new SavedReadFiles.TextMemo();
             yes(memo.text(file,scope,1).equals("Hello world"));
+            StoredCoverage coverage=new StoredCoverage();
+            yes(OfflineResume.canStartExact(1,2,n->coverage.valid(file,scope,n,true)));
+            yes(!OfflineResume.canStartExact(0,2,n->coverage.valid(new File(root,n+".ora"),scope,n,true)));
+            try(RandomAccessFile damage=new RandomAccessFile(file,"rw")){damage.seek(20);damage.write(0);}
+            yes(!OfflineResume.canStartExact(1,2,n->coverage.valid(file,scope,n,true)));
+            StoredAudio.atomic(file,new StoredAudio(scope,1,"Hello world",new byte[12000],null).encode());
             try{memo.text(file,other,1);throw new AssertionError("Wrong render");}catch(IOException expected){}
             memo.forget(file);
             StoredAudio.atomic(file,new StoredAudio(scope,1,"New text",new byte[12000],null).encode());

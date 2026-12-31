@@ -78,11 +78,11 @@ final class PhoneApi {
         return local.put("localFallback",true);
     }
     JSONObject preparePhone(String id)throws Exception{
-        if(!offline&&recentlyUnavailable())try{return cache.prepare(cacheHost,id).put("localFallback",true);}catch(Exception ignored){}
+        if(!offline&&recentlyUnavailable())try{return cache.prepare(cacheHost,id).put("localFallback",true).put("pcUnavailable",true);}catch(Exception ignored){}
         try{return post("/v1/phone/prepare",data("documentId",id));}
         catch(Exception e){
             if(!connectionUnavailable(e))throw e;noteUnavailable();
-            return cache.prepare(cacheHost,id).put("localFallback",true);
+            return cache.prepare(cacheHost,id).put("localFallback",true).put("pcUnavailable",true);
         }
     }
     JSONObject phoneChapters(String id)throws Exception{

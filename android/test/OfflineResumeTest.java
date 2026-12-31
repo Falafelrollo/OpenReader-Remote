@@ -13,6 +13,14 @@ public final class OfflineResumeTest{
         eq(0,OfflineResume.choose(-1,10,100,Arrays.asList(0,3),x->x==0));
         eq(10,OfflineResume.choose(-1,10,100,Collections.emptyList(),x->false));
         eq(10,OfflineResume.choose(9999,10,100,Arrays.asList(10),x->true));
+        // A saved checkpoint or valid first chapter never enumerates the render.
+        eq(91,OfflineResume.chooseLazy(91,10,100,()->{throw new AssertionError("enumerated saved checkpoint");},x->{throw new AssertionError("checked saved gap");}));
+        eq(10,OfflineResume.chooseLazy(-1,10,100,()->{throw new AssertionError("enumerated valid chapter");},x->x==10));
+        eq(50,OfflineResume.chooseLazy(-1,10,100,()->Arrays.asList(50,90),x->x==50));
+        eq(91,OfflineResume.normalStart(91,10,100));
+        eq(10,OfflineResume.normalStart(-1,10,100));
+        eq(0,OfflineResume.normalStart(-1,-1,100));
+        if(!OfflineResume.canStartExact(91,100,x->x==91)||OfflineResume.canStartExact(91,100,x->x==92)||OfflineResume.canStartExact(-1,100,x->{throw new AssertionError("invalid ordinal checked");}))throw new AssertionError("exact saved start");
         System.out.println(n+" offline resume cases passed");
     }
 }

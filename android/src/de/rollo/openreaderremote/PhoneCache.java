@@ -142,7 +142,10 @@ final class PhoneCache {
     void finished(String host,String id,String render,boolean value){if(StoredAudio.validScope(render)&&finished(host,id,render)!=value){SharedPreferences.Editor e=prefs.edit();if(value)e.putBoolean(finishedKey(host,id,render),true);else e.remove(finishedKey(host,id,render));e.commit();}}
     void savePosition(String host,String id,String render,int n){if(StoredAudio.validScope(render)&&n>=0)prefs.edit().putInt(positionKey(host,id,render),n).apply();}
     int position(String host,String id,String render,int count){int n=StoredAudio.validScope(render)?prefs.getInt(positionKey(host,id,render),-1):-1;return n>=0&&n<count?n:-1;}
-    JSONObject prepare(String host,String id)throws Exception{
+    JSONObject prepare(String host,String id)throws Exception{return prepare(host,id,true);}
+    /** Metadata and intended position only. Never scan a render to open a book in Online mode. */
+    JSONObject prepareLocalStart(String host,String id)throws Exception{return prepare(host,id,false);}
+    private JSONObject prepare(String host,String id,boolean allowSavedFallback)throws Exception{
         final JSONObject j;final File folder;
         synchronized(this){j=info(host,id);folder=scope(host,id,j.getString("renderScope"));}
         final String render=j.getString("renderScope");int count=j.getInt("count"),saved=position(host,id,render,count);
@@ -152,11 +155,21 @@ final class PhoneCache {
             if(rows!=null)for(int k=0;k<rows.length();k++){JSONObject x=rows.optJSONObject(k);if(x!=null)entries.add(new ChapterStart.Entry(x.optString("title",""),x.optInt("startOrdinal",-1)));}
         }catch(Exception ignored){}
         int chapter=ChapterStart.choose(0,-1,count,entries);
-        int start=OfflineResume.choose(saved,chapter,count,ChapterStart.valid(saved,count)?null:StoredCoverage.ordinals(folder,count),
-            n->coverage.valid(new File(folder,n+".ora"),render,n,false));
+        int start=allowSavedFallback?OfflineResume.chooseLazy(saved,chapter,count,()->StoredCoverage.ordinals(folder,count),
+            n->coverage.valid(new File(folder,n+".ora"),render,n,false)):OfflineResume.normalStart(saved,chapter,count);
         // Distinguish a default for a fresh book from an actual saved checkpoint.
         j.put("phoneResume",saved<0?JSONObject.NULL:saved).put("offlineStart",start).put("finished",finished(host,id,render));
+        // Hint only for avoiding an automatic redundant whole-book download.
+        // Never authorizes playback or an explicit repair.
+        j.put("wholeSavedHint",new File(folder,"complete-0-"+count).isFile());
         return j;
+    }
+    boolean exactSavedSentence(String host,String id,String render,int count,int ordinal){
+        final File record;final String location;
+        try{
+            synchronized(this){location=selectedLocation();record=audio(host,id,render,ordinal);}
+            return OfflineResume.canStartExact(ordinal,count,n->coverage.valid(record,render,n,true))&&location.equals(selectedLocation());
+        }catch(Exception e){return false;}
     }
     synchronized StoredAudio read(String host,String id,String render,int n){
         if(!StoredAudio.validScope(render)||n<0)return null;
@@ -247,11 +260,14 @@ final class PhoneCache {
             if(StoredAudio.validScope(id))libraryStatus(host,id,false);
         }
     }
-    LibraryDownloadStatus libraryStatus(String host,String id){return libraryStatus(host,id,true);}
+    LibraryDownloadStatus libraryStatus(String host,String id){return libraryStatus(host,id,true,()->false);}
+    LibraryDownloadStatus libraryStatus(String host,String id,java.util.function.BooleanSupplier cancelled){return libraryStatus(host,id,true,cancelled);}
     private LibraryDownloadStatus summary(String host,String id,String render,int count,int saved,String voice){
         return new LibraryDownloadStatus(saved,count,voice,render,position(host,id,render,count),finished(host,id,render));
     }
-    private LibraryDownloadStatus libraryStatus(String host,String id,boolean allowScan){
+    private LibraryDownloadStatus libraryStatus(String host,String id,boolean allowScan){return libraryStatus(host,id,allowScan,()->false);}
+    private LibraryDownloadStatus libraryStatus(String host,String id,boolean allowScan,java.util.function.BooleanSupplier cancelled){
+        if(cancelled.getAsBoolean())return null;
         final String location=selectedLocation(),render,voice;final int total;final File folder;
         final LibraryStatusIndex.Stamp before;final long revision,mutation;
         synchronized(this){
@@ -280,8 +296,10 @@ final class PhoneCache {
         }
         // Only a missing or changed index needs a record scan. Hash validation
         // runs outside the playback/cache write lock, as before.
-        int saved=coverage.count(folder,render,total);
+        int saved=coverage.count(folder,render,total,cancelled);
+        if(saved<0||cancelled.getAsBoolean())return null;
         synchronized(this){
+            if(cancelled.getAsBoolean())return null;
             if(!location.equals(selectedLocation())||activeRoot()==null)return null;
             if(libraryMemo.revision(host,location,id)!=revision)return libraryMemo.get(host,location,id);
             LibraryStatusIndex.Stamp after=LibraryStatusIndex.Stamp.capture(folder);

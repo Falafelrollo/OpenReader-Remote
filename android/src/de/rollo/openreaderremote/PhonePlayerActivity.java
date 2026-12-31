@@ -20,7 +20,7 @@ public class PhonePlayerActivity extends Activity {
     private final LaunchDialogGate launchDialogGate=new LaunchDialogGate();private boolean startupRefreshed,launchResumed,launchFocused;private AppearanceSettings appearance;private boolean appearanceRefresh;private int BG,PANEL,INSET_CONTROL,FG,MUTED,ACCENT,ON_ACCENT,WARNING;
     private final Handler h=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor(),libraryLoader=Executors.newSingleThreadExecutor();private LibraryPanel libraryPanel;
     private final ExecutorService authorizationWorker=Executors.newSingleThreadExecutor();private int authorizationGeneration;private PhoneApi authorizationApi;private long authorizationStarted;
-    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved,offlineSwitchPending,resumeCancelledOffline;private Toast errorToast;private Switch offlineButton,keepScreenOn;private Button playerSleep;private boolean floatingPermissionPending,openFromFloating;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
+    private String lastAutomaticBook="";private PhoneApi api;private ConnectionStore connection;private RemotePanel remote;private LinearLayout shell,settingsRoot;private FrameLayout content;private ScrollView playerView,optionsView;private PlayerIconButton[] tabs;private int currentTab=0;private TextView connectionStatus;private Button connectionButton,skipButton,downloadButton;private SkipRuleStore skipStore;private String doc="",name="",voice="",base="",key="",renderScope="";private boolean bookFinished;private int ordinal=0,count=0,pcOrdinal=-1,phoneResume=-1;private float speed=1f;private boolean busy,resumed,selectedReady,changingVoice;private volatile long taskGeneration;private boolean preparedFromSaved,preparedPcUnavailable,preparedWholeSaved,offlineSwitchPending,resumeCancelledOffline;private Toast errorToast;private Switch offlineButton,keepScreenOn;private Button playerSleep;private boolean floatingPermissionPending,openFromFloating;private final ExecutorService offlineWorker=Executors.newSingleThreadExecutor();
     private LinearLayout playerRoot,playerHeading,playerMetrics,playerTransport,playerSpeedRow,playerTools;
     private LinearLayout listeningCard;private TextView title,subtitle,status,detail,percent,speedLabel,boostLabel,batteryStatus;
     private PreviewSentenceView previewText;private PlayerIconButton playerMore;
@@ -363,7 +363,7 @@ public class PhonePlayerActivity extends Activity {
         }
         ++taskGeneration;busy=false;if(errorToast!=null)errorToast.cancel();
         if(libraryPanel!=null)libraryPanel.close();
-        loadApi();preview.reset(doc,count);preparedFromSaved=false;
+        loadApi();preview.reset(doc,count);preparedFromSaved=false;preparedPcUnavailable=false;preparedWholeSaved=false;
         refreshConnectionStatus();
         // Keep the live or paused service snapshot; don't reprepare or seek the
         // book just because its transport changed. A different selection can be
@@ -609,7 +609,7 @@ public class PhonePlayerActivity extends Activity {
                     if(phoneResume>=count)phoneResume=-1;
                 }
                 ordinal=Math.max(0,Math.min(Math.max(0,count-1),newPosition));
-                if(applied&&voiceResult!=null)voice=voiceLabel(voiceResult);
+                if(applied){preparedFromSaved=false;preparedPcUnavailable=false;preparedWholeSaved=false; if(voiceResult!=null)voice=voiceLabel(voiceResult);}
                 selectedReady=true;render();
                 if(problem!=null){
                     String message=applied?"Voice saved but preparation failed. Press Play to retry.":problem instanceof PhoneApi.HttpError&&"BACKGROUND_TRANSFER_ACTIVE".equals(((PhoneApi.HttpError)problem).code)
@@ -813,9 +813,14 @@ public class PhonePlayerActivity extends Activity {
         previewOrdinal=-1;
         setPreviewText(previewRetryAt>SystemClock.elapsedRealtime()?"Text unavailable. Tap to read along.":"Loading current sentence...");
         if(!resumed||previewLoading||SystemClock.elapsedRealtime()<previewRetryAt||n<0||n>=count||api==null)return;
-        final PhoneApi a=api;final String id=doc;final int total=count;previewLoading=true;
+        final PhoneApi a=api;final String id=doc,scope=renderScope;final int total=count;final boolean saved=preparedFromSaved;previewLoading=true;
         previewLoader.submit(()->{try{
-            JSONObject response=a.textWindow(id,n);if(!id.equals(response.optString("documentId"))||response.optInt("count",-1)!=total)throw new Exception("Text plan changed");
+            JSONObject response=null;
+            if(saved&&!a.offline)try{
+                JSONObject window=a.cache.textWindow(a.cacheHost,id,n,2,20);
+                if(scope.equals(window.optString("renderScope"))){JSONArray local=window.optJSONArray("segments");if(local!=null)for(int k=0;k<local.length();k++)if(local.getJSONObject(k).optInt("ordinal",-1)==n){response=window;break;}}
+            }catch(Exception ignored){}
+            if(response==null)response=a.textWindow(id,n);if(!id.equals(response.optString("documentId"))||response.optInt("count",-1)!=total)throw new Exception("Text plan changed");
             JSONArray data=response.getJSONArray("segments");if(data.length()>100)throw new Exception("Invalid text window");TreeMap<Integer,String> rows=new TreeMap<>();
             for(int i=0;i<data.length();i++){JSONObject item=data.getJSONObject(i);int index=item.getInt("ordinal");if(index>=0&&index<total&&!item.isNull("text"))rows.put(index,item.getString("text"));}
             if(!rows.containsKey(n))throw new Exception("Current sentence unavailable");
@@ -838,15 +843,29 @@ public class PhonePlayerActivity extends Activity {
         if(errorToast!=null)errorToast.cancel();
         errorToast=Toast.makeText(this,m,Toast.LENGTH_LONG);errorToast.show();
     }
-    private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;bookFinished=false;renderScope="";final PhoneApi source=api;task("Preparing book...",()->{
-        JSONObject r=source.preparePhone(id);boolean localOnly=source.offline||r.optBoolean("localFallback");
-        int size=r.getInt("count"),pc=r.optInt("ordinal",0),saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
-        source.rememberBook(id,label,r);
+    private int prepareResume(PhoneApi source,String id,JSONObject r,int size,boolean localOnly)throws Exception{
+        int saved=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);
         int local=localOnly?-1:source.savedPosition(id,r.optString("renderScope",""),size);if(local>=0){saved=local;r.put("phoneResume",saved);}
         int updateResume=UpdateCheckpointStore.position(this,source.base,id,size);if(updateResume>=0){saved=updateResume;r.put("phoneResume",saved);}
         RsvpCursor silent=RsvpProgressStore.load(this,source.base,id,size);if(silent!=null){saved=silent.ordinal;r.put("phoneResume",saved);}
+        return saved;
+    }
+    private void prepare(String id,String label){if(busy)return;doc=id;name=label;selectedReady=false;phoneResume=-1;bookFinished=false;renderScope="";preparedFromSaved=false;preparedPcUnavailable=false;preparedWholeSaved=false;final PhoneApi source=api;task("Preparing book...",()->{
+        // Stored audio can start without preparing a redundant PC render. Only
+        // trust the exact intended sentence, never a later cached substitute.
+        if(!source.offline)try{
+            JSONObject local=source.cache.prepareLocalStart(source.cacheHost,id);
+            int size=local.getInt("count"),saved=prepareResume(source,id,local,size,true);
+            int wanted=OfflineResume.normalStart(saved,local.optInt("offlineStart",0),size);
+            if(source.cache.exactSavedSentence(source.cacheHost,id,local.getString("renderScope"),size,wanted))
+                return local.put("preferredOrdinal",wanted).put("localFallback",true).put("pcUnavailable",false);
+        }catch(Exception ignored){/* Missing/corrupt local start follows normal PC preparation. */}
+        JSONObject r=source.preparePhone(id);boolean localOnly=source.offline||r.optBoolean("localFallback");
+        int size=r.getInt("count"),pc=r.optInt("ordinal",0);
+        source.rememberBook(id,label,r);
+        int saved=prepareResume(source,id,r,size,localOnly);
         ArrayList<ChapterStart.Entry> starts=new ArrayList<>();
-        if(!ChapterStart.valid(saved,size)||!localOnly){
+        if(!ChapterStart.valid(saved,size)&&!localOnly){
             try{
                 JSONArray rows=(localOnly?source.cache.chapters(source.cacheHost,id):source.phoneChapters(id)).optJSONArray("data");
                 if(rows!=null)for(int k=0;k<rows.length();k++){
@@ -856,7 +875,7 @@ public class PhonePlayerActivity extends Activity {
         }
         r.put("preferredOrdinal",localOnly?(ChapterStart.valid(saved,size)?saved:r.optInt("offlineStart",pc)):ChapterStart.choose(pc,saved,size,starts));
         r.put("finished",source.cache.finished(source.cacheHost,id,r.optString("renderScope","")));return r;
-    },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");renderScope=r.optString("renderScope","");bookFinished=r.optBoolean("finished");preparedFromSaved=r.optBoolean("localFallback");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
+    },r->{count=r.getInt("count");pcOrdinal=r.optInt("ordinal",0);phoneResume=r.isNull("phoneResume")?-1:r.optInt("phoneResume",-1);ordinal=r.optInt("preferredOrdinal",pcOrdinal);voice=r.optString("voice","");renderScope=r.optString("renderScope","");bookFinished=r.optBoolean("finished");preparedFromSaved=r.optBoolean("localFallback");preparedPcUnavailable=r.optBoolean("pcUnavailable");preparedWholeSaved=r.optBoolean("wholeSavedHint");selectedReady=true;playerPreferences().edit().putString("last_base",base).putString("last_doc",id).putString("last_title",label).apply();});}
     private void send(String action){startService(new Intent(this,PhonePlaybackService.class).setAction(action));}
     private void finishedActions(){
         new AlertDialog.Builder(this).setTitle("Book finished").setMessage("Choose another book from Library, or replay this one from its first chapter.")
@@ -867,9 +886,9 @@ public class PhonePlayerActivity extends Activity {
                 selectPosition(ChapterStart.choose(0,-1,count,entries));if(same())send(PhonePlaybackService.PLAY);else play();
             })).setNegativeButton("Close",null).show();
     }
-    private void play(){if(api==null||!selectedReady||busy)return;if(bookFinished){finishedActions();return;}if(same()){send(PhonePlaybackService.PLAY);maybeAutoDownload();return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline).putExtra("preferSaved",preparedFromSaved);startForegroundService(i);status.setText(api.offline?"Opening saved audio...":"Connecting to PC audio...");maybeAutoDownload();}
+    private void play(){if(api==null||!selectedReady||busy)return;if(bookFinished){finishedActions();return;}if(same()){send(PhonePlaybackService.PLAY);maybeAutoDownload();return;}Intent i=new Intent(this,PhonePlaybackService.class).setAction(PhonePlaybackService.START).putExtra("base",api.base).putExtra("key",api.key).putExtra("doc",doc).putExtra("title",name).putExtra("ordinal",ordinal).putExtra("count",count).putExtra("speed",speed).putExtra("offline",api.offline).putExtra("preferSaved",preparedFromSaved).putExtra("pcUnavailable",preparedPcUnavailable);startForegroundService(i);status.setText(api.offline||preparedFromSaved?"Opening saved audio...":"Connecting to PC audio...");maybeAutoDownload();}
     private void maybeAutoDownload(){
-        if(api==null||api.offline||preparedFromSaved||!selectedReady||!api.cache.autoWhole()||PhoneDownloadService.snapshot.running||count<=0)return;
+        if(api==null||api.offline||preparedPcUnavailable||preparedFromSaved&&preparedWholeSaved||!selectedReady||!api.cache.autoWhole()||PhoneDownloadService.snapshot.running||count<=0)return;
         if(!new DownloadQueueStore(this,api.cacheHost,api.cache.selectedLocation()).items().isEmpty())return;
         String request=api.cacheHost+":"+doc+":"+api.cache.selectedLocation();
         if(request.equals(lastAutomaticBook))return;
@@ -1320,7 +1339,8 @@ public class PhonePlayerActivity extends Activity {
                 long posted=SystemClock.elapsedRealtime();
                 if(location.equals(source.cache.selectedLocation()))for(int i:wanted){
                     if(closed)break;
-                    updates.put(i,source.cache.libraryStatus(source.cacheHost,ids[i]));
+                    LibraryDownloadStatus checked=source.cache.libraryStatus(source.cacheHost,ids[i],()->closed||Thread.currentThread().isInterrupted());
+                    if(closed)break;updates.put(i,checked);
                     long now=SystemClock.elapsedRealtime();
                     if(updates.size()>=4||now-posted>=180){
                         final java.util.HashMap<Integer,LibraryDownloadStatus> batch=new java.util.HashMap<>(updates);updates.clear();posted=now;

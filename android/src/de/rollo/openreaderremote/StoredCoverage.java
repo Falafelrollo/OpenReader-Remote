@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 /** Validate actual records, not just filenames. Avoid rehashing unchanged files on every library refresh. */
 final class StoredCoverage {
@@ -45,9 +46,15 @@ final class StoredCoverage {
         }
         Collections.sort(result);return result;
     }
-    int count(File folder,String render,int count){
-        int saved=0;for(int n:ordinals(folder,count))if(valid(new File(folder,n+".ora"),render,n,false))saved++;
-        return saved;
+    int count(File folder,String render,int count){return count(folder,render,count,()->false);}
+    // A canceled library scan is not a partial verified count.
+    int count(File folder,String render,int count,BooleanSupplier cancelled){
+        if(cancelled.getAsBoolean())return -1;
+        int saved=0;for(int n:ordinals(folder,count)){
+            if(cancelled.getAsBoolean())return -1;
+            if(valid(new File(folder,n+".ora"),render,n,false))saved++;
+        }
+        return cancelled.getAsBoolean()?-1:saved;
     }
     boolean complete(File folder,String render,int start,int end){
         if(start<0||end<=start||!new File(folder,"complete-"+start+"-"+end).isFile())return false;

@@ -13,7 +13,10 @@ public final class StoredCoverageTest{
         try{
             byte[] good=record(scope,0),bad=good.clone();bad[bad.length-1]^=1;
             StoredAudio.atomic(a,good);StoredAudio.atomic(b,bad);StoredAudio.atomic(wrong,record(other,2));yes(fake.mkdir());StoredAudio.atomic(flag,new byte[]{1});
-            yes(v.count(dir,scope,4)==1);yes(!v.complete(dir,scope,0,2));yes(a.isFile()&&b.isFile());
+            yes(v.count(dir,scope,4)==1);
+            java.util.concurrent.atomic.AtomicInteger checks=new java.util.concurrent.atomic.AtomicInteger();
+            yes(v.count(dir,scope,4,()->checks.incrementAndGet()>2)==-1);
+            yes(v.count(dir,scope,4,()->true)==-1);yes(v.count(dir,scope,4)==1);yes(!v.complete(dir,scope,0,2));yes(a.isFile()&&b.isFile());
             StoredAudio.atomic(b,record(scope,1));v.written(b,scope,1);yes(v.count(dir,scope,4)==2);yes(v.complete(dir,scope,0,2));
             long stamp=a.lastModified();StoredAudio.atomic(a,bad);a.setLastModified(stamp);
             yes(!v.complete(dir,scope,0,2));yes(a.isFile());yes(v.count(dir,scope,4)==1);

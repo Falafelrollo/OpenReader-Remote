@@ -253,7 +253,7 @@ public class PhonePlaybackService extends Service {
         if(START.equals(action)){
         try{boolean explicit=PhoneCache.get(this).offline(),preferSaved=!explicit&&i.getBooleanExtra("preferSaved",false);PhoneApi nextApi=new PhoneApi(this,i.getStringExtra("base"),i.getStringExtra("key"),explicit||preferSaved);String id=i.getStringExtra("doc");if(id==null||!id.matches("[a-f0-9]{64}"))throw new IllegalArgumentException("Choose a book first");
             // Cancel old playback using its original API before changing credentials.
-            if(active||pausedPlayer)saveAndClose();resetSkipWindow();api=nextApi;localFallback=preferSaved;pcUnavailable=preferSaved;doc=id;voice="";finished=false;title=i.getStringExtra("title");if(title==null)title="Current book";ordinal=i.getIntExtra("ordinal",0);count=i.getIntExtra("count",0);speed=clamp(i.getFloatExtra("speed",1f));if(sleepGate.enabled())sleepGate.restart(SystemClock.elapsedRealtime(),screenBlocked());begin(ordinal);
+            if(active||pausedPlayer)saveAndClose();resetSkipWindow();api=nextApi;localFallback=preferSaved;pcUnavailable=preferSaved&&i.getBooleanExtra("pcUnavailable",false);doc=id;voice="";finished=false;title=i.getStringExtra("title");if(title==null)title="Current book";ordinal=i.getIntExtra("ordinal",0);count=i.getIntExtra("count",0);speed=clamp(i.getFloatExtra("speed",1f));if(sleepGate.enabled())sleepGate.restart(SystemClock.elapsedRealtime(),screenBlocked());begin(ordinal);
         }catch(Exception e){status=message(e);publish();if(foreground)stopForeground(true);stopSelf();}
     }else if(PLAY.equals(action))resumeSession();else if(PAUSE.equals(action))pauseSession();else if(STOP.equals(action))stopAll();else if(NEXT.equals(action))skip(1);else if(PREVIOUS.equals(action))skip(-1);else if(SEEK.equals(action))seek(i.getIntExtra("ordinal",ordinal));else if(SPEED.equals(action)){speed=clamp(i.getFloatExtra("speed",speed));applySpeed();publish();}else if(BOOST.equals(action)){applyBoost();}return START_NOT_STICKY;}
     private static float clamp(float s){return Math.max(0.5f,Math.min(3f,s));}
@@ -283,10 +283,10 @@ public class PhonePlaybackService extends Service {
         (a.offline?localControl:network).submit(()->{try{
             if(!old.isEmpty())safeStop(a,old);
             JSONObject result;PhoneApi chosen=a;boolean fallback=wasFallback,unavailable=wasUnavailable;
-            try{result=a.offline?a.post("/v1/phone/prepare",PhoneApi.data("documentId",id)):a.post("/v1/phone/start",PhoneApi.data("documentId",id,"ordinal",start));}
+            try{result=a.offline?a.cache.info(a.cacheHost,id):a.post("/v1/phone/start",PhoneApi.data("documentId",id,"ordinal",start));}
             catch(Exception e){
                 if(!allowFallback||a.offline||!PhoneApi.connectionUnavailable(e))throw e;
-                JSONObject saved=a.cache.prepare(a.cacheHost,id);
+                JSONObject saved=a.cache.info(a.cacheHost,id);
                 String savedScope=saved.optString("renderScope","");
                 if(!OfflineModePolicy.useSaved(false,true,a.cache.read(a.cacheHost,id,savedScope,start)!=null))throw e;
                 chosen=new PhoneApi(this,a.base,a.key,true);result=saved;fallback=true;unavailable=true;
@@ -308,7 +308,7 @@ public class PhonePlaybackService extends Service {
         if(skipLoader.isShutdown()||skipLoading||skipRules.isEmpty()||api==null||n<0||n>=count||now<skipRetryAt)return;
         skipLoading=true;skipAskedAt=now;final long generation=++skipEpoch;final PhoneApi a=api;final String id=doc;final int size=count;
         skipLoader.submit(()->{try{
-            JSONObject response=a.textWindow(id,n);
+            JSONObject response=a.offline?a.cache.textWindow(a.cacheHost,id,n,2,20):a.textWindow(id,n);
             if(!id.equals(response.optString("documentId"))||response.optInt("count",-1)!=size)throw new Exception("Text plan changed");
             JSONArray rows=response.getJSONArray("segments");TreeMap<Integer,String> text=new TreeMap<>();
             if(rows.length()>100)throw new Exception("Invalid text window");
