@@ -105,6 +105,17 @@ public class AutoSkipRulesTest {
         yes(w.skipTo(0,102,note)==1,"note length bound retains story text");
         blocks.clear();blocks.put(1,"Continuation sentence.");blocks.put(2,"End.]");w.replace(blocks);
         yes(w.skipTo(1,3,note)==1,"page lacking opening label cannot infer comment");
+        List<String> separatorAndNote=Arrays.asList("#separator","TL note:");
+        blocks.clear();blocks.put(0,"***");blocks.put(1,"......");blocks.put(2,"[TL note: This term is difficult.");
+        for(int n=3;n<20;n++)blocks.put(n,"Continuation sentence.");
+        w.replace(blocks);
+        yes(w.skipTo(0,45,separatorAndNote)==2,"consecutive separator skips stop at unresolved note opener");
+        yes(w.needsBlockLookahead(2,45,separatorAndNote),"subsequent opener requests a wider page");
+        yes(w.skipTo(2,45,separatorAndNote)==3,"failed lookahead retains continuation");
+        for(int n=20;n<42;n++)blocks.put(n,"Continuation sentence.");
+        blocks.put(42,"End of note.]");blocks.put(43,"Story begins.");
+        w.replace(blocks);
+        yes(w.skipTo(0,45,separatorAndNote)==43,"resolved note skips together with adjacent separators");
         System.out.println(checks+" auto-skip rule and window cases passed");
     }
 }

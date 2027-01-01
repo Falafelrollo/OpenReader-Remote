@@ -131,7 +131,11 @@ final class AutoSkipRules {
         }
         int skipTo(int start,int count,Collection<String> rules){
             int n=start;
-            while(n<count&&text.containsKey(n)&&skipped(n,count,rules))n++;
+            while(n<count&&text.containsKey(n)&&skipped(n,count,rules)){
+                // Stop at a new unresolved opener so playback requests its wider page.
+                if(n>start&&needsBlockLookahead(n,count,rules))break;
+                n++;
+            }
             return n;
         }
     }
