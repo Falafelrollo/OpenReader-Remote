@@ -38,6 +38,29 @@ class RefreshTests(unittest.TestCase):
         if self.bad:response["audioHash"]="0"*64
         return response
     def preview(self):return self.refresh.preview({"documentId":DOC,"offset":0})
+    def test_compact_cache_path_isolates_owner_document_and_scope(self):
+        # Add a deliberately deep root so a legacy three-hash directory
+        # cannot fit the Windows path limit. Include temporary suffix budget.
+        self.refresh.state=Path(self.temp.name)/("x"*65)
+        scope="b"*64
+        path=self.refresh.path(DOC,scope,1,OWNER)
+        self.assertEqual(len(path.parent.name),64)
+        self.assertLess(len(str(path))+21,len(str(self.refresh.state))+150)
+        for doc,sc,owner in [("f"*64,scope,OWNER),(DOC,"c"*64,OWNER),(DOC,scope,"d"*64)]:
+            self.assertNotEqual(path,self.refresh.path(doc,sc,1,owner))
+        p=self.preview();r=self.refresh.render({"token":p["token"],"ordinal":1})
+        self.assertEqual(r["audioHash"],fixture()["audioHash"])
+        self.assertTrue(self.refresh.path(DOC,p["renderScope"],1).is_file())
+        self.assertEqual(self.refresh.render({"token":p["token"],"ordinal":1}),r)
+        self.assertEqual(self.renders,1)
+    def test_storage_write_failure_is_retryable(self):
+        p=self.preview()
+        self.refresh.state=Path(self.temp.name)/"blocked"
+        self.refresh.state.write_text("not a directory")
+        with self.assertRaises(bridge.APIError) as err:self.refresh.render({"token":p["token"],"ordinal":1})
+        self.assertEqual(err.exception.status,507)
+        self.refresh.state=Path(self.temp.name)/"retry"
+        self.assertEqual(self.refresh.render({"token":p["token"],"ordinal":1})["audioHash"],fixture()["audioHash"])
     def test_selective_cache_keeps_original_and_reuses_correction(self):
         p=self.preview();self.assertEqual(p["ordinals"],[1])
         self.assertEqual(p["renderScope"],render_scope(DOC,self.keys,self.texts,self.voice))

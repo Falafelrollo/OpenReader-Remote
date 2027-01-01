@@ -27,7 +27,9 @@ class Tests(unittest.TestCase):
  def test_isolated_bridge_cannot_use_production_profile_or_port(self):
   with tempfile.TemporaryDirectory() as d:
    env={**os.environ,"APPDATA":d,"LOCALAPPDATA":d,"OPENREADER_REMOTE_ISOLATED_TEST":"1"}
-   check="""import bridge, pathlib
+   check="""import pathlib, sys
+sys.path.insert(0,str(pathlib.Path.cwd()))
+import bridge
 from unittest.mock import patch
 assert bridge.STATE.name=='OpenReaderRemoteSelectiveRefreshTest' and bridge.PORT_FILE.parent.name=='OpenReaderSelectiveRefreshTest' and bridge.BRIDGE_PORT==8771
 assert bridge.PHONE.state==bridge.STATE and bridge.REFRESH.state==bridge.STATE

@@ -128,7 +128,11 @@ class PronunciationRefresh:
     def path(self,doc,scope,n,owner=None):
         owner=owner or self.owner()
         if not all(isinstance(v,str) and HEX64.fullmatch(v) for v in (owner,doc,scope)) or type(n) is not int or n<0:return None
-        return self.state/"pronunciation-refresh-v1"/owner/doc/scope/(str(n)+".json")
+        # A three-level owner/document/scope path exceeds legacy Windows
+        # MAX_PATH even under an ordinary LOCALAPPDATA directory. Hash the
+        # complete, validated tuple without dropping any identity boundary.
+        cache_key=hashlib.sha256((owner+"\n"+doc+"\n"+scope).encode("ascii")).hexdigest()
+        return self.state/"pronunciation-refresh-v1"/cache_key/(str(n)+".json")
     def _checked(self,record,n,key,text,scope,identity=None):
         try:
             if not isinstance(record,dict) or record.get("revision")!=REFRESH_REVISION or record.get("scope")!=scope or record.get("ordinal")!=n or record.get("segmentKey")!=key:return None
@@ -216,18 +220,22 @@ class PronunciationRefresh:
                 if result is None:self.fail(502,"Corrected audio or timings failed verification; original kept.")
                 if j["owner"]!=self.owner():self.fail(409,"OpenReader authorization changed.")
                 raw,timing,sentence=result
-                path=self.path(j["doc"],j["scope"],n,j["owner"]);path.parent.mkdir(parents=True,exist_ok=True)
-                import shutil
-                if shutil.disk_usage(path.parent).free < 128*1024*1024+len(raw)*2:self.fail(507,"PC storage is too low to safely save a correction.")
+                path=self.path(j["doc"],j["scope"],n,j["owner"])
                 tmp=path.with_name(path.name+"."+secrets.token_hex(8)+".tmp")
                 try:
+                    path.parent.mkdir(parents=True,exist_ok=True)
+                    import shutil
+                    if shutil.disk_usage(path.parent).free < 128*1024*1024+len(raw)*2:self.fail(507,"PC storage is too low to safely save a correction.")
                     with tmp.open("w",encoding="utf-8") as out:
                         json.dump(record,out,ensure_ascii=False,separators=(",",":"));out.flush()
                         import os
                         os.fsync(out.fileno())
                     tmp.replace(path)
+                except OSError:
+                    self.fail(507,"PC could not safely save the corrected audio. Existing audio was kept; retry after checking storage.")
                 finally:
-                    if tmp.exists():tmp.unlink()
+                    try:tmp.unlink(missing_ok=True)
+                    except OSError:pass
             return {"renderScope":j["scope"],"revision":REFRESH_REVISION,"ordinal":n,"textHash":record["textHash"],
                 "audioHash":record["audioHash"],**({"audio":record["audio"],"wordTiming":timing} if body.get("includeAudio",True) else {})}
 
