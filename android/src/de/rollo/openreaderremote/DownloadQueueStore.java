@@ -18,13 +18,13 @@ final class DownloadQueueStore {
     private DownloadQueue load(){
         ArrayList<DownloadQueue.Item> out=new ArrayList<>();
         try{JSONArray a=new JSONArray(prefs.getString(key,"[]"));for(int i=0;i<Math.min(a.length(),DownloadQueue.MAX);i++){
-            try{JSONObject j=a.getJSONObject(i);out.add(new DownloadQueue.Item(j.getString("doc"),j.getString("title")));}catch(Exception ignored){}
+            try{JSONObject j=a.getJSONObject(i);out.add(new DownloadQueue.Item(j.getString("doc"),j.getString("title"),j.optBoolean("refresh",false)));}catch(Exception ignored){}
         }}catch(Exception ignored){}
         return new DownloadQueue(out);
     }
     private boolean save(DownloadQueue q,Boolean paused){
         try{
-            JSONArray a=new JSONArray();for(DownloadQueue.Item i:q.list())a.put(new JSONObject().put("doc",i.doc).put("title",i.title));
+            JSONArray a=new JSONArray();for(DownloadQueue.Item i:q.list())a.put(new JSONObject().put("doc",i.doc).put("title",i.title).put("refresh",i.refresh));
             SharedPreferences.Editor e=prefs.edit().putString(key,a.toString());if(paused!=null)e.putBoolean(pausedKey,paused);
             return e.commit();
         }catch(Exception e){return false;}

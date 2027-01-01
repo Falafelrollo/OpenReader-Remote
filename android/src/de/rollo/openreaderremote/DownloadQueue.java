@@ -7,12 +7,13 @@ import java.util.List;
 final class DownloadQueue {
     static final int MAX=200;
     static final class Item {
-        final String doc,title;
-        Item(String doc,String title){
+        final String doc,title;final boolean refresh;
+        Item(String doc,String title){this(doc,title,false);}
+        Item(String doc,String title,boolean refresh){
             if(doc==null||!doc.matches("[a-f0-9]{64}")||title==null||title.isEmpty())throw new IllegalArgumentException("Invalid queued book");
-            this.doc=doc;this.title=title.length()>512?title.substring(0,512):title;
+            this.doc=doc;this.title=title.length()>512?title.substring(0,512):title;this.refresh=refresh;
         }
-        @Override public boolean equals(Object other){return other instanceof Item&&doc.equals(((Item)other).doc)&&title.equals(((Item)other).title);}
+        @Override public boolean equals(Object other){return other instanceof Item&&doc.equals(((Item)other).doc)&&title.equals(((Item)other).title)&&refresh==((Item)other).refresh;}
         @Override public int hashCode(){return doc.hashCode();}
     }
     private final ArrayList<Item> items=new ArrayList<>();

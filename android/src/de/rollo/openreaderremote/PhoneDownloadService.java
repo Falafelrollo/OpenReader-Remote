@@ -11,9 +11,11 @@ public final class PhoneDownloadService extends Service {
     static final String START="download-start",QUEUE="download-queue",RECOVER="download-recover",CANCEL="download-cancel",PAUSE_OFFLINE="download-pause-offline",RESUME_ONLINE="download-resume-online",PREFS="offline_download";
     private static final String CHANNEL="openreader_downloads";private static final int NOTICE=732;
     static final class Snapshot {
-        final boolean running,whole;final String title,status,doc,host,location,scope,book;final int done,total;
+        final boolean running,whole,refresh;final String title,status,doc,host,location,scope,book;final int done,total;
         Snapshot(boolean running,String title,String status,int done,int total){this(running,title,status,done,total,"","","","","",false);}
-        Snapshot(boolean running,String title,String status,int done,int total,String doc,String host,String location,String scope,String book,boolean whole){this.running=running;this.title=title;this.status=status;this.done=done;this.total=total;this.doc=doc;this.host=host;this.location=location;this.scope=scope;this.book=book;this.whole=whole;}
+        Snapshot(boolean running,String title,String status,int done,int total,String doc,String host,String location,String scope,String book,boolean whole){this(running,title,status,done,total,doc,host,location,scope,book,whole,false);}
+        Snapshot(boolean running,String title,String status,int done,int total,String doc,String host,String location,String scope,String book,boolean whole,boolean refresh){this.refresh=refresh;this.running=running;this.title=title;this.status=status;this.done=done;this.total=total;this.doc=doc;this.host=host;this.location=location;this.scope=scope;this.book=book;this.whole=whole;}
+        String percent(){return total>0?RefreshQueueJob.percent(done,total)+"%":"...";}
         boolean matches(String host,String doc,String location){return this.host.equals(host)&&this.doc.equals(doc)&&this.location.equals(location);}
 
     }
@@ -21,7 +23,7 @@ public final class PhoneDownloadService extends Service {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private volatile boolean cancelled,destroyed;private boolean offlinePause;private PowerManager.WakeLock wake;
-    private DownloadRange range;private String title="",jobDoc="",jobHost="",jobLocation="",jobBook="";private volatile String jobScope="";private volatile boolean jobWhole;
+    private DownloadRange range;private String title="",jobDoc="",jobHost="",jobLocation="",jobBook="";private volatile String jobScope="";private volatile boolean jobWhole,jobRefresh;
     private NotificationManager notifications;
     @Override public void onCreate(){super.onCreate();notifications=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);notifications.createNotificationChannel(new NotificationChannel(CHANNEL,"Offline book downloads",NotificationManager.IMPORTANCE_LOW));}
     @Override public IBinder onBind(Intent intent){return null;}
@@ -34,7 +36,7 @@ public final class PhoneDownloadService extends Service {
                 diagnostic(offlinePause?"Paused for Offline mode; will resume online":"Offline pause could not save resume intent");
             }else if(!byMode){offlinePause=false;DownloadRecovery.clearOffline(this);diagnostic("Pause requested");}
             cancelled=true;DownloadRecovery.clear(this);
-            if(s.running){try{new DownloadQueueStore(this,s.host,s.location).pause();}catch(Exception ignored){}publish(true,"Stopping download...",s.done,s.total);}
+            if(s.running){try{new DownloadQueueStore(this,s.host,s.location).pause();}catch(Exception ignored){}publish(true,s.refresh?"Stopping refresh after current sentence...":"Stopping download...",s.done,s.total);}
             else stopSelf();
             return START_NOT_STICKY;
         }
@@ -49,7 +51,7 @@ public final class PhoneDownloadService extends Service {
                     DownloadQueueStore queue=new DownloadQueueStore(this,r.api.cacheHost,r.location);
                     if(returningOnline&&!queue.resume())throw new Exception("Could not resume queue");
                     try{
-                        if(returningOnline&&r.job!=null)begin(r.api,r.job.getJSONObject("plan"),r.job.getString("book"),r.job.getString("label"),r.location,r.job.optBoolean("automatic"),true,true);
+                        if(returningOnline&&r.job!=null&&!r.queued.refresh)begin(r.api,r.job.getJSONObject("plan"),r.job.getString("book"),r.job.getString("label"),r.location,r.job.optBoolean("automatic"),true,true);
                         else beginQueued(r.api,r.location,r.queued,true);
                     }catch(Exception e){if(returningOnline)queue.pause();throw e;}
                 }else begin(r.api,r.job.getJSONObject("plan"),r.job.getString("book"),r.job.getString("label"),r.location,r.job.optBoolean("automatic"),false,true);
@@ -67,6 +69,7 @@ public final class PhoneDownloadService extends Service {
                 beginQueued(api,location,first,false);
             }else{
                 JSONObject plan=new JSONObject(intent.getStringExtra("plan"));
+                for(DownloadQueue.Item item:new DownloadQueueStore(this,api.cacheHost,location).items())if(item.refresh&&item.doc.equals(plan.optString("documentId")))throw new Exception("Book already queued for refresh");
                 begin(api,plan,intent.getStringExtra("book"),intent.getStringExtra("label"),location,intent.getBooleanExtra("automatic",false),false,false);
             }
         }catch(Exception e){diagnostic("Could not start: "+failureLabel(e));DownloadRecovery.clear(this);if(recovering)DownloadRecovery.handled(this);if(returningOnline)DownloadRecovery.clearOffline(this);publish(false,"Download could not start",0,0);stopSelf();}
@@ -74,24 +77,85 @@ public final class PhoneDownloadService extends Service {
     }
     private void beginQueued(PhoneApi api,String location,DownloadQueue.Item item,boolean recovering)throws Exception{
         JSONObject placeholder=PhoneApi.data("documentId",item.doc,"start",0,"end",1,"count",1,"renderScope","");
-        begin(api,placeholder,item.title,item.title,location,true,true,recovering);
+        begin(api,placeholder,item.title,item.title,location,true,true,recovering,item.refresh);
     }
     private void begin(PhoneApi api,JSONObject plan,String book,String label,String location,boolean automatic,boolean queued,boolean recovering)throws Exception{
+        begin(api,plan,book,label,location,automatic,queued,recovering,false);
+    }
+    private void begin(PhoneApi api,JSONObject plan,String book,String label,String location,boolean automatic,boolean queued,boolean recovering,boolean refresh)throws Exception{
         if(destroyed||!location.equals(api.cache.selectedLocation()))throw new Exception("Storage destination changed.");
         if(api.cache.offline())throw new Exception("Switch online before downloading.");
         final String id=plan.getString("documentId"),scope=plan.getString("renderScope");
         if(!StoredAudio.validScope(id)||!automatic&&!StoredAudio.validScope(scope)||book==null)throw new Exception("Invalid download selection");
         range=new DownloadRange(plan.getInt("start"),plan.getInt("end"),plan.getInt("count"));
         title=label==null?book:label;jobBook=book;jobDoc=id;jobHost=api.cacheHost;jobLocation=location;jobScope=scope;
-        jobWhole=automatic||range.start==0&&range.end==plan.getInt("count");
+        jobWhole=automatic||range.start==0&&range.end==plan.getInt("count");jobRefresh=refresh;
         if(!DownloadRecovery.remember(this,api,location,book,title,plan,automatic,queued))throw new Exception("Could not save download recovery state.");
-        cancelled=false;offlinePause=false;snapshot=new Snapshot(true,title,recovering?"Resuming download...":"Preparing download...",0,automatic?0:range.total(),jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole);
-        diagnostic(recovering?"Recovering download":queued?"Preparing queued book":"Preparing download");
+        cancelled=false;offlinePause=false;snapshot=new Snapshot(true,title,refresh?"Preparing refresh...":recovering?"Resuming download...":"Preparing download...",0,automatic?0:range.total(),jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole,jobRefresh);
+        diagnostic(refresh?"Preparing queued refresh":recovering?"Recovering download":queued?"Preparing queued book":"Preparing download");
         startForeground(NOTICE,notification(snapshot));
         if(wake==null||!wake.isHeld()){
             PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);wake=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"OpenReaderRemote:OfflineDownload");wake.setReferenceCounted(false);wake.acquire(12L*60*60*1000);
         }
-        worker.submit(()->runDownload(api,plan,id,scope,book,location,automatic,queued,recovering));
+        if(refresh)worker.submit(()->runRefresh(api,id,location));
+        else worker.submit(()->runDownload(api,plan,id,scope,book,location,automatic,queued,recovering));
+    }
+    private boolean refreshAllowed(PhoneApi api,String id,String location){
+        return !cancelled&&!destroyed&&!api.cache.offline()&&location.equals(api.cache.selectedLocation())&&!id.equals(PhonePlaybackService.snapshot.doc);
+    }
+    private void runRefresh(PhoneApi api,String id,String location){
+        int attempts=0,outages=0;boolean success=false;String result="Refresh paused; corrections retained";
+        try{
+            while(refreshAllowed(api,id,location)){
+                try{
+                    RefreshQueueJob.Result r=RefreshQueueJob.run(new RefreshQueueJob.Source(){
+                        public void preview(PronunciationRefreshPlan p)throws Exception{api.refreshPreviewPage(id,p);jobScope=p.scope;}
+                        public boolean render(PronunciationRefreshPlan p,int ordinal)throws Exception{return api.refreshSaved(id,location,p,ordinal);}
+                    },new RefreshQueueJob.Control(){
+                        public boolean proceed(){return refreshAllowed(api,id,location);}
+                        private long lastUpdate;
+                        private Boolean lastPhase;
+                        public void progress(boolean scanning,int done,int total,int phone){
+                            long now=SystemClock.elapsedRealtime();
+                            if(!cancelled&&!destroyed&&(lastPhase==null||lastPhase!=scanning||done==0||done==total||now-lastUpdate>=700)){
+                                lastPhase=scanning;lastUpdate=now;publish(true,scanning?"Scanning pronunciation":"Refreshing audio",done,total);
+                            }
+                        }
+                    });
+                    if(r.complete){success=true;result=r.total==0?"Refresh complete: no affected sentences":"Refresh complete: "+r.phone+" phone sentences verified";publish(true,result,r.done,r.total);}
+                    break;
+                }catch(Exception e){
+                    if(!refreshAllowed(api,id,location))break;
+                    boolean outage=e instanceof PhoneApi.HttpError?RefreshQueueJob.waitForPc(((PhoneApi.HttpError)e).status,e.getMessage()):e instanceof java.io.IOException&&DownloadRetryPolicy.network((java.io.IOException)e);
+                    boolean retry=outage||e instanceof PhoneApi.HttpError&&(((PhoneApi.HttpError)e).status==423||
+                        ((PhoneApi.HttpError)e).status==409&&"Refresh selection expired. Scan the book again.".equals(e.getMessage())||
+                        DownloadRetryPolicy.http(((PhoneApi.HttpError)e).status,e.getMessage(),true))&&++attempts<DownloadRetryPolicy.ATTEMPTS;
+                    if(!retry)throw e;
+                    // A preview response may have been lost after the PC advanced.
+                    // Never replay an ambiguous page: obtain a new verified plan.
+                    int seconds=DownloadRetryPolicy.backoffSeconds(outage?++outages:attempts);
+                    Snapshot s=snapshot;publish(true,"Refresh waiting for PC; retry in "+seconds+"s",s.done,s.total);
+                    retrySleep(api,location,seconds*1000L,outages>8);
+                }
+            }
+            if(!success&&!cancelled&&id.equals(PhonePlaybackService.snapshot.doc))result="Refresh paused: switch away from this book and resume";
+        }catch(Exception e){
+            diagnostic("Refresh stopped: "+failureLabel(e));result=cancelled?"Refresh paused; corrections retained":"Refresh paused: "+refreshFailure(e)+"; corrections retained";
+        }finally{
+            final Snapshot s=snapshot;final String finalResult=result;final boolean completed=success;
+            main.post(()->finishJob(api,id,location,s.done,s.total,finalResult,true,completed));
+        }
+    }
+    private static String refreshFailure(Exception e){
+        if(e instanceof PhoneApi.HttpError){
+            int status=((PhoneApi.HttpError)e).status;
+            String message=e.getMessage();
+            if(status==404||status==405||status==409&&message!=null&&message.startsWith("Selective refresh requires"))return "compatible PC bridge and Desktop required";
+            if(status==507)return "PC storage is full or unavailable";
+            if(status==409)return "book, voice or refresh selection changed";
+        }
+        if("Could not replace the saved sentence. Original kept.".equals(e.getMessage()))return "could not save to phone storage";
+        return failureLabel(e);
     }
     private void runDownload(PhoneApi api,JSONObject plan,String id,String scope,String book,String location,boolean automatic,boolean queued,boolean recovering){
         int done=0;String token="",result="Download paused";long lastUpdate=0;boolean background=false;
@@ -169,21 +233,20 @@ public final class PhoneDownloadService extends Service {
             if(done==range.total()&&"Download complete".equals(result)&&location.equals(api.cache.selectedLocation()))
                 api.cache.libraryStatus(api.cacheHost,id);
             final int completed=done,total=range.total();final String finalResult=result;final boolean whole=background;
-            main.post(()->finishJob(api,id,location,completed,total,finalResult,whole));
+            main.post(()->finishJob(api,id,location,completed,total,finalResult,whole,completed==total&&"Download complete".equals(finalResult)));
         }
     }
-    private void finishJob(PhoneApi api,String id,String location,int completed,int total,String result,boolean whole){
+    private void finishJob(PhoneApi api,String id,String location,int completed,int total,String result,boolean whole,boolean success){
         if(destroyed)return;
         DownloadQueueStore queue=new DownloadQueueStore(this,api.cacheHost,location);
-        boolean success=completed==total&&"Download complete".equals(result);
-        if(success)diagnostic("Completed "+completed+"/"+total+" sentences");
-        if(success&&whole&&!queue.remove(id)){queue.pause();result="Download complete; could not update the queue";diagnostic("Could not persist completed queue item");}
+        if(success)diagnostic((jobRefresh?"Refresh completed ":"Completed ")+completed+"/"+total+" sentences");
+        if(success&&whole&&!queue.remove(id)){queue.pause();result=(jobRefresh?"Refresh":"Download")+" complete; could not update the queue";diagnostic("Could not persist completed queue item");}
         else if(DownloadQueue.shouldAdvance(success,cancelled,queue.paused())&&!api.cache.offline()&&location.equals(api.cache.selectedLocation())){
             DownloadQueue.Item next=queue.next();
             if(next!=null)try{diagnostic("Queue advancing to next book");beginQueued(api,location,next,false);return;}
             catch(Exception e){diagnostic("Queue handoff failed: "+failureLabel(e));result="Queue paused; could not start next book";}
         }
-        if(!success||cancelled||!queue.items().isEmpty()){queue.pause();diagnostic("Queue paused; saved sentences retained");}
+        if(!success||cancelled||!queue.items().isEmpty()){queue.pause();diagnostic(jobRefresh?"Queue paused; corrections retained":"Queue paused; saved sentences retained");}
         if(offlinePause){
             // A transfer can finish while the mode confirmation is being
             // processed. Never requeue the completed standalone job.
@@ -292,19 +355,19 @@ public final class PhoneDownloadService extends Service {
         return "";
     }
     private void publish(boolean running,String status,int done,int total){
-        Snapshot s=new Snapshot(running,title,status,done,total,jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole);snapshot=s;
+        Snapshot s=new Snapshot(running,title,status,done,total,jobDoc,jobHost,jobLocation,jobScope,jobBook,jobWhole,jobRefresh);snapshot=s;
         if(notifications!=null)notifications.notify(NOTICE,notification(s));
     }
     private Notification notification(Snapshot s){
         Intent open=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent content=PendingIntent.getActivity(this,732,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(s.title).setContentText(s.status+(s.total>0?" ("+s.done+"/"+s.total+")":"")).setStyle(new Notification.BigTextStyle().bigText(s.status+(s.total>0?" \\u2014 "+s.done+" of "+s.total+" sentences":""))).setContentIntent(content).setOnlyAlertOnce(true).setOngoing(s.running);
+            .setContentTitle(s.title).setContentText(s.status+(s.total>0?" ("+s.percent()+", "+s.done+"/"+s.total+")":"")).setStyle(new Notification.BigTextStyle().bigText(s.status+(s.total>0?" ("+s.percent()+", "+s.done+" of "+s.total+" sentences)":""))).setContentIntent(content).setOnlyAlertOnce(true).setOngoing(s.running);
         if(s.running){
             PendingIntent cancel=PendingIntent.getService(this,733,new Intent(this,PhoneDownloadService.class).setAction(CANCEL),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-            b.setProgress(Math.max(1,s.total),s.done,false).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Pause",cancel).build());
+            b.setProgress(Math.max(1,s.total),s.done,s.total<=0).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Pause",cancel).build());
         }else b.setAutoCancel(true);
         return b.build();
     }
-    @Override public void onDestroy(){destroyed=true;cancelled=true;worker.shutdownNow();releaseWaitWake();Snapshot s=snapshot;if(s.running)snapshot=new Snapshot(false,s.title,"Download paused; saved sentences retained",s.done,s.total,s.doc,s.host,s.location,s.scope,s.book,s.whole);super.onDestroy();}
+    @Override public void onDestroy(){destroyed=true;cancelled=true;worker.shutdownNow();releaseWaitWake();Snapshot s=snapshot;if(s.running)snapshot=new Snapshot(false,s.title,s.refresh?"Refresh paused; corrections retained":"Download paused; saved sentences retained",s.done,s.total,s.doc,s.host,s.location,s.scope,s.book,s.whole,s.refresh);super.onDestroy();}
 }

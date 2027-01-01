@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.78 (development preview)
+- Selective pronunciation refresh runs in the existing persistent background download queue, with scan and correction percentages, foreground notifications, pause/resume and batch scheduling. Existing PC bridge 2.77 is sufficient; reading other books remains available.
+
 ## 2.77 (development preview)
 - Optional selective pronunciation refresh for local English Kokoro on compatible Desktop builds. Scan selected books for affected sentences, regenerate only those clips and retain existing good phone audio and the original Desktop library. Requires PC bridge 2.77 and a compatible Desktop fork or future upstream version.
 - Test bridge mode uses isolated pairing, state and loopback port 8771. Correction requests have explicit timeouts and retryable errors; no change to ordinary playback timeouts.

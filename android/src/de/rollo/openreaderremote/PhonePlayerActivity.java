@@ -458,7 +458,7 @@ public class PhonePlayerActivity extends Activity {
     }
     private void showDownloadOptions(){
         PhoneDownloadService.Snapshot s=PhoneDownloadService.snapshot;
-        if(s.running){new AlertDialog.Builder(this).setTitle(s.title).setMessage(s.status+"\n"+s.done+" / "+s.total+" sentences saved. Progress is also shown in your notifications.")
+        if(s.running){new AlertDialog.Builder(this).setTitle(s.title).setMessage(s.status+"\n"+s.percent()+" ("+s.done+" / "+s.total+" sentences). Progress is also shown in your notifications.")
             .setPositiveButton("Close",null).setNegativeButton("Pause",(d,w)->startService(new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL))).show();return;}
         if(api==null||api.offline){
             if(api!=null&&DownloadRecovery.offlinePending(this,api.cacheHost,api.cache.selectedLocation()))
@@ -506,6 +506,7 @@ public class PhonePlayerActivity extends Activity {
             message+=whole?"\n\nThe PC renders the whole book at full available speed while you listen. Completed chapters are saved as they become available. Pausing the phone download leaves the PC rendering. Use Wi-Fi for large downloads.":"\n\nUse Wi-Fi for large downloads. Chapter-only downloads wait for playback to pause. Progress stays in your notifications.";
             new AlertDialog.Builder(this).setTitle("Download "+label+"?").setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Download",(d,w)->{
                 if(api!=a||PhoneDownloadService.snapshot.running||!location.equals(a.cache.selectedLocation()))return;
+                for(DownloadQueue.Item item:new DownloadQueueStore(this,a.cacheHost,location).items())if(item.refresh&&item.doc.equals(plan.optString("documentId"))){Toast.makeText(this,"This book is queued for refresh. Resume or remove that job first.",Toast.LENGTH_LONG).show();return;}
                 Intent i=new Intent(this,PhoneDownloadService.class).setAction(PhoneDownloadService.START).putExtra("base",a.base).putExtra("key",a.key).putExtra("plan",plan.toString()).putExtra("book",book).putExtra("label",label).putExtra("location",location);startForegroundService(i);
                 Toast.makeText(this,"Download started",Toast.LENGTH_SHORT).show();
             }).show();
@@ -834,7 +835,7 @@ public class PhonePlayerActivity extends Activity {
     private void render(){
         if(title==null)return;
         refreshScreenMode();
-        if(downloadButton!=null){PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;downloadButton.setText(d.running?"Download: "+d.done+"/"+d.total:("Download complete".equals(d.status)?"Download complete - "+d.total+" sentences":"Download chapters or book"));}
+        if(downloadButton!=null){PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;downloadButton.setText(d.running?(d.refresh?"Refresh: "+d.percent():"Download: "+d.done+"/"+d.total):("Download complete".equals(d.status)?"Download complete - "+d.total+" sentences":"Download chapters or book"));}
         PhonePlaybackService.Snapshot s=PhonePlaybackService.snapshot;boolean same=same(),active=same&&s.active;
         if(same&&!busy){ordinal=s.ordinal;count=s.count;speed=s.speed;selectedReady=true;bookFinished=s.finished;if(!s.scope.isEmpty())renderScope=s.scope;if(!s.voice.isEmpty())voice=s.voice;status.setText(s.status);}
         else if(!busy)status.setText(api==null?"Connect your PC in Options":selectedReady?(bookFinished?"Finished":api.offline?"Ready to listen offline":preparedFromSaved?"Ready to play saved audio":"Ready to listen"):(api.offline?"Choose a saved book":"Choose a book"));
@@ -1022,9 +1023,9 @@ public class PhonePlayerActivity extends Activity {
                     final LibraryDownloadStatus local=stored[i];PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
                     boolean active=job.running&&job.matches(source.cacheHost,ids[i],location);
                     boolean matching=!active||job.scope.isEmpty()||local.scope.equals(job.scope);
-                    boolean complete=known[i]&&local.stored()&&!active;int queueIndex=queueIndex(ids[i]);boolean checking=!known[i]&&!active&&queueIndex<0;
-                    String progress=active&&job.scope.isEmpty()?"...":matching?local.label():"0%";
-                    if(active&&local.stored()&&matching)progress="99%"; // icon appears only when transfer is finished
+                    int queueIndex=queueIndex(ids[i]);boolean refreshQueued=queueIndex>=0&&queued.get(queueIndex).refresh;boolean complete=known[i]&&local.stored()&&!active&&!refreshQueued;boolean checking=!known[i]&&!active&&queueIndex<0;
+                    String progress=active&&job.refresh?job.percent():active&&job.scope.isEmpty()?"...":matching?local.label():"0%";
+                    if(active&&!job.refresh&&local.stored()&&matching)progress="99%"; // icon appears only when transfer is finished
                     int fore=current?ON_ACCENT:FG;
                     // Separate each book from the dialog surface, as in the Library preview.
                     // Keep the full label and grow for long titles; the download target stays independent.
@@ -1040,13 +1041,14 @@ public class PhonePlayerActivity extends Activity {
                     if((serverSearch||LibraryFolders.ROOT.equals(folderId)&&search!=null&&!search.getText().toString().trim().isEmpty())&&!LibraryFolders.ROOT.equals(member)){
                         reading+=(reading.isEmpty()?"":"  \u00b7  ")+folders.label(member);
                     }
+                    if((active&&job.refresh)||refreshQueued)reading+=(reading.isEmpty()?"":"  \u00b7  ")+(active?job.status:"Refresh queued");
                     if(!reading.isEmpty()){TextView subtitle=text(reading,12,current?ON_ACCENT:MUTED,false);nameColumn.addView(subtitle);}
                     nameColumn.setOnClickListener(v->select(i));nameColumn.setOnLongClickListener(v->{bookActions(i);return true;});
                     row.addView(nameColumn,new LinearLayout.LayoutParams(0,-2,1));
                     String caption=complete?"":active?progress:queueIndex>=0?"Q"+(queueIndex+1):local.partial()?progress:"";
                     PlayerIconButton action=new PlayerIconButton(PhonePlayerActivity.this,checking?PlayerIconButton.Icon.CHECKING:complete?PlayerIconButton.Icon.STORED:PlayerIconButton.Icon.DOWNLOAD,caption,fore);
                     action.setTextSize(12);action.setTypeface(Typeface.DEFAULT,Typeface.BOLD);flatButton(action,current?ACCENT:BG);action.setIconColor(fore);action.setTextColor(fore);
-                    action.setContentDescription(checking?"Checking saved audio: "+labels[i]:complete?"Stored offline: "+labels[i]:active?"Download progress "+progress+": "+labels[i]:queueIndex>=0?"Queued "+(queueIndex+1)+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
+                    action.setContentDescription(checking?"Checking saved audio: "+labels[i]:complete?"Stored offline: "+labels[i]:active?(job.refresh?"Refresh":"Download")+" progress "+progress+": "+labels[i]:queueIndex>=0?"Queued "+(queueIndex+1)+": "+labels[i]:local.partial()?"Resume download, "+progress+" saved: "+labels[i]:"Download whole book: "+labels[i]);
                     action.setOnClickListener(v->download(i));row.addView(action,new LinearLayout.LayoutParams(dp(60),dp(56)));
                     row.setOnClickListener(v->select(i));row.setOnLongClickListener(v->{bookActions(i);return true;});return row;
                 }
@@ -1289,98 +1291,25 @@ public class PhonePlayerActivity extends Activity {
             ArrayList<Integer> candidates=new ArrayList<>(visibleBooks);
             if(rootFolder()&&search!=null&&search.getText().toString().trim().isEmpty()){candidates.clear();for(int i=0;i<ids.length;i++)candidates.add(i);}
             for(int i:candidates)if(canRefresh(i))available.add(i);
-            if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No available books to refresh. Pause queued downloads and connect online.",Toast.LENGTH_LONG).show();return;}
+            if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No available books to refresh. Connect online and switch away from any selected or already queued book.",Toast.LENGTH_LONG).show();return;}
             pickBooks("Select books to refresh",available,chosen->{
                 if(chosen.isEmpty())return;
                 new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refresh "+chosen.size()+" books?")
-                    .setMessage("Each selected book will be scanned and only changed pronunciations will be regenerated. Existing PC audio is kept separately; matching saved phone sentences are replaced only after verification. Unsaved sentences will use corrected PC audio on the next download.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Scan and refresh",(d,w)->runBatchRefresh(chosen)).show();
+                    .setMessage("Add selected books to the background queue. Only changed pronunciations will be regenerated; matching phone sentences are replaced after verification. You can listen to another book while refreshing.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Add to queue",(d,w)->enqueueRefresh(chosen)).show();
             });
         }
-        void runBatchRefresh(ArrayList<Integer> chosen){
-            final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean(false);
-            AlertDialog progress=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refreshing books").setMessage("Preparing...")
-                .setNegativeButton("Stop",null).setCancelable(false).create();
-            progress.setOnShowListener(d->progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{cancelled.set(true);progress.setMessage("Stopping after the current sentence...");v.setEnabled(false);}));
-            progress.show();
-            libraryLoader.submit(()->{int booksDone=0,corrections=0,local=0;Exception failure=null;
-                for(int i:chosen){
-                    if(cancelled.get()||!canRefresh(i))break;
-                    final int bookNumber=booksDone+1;final PronunciationRefreshPlan plan=new PronunciationRefreshPlan();
-                    try{
-                        while(!plan.complete&&!cancelled.get()&&canRefresh(i)){
-                            source.refreshPreviewPage(ids[i],plan);final int checked=plan.offset,total=plan.count;
-                            runOnUiThread(()->{if(progress.isShowing()&&!cancelled.get())progress.setMessage("Book "+bookNumber+" / "+chosen.size()+"\n"+labels[i]+"\nChecked "+checked+" / "+total+" sentences");});
-                        }
-                        if(cancelled.get()||!canRefresh(i)||!plan.complete)break;
-                        int done=0;java.util.List<Integer> affected=plan.ordinals();
-                        for(int n:affected){
-                            if(cancelled.get()||!canRefresh(i))break;
-                            if(source.refreshSaved(ids[i],location,plan,n))local++;corrections++;done++;
-                            final int current=done;
-                            runOnUiThread(()->{if(progress.isShowing()&&!cancelled.get())progress.setMessage("Book "+bookNumber+" / "+chosen.size()+"\n"+labels[i]+"\n"+current+" / "+affected.size()+" corrections");});
-                        }
-                        if(done!=affected.size())break;
-                        booksDone++;
-                    }catch(Exception e){failure=e;break;}
-                }
-                final int result=booksDone,changed=corrections,saved=local;final Exception errorResult=failure;
-                runOnUiThread(()->{if(progress.isShowing())progress.dismiss();if(closed||isDestroyed())return;initial=true;refreshStorage();
-                    if(errorResult!=null)error(errorResult);
-                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(result==chosen.size()?"Refresh complete":"Refresh paused")
-                        .setMessage(result+" / "+chosen.size()+" books checked. "+changed+" PC corrections ready; "+saved+" phone sentences refreshed. Unchanged audio and unfinished records were kept. Select the books again to resume.")
-                        .setPositiveButton("Done",null).show();
-                });
-            });
+        void enqueueRefresh(ArrayList<Integer> chosen){
+            ArrayList<DownloadQueue.Item> jobs=new ArrayList<>();
+            for(int i:chosen)if(canRefresh(i))jobs.add(new DownloadQueue.Item(ids[i],labels[i],true));
+            if(jobs.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No eligible books to refresh.",Toast.LENGTH_LONG).show();return;}
+            enqueue(jobs);
         }
         void scanRefresh(int i){
-            if(!canRefresh(i)){Toast.makeText(PhonePlayerActivity.this,"Connect online, switch away from this book and pause its queued download first.",Toast.LENGTH_LONG).show();return;}
-            final PronunciationRefreshPlan plan=new PronunciationRefreshPlan();
-            final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean(false);
-            AlertDialog scanning=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Check affected audio").setMessage("Checking pronunciation, without changing audio...")
-                .setNegativeButton("Cancel",null).setCancelable(false).create();
-            scanning.setOnShowListener(d->scanning.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{cancelled.set(true);scanning.setMessage("Stopping after the current check...");v.setEnabled(false);}));
-            scanning.show();
-            libraryLoader.submit(()->{try{
-                while(!plan.complete&&!cancelled.get()&&canRefresh(i)){
-                    source.refreshPreviewPage(ids[i],plan);final int checked=plan.offset,total=plan.count;
-                    runOnUiThread(()->{if(scanning.isShowing()&&!cancelled.get())scanning.setMessage("Checked "+checked+" / "+total+" sentences");});
-                }
-                runOnUiThread(()->{
-                    if(scanning.isShowing())scanning.dismiss();
-                    if(cancelled.get()||!canRefresh(i)||!plan.complete)return;
-                    if(plan.ordinals().isEmpty()){new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("No affected sentences").setMessage("No pronunciation change is needed for this book.").setPositiveButton("Done",null).show();return;}
-                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refresh affected audio?")
-                        .setMessage(labels[i]+"\n"+plan.ordinals().size()+" of "+plan.count+" sentences change. The PC stores corrected copies and replaces only matching saved phone audio. Deleted or missing phone copies will use the corrections on the next download. Reading progress and other audio are unchanged.")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Refresh",(d,w)->runRefresh(i,plan)).show();
-                });
-            }catch(Exception e){runOnUiThread(()->{if(scanning.isShowing())scanning.dismiss();if(!cancelled.get()&&!closed)error(e);});}});
-        }
-        void runRefresh(int i,PronunciationRefreshPlan plan){
-            if(!canRefresh(i))return;
-            final java.util.List<Integer> ordinals=plan.ordinals();
-            final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean(false);
-            AlertDialog progress=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refreshing affected audio").setMessage("0 / "+ordinals.size()+" sentences")
-                .setNegativeButton("Stop",null).setCancelable(false).create();
-            progress.setOnShowListener(d->progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{cancelled.set(true);progress.setMessage("Stopping after the current sentence...");v.setEnabled(false);}));
-            progress.show();
-            libraryLoader.submit(()->{int done=0,local=0;Exception failure=null;
-                for(int n:ordinals){
-                    if(cancelled.get()||!canRefresh(i))break;
-                    try{if(source.refreshSaved(ids[i],location,plan,n))local++;done++;}
-                    catch(Exception e){failure=e;break;}
-                    final int completed=done,saved=local;
-                    runOnUiThread(()->{if(progress.isShowing()&&!cancelled.get())progress.setMessage(completed+" / "+ordinals.size()+" PC corrections\n"+saved+" saved phone sentences refreshed");});
-                }
-                final int result=done,saved=local;final Exception errorResult=failure;
-                runOnUiThread(()->{if(progress.isShowing())progress.dismiss();if(closed||isDestroyed())return;
-                    known[i]=false;initial=true;refreshStorage();
-                    if(errorResult!=null)error(errorResult);
-                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(result==ordinals.size()?"Refresh complete":"Refresh paused")
-                        .setMessage(result+" / "+ordinals.size()+" PC corrections ready. "+saved+" phone sentences refreshed. Unchanged and unreplaced audio was kept. You can scan again to resume.")
-                        .setPositiveButton("Done",null).show();
-                });
-            });
+            if(!canRefresh(i)){Toast.makeText(PhonePlayerActivity.this,"Connect online, switch away from this book and remove any existing queued job first.",Toast.LENGTH_LONG).show();return;}
+            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refresh affected audio?")
+                .setMessage(labels[i]+"\nScan and regenerate only affected sentences in the background. Existing audio and reading progress are kept. Progress and pause/resume are available in the download queue.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Add to queue",(d,w)->{ArrayList<Integer> one=new ArrayList<>();one.add(i);enqueueRefresh(one);}).show();
         }
         void showStorage(int i){
             if(closed||busy||api!=source||i<0||i>=ids.length)return;
@@ -1423,16 +1352,16 @@ public class PhonePlayerActivity extends Activity {
             if(closed||api!=source||busy||changingVoice||i<0||i>=ids.length||!StoredAudio.validScope(ids[i]))return;
             PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;LibraryDownloadStatus local=stored[i];
             if(job.running&&job.matches(source.cacheHost,ids[i],location)){
-                new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(labels[i]).setMessage(job.status+(local.total>0?"\n"+local.saved+" / "+local.total+" book sentences stored ("+local.label()+").":""))
-                    .setPositiveButton("Close",null).setNegativeButton("Pause download",(d,w)->startService(new Intent(PhonePlayerActivity.this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL))).show();return;
+                new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(labels[i]).setMessage(job.status+(job.refresh?"\n"+job.percent()+" ("+job.done+" / "+job.total+" sentences)":local.total>0?"\n"+local.saved+" / "+local.total+" book sentences stored ("+local.label()+").":""))
+                    .setPositiveButton("Close",null).setNegativeButton(job.refresh?"Pause refresh":"Pause download",(d,w)->startService(new Intent(PhonePlayerActivity.this,PhoneDownloadService.class).setAction(PhoneDownloadService.CANCEL))).show();return;
             }
             if(!known[i]&&queueIndex(ids[i])<0){Toast.makeText(PhonePlayerActivity.this,"Checking saved audio. Please wait a moment.",Toast.LENGTH_SHORT).show();return;}
+            if(queueIndex(ids[i])>=0){showQueuedBook(ids[i],labels[i]);return;}
             if(local.stored()){
                 new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Stored offline").setMessage(labels[i]+"\n"+local.total+" / "+local.total+" sentences saved in "+source.cache.locationLabel()+(local.voice.isEmpty()?"":"\nSaved voice: "+local.voice)+". Available without the PC.")
                     .setPositiveButton("Done",null).setNeutralButton("Manage storage",(d,w)->showStorage(i))
                     .setNegativeButton(savedOnly?"Close":"Verify / repair",(d,w)->{if(!savedOnly)planDownload(ids[i],labels[i],labels[i],null,null);}).show();return;
             }
-            if(queueIndex(ids[i])>=0){showQueuedBook(ids[i],labels[i]);return;}
             if(savedOnly){Toast.makeText(PhonePlayerActivity.this,"Connect to the PC to download more audio.",Toast.LENGTH_LONG).show();return;}
             if(job.running||!queue.items().isEmpty()){
                 new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Add to download queue?").setMessage(labels[i]+" will download after the books ahead of it. Existing audio is reused.")
@@ -1451,7 +1380,7 @@ public class PhonePlayerActivity extends Activity {
         void enqueue(ArrayList<DownloadQueue.Item> chosen){
             if(closed||savedOnly||api!=source||!location.equals(source.cache.selectedLocation()))return;
             PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;DownloadQueue.Item active=null;
-            if(activeHere(job)&&job.whole&&!job.book.isEmpty())try{active=new DownloadQueue.Item(job.doc,job.book);}catch(Exception ignored){}
+            if(activeHere(job)&&job.whole&&!job.book.isEmpty())try{active=new DownloadQueue.Item(job.doc,job.book,job.refresh);}catch(Exception ignored){}
             if(!queue.enqueue(chosen,active)){Toast.makeText(PhonePlayerActivity.this,"Could not save queue (maximum 200 books).",Toast.LENGTH_LONG).show();return;}
             refreshQueue();if(!job.running)startQueue();else Toast.makeText(PhonePlayerActivity.this,activeHere(job)?"Added to download queue":"Queue saved. Resume after the other download finishes.",Toast.LENGTH_LONG).show();
         }
@@ -1490,7 +1419,7 @@ public class PhonePlayerActivity extends Activity {
         void showQueuedBook(String id,String label){
             PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
             if(activeHere(job)&&job.doc.equals(id)){Toast.makeText(PhonePlayerActivity.this,"Pause the active download before removing it.",Toast.LENGTH_LONG).show();return;}
-            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(label).setMessage("Queued for offline download. Removing it does not delete any saved audio.")
+            new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(label).setMessage("Queued for download or audio refresh. Removing it does not delete any saved audio.")
                 .setPositiveButton("Done",null).setNegativeButton("Remove",(d,w)->{PhoneDownloadService.Snapshot now=PhoneDownloadService.snapshot;if(activeHere(now)&&now.doc.equals(id)){Toast.makeText(PhonePlayerActivity.this,"Pause the active download first.",Toast.LENGTH_LONG).show();return;}if(queue.remove(id))refreshQueue();}).show();
         }
         void showQueue(){
@@ -1498,7 +1427,7 @@ public class PhonePlayerActivity extends Activity {
             if(queued.isEmpty()){pickQueueBooks();return;}
             final ArrayList<DownloadQueue.Item> items=new ArrayList<>(queued);ArrayList<String> labels=new ArrayList<>();
             for(int i=0;i<items.size();i++){DownloadQueue.Item item=items.get(i);boolean active=activeHere(job)&&item.doc.equals(job.doc);
-                labels.add((i+1)+". "+item.title+(active?" (downloading)":""));
+                labels.add((i+1)+". "+item.title+(item.refresh?" (refresh)":"")+(active||(item.refresh&&job.refresh&&job.matches(source.cacheHost,item.doc,location))?" - "+job.status+" "+job.percent():""));
             }
             labels.add("Clear queued books");
             boolean autoResume=savedOnly&&source.offline&&DownloadRecovery.offlinePending(PhonePlayerActivity.this,source.cacheHost,location)&&DownloadRecovery.offlineQueued(PhonePlayerActivity.this);
@@ -1517,6 +1446,14 @@ public class PhonePlayerActivity extends Activity {
         void refreshStorage(){
             if(closed||loading||isDestroyed()||api!=source||libraryLoader.isShutdown())return;
             loading=true;final PhoneDownloadService.Snapshot job=PhoneDownloadService.snapshot;
+            if(job.refresh&&previous!=job){
+                previous=job;
+                if(adapter!=null&&list!=null){
+                    int first=list.getFirstVisiblePosition();View child=list.getChildAt(0);int top=child==null?0:child.getTop();
+                    adapter.notifyDataSetChanged();
+                    if(scrollState==AbsListView.OnScrollListener.SCROLL_STATE_IDLE&&child!=null&&first>=0&&first<rowCount())list.setSelectionFromTop(first,top);
+                }
+            }
             final String active=job.running&&job.host.equals(source.cacheHost)&&job.location.equals(location)?job.doc:"";
             final String before=lastJob,playing=doc;final boolean all=initial;initial=false;lastJob=active;
             // Check the visible books first and publish small batches instead
@@ -1528,7 +1465,7 @@ public class PhonePlayerActivity extends Activity {
             for(int i=0;i<ids.length;i++)scan.add(i);
             final ArrayList<Integer> wanted=new ArrayList<>();
             final long nowMs=System.currentTimeMillis();
-            for(int i:scan)if(all||!known[i]||ids[i].equals(active)||ids[i].equals(before)||ids[i].equals(playing)||source.cache.libraryStatusDue(source.cacheHost,ids[i],location,nowMs))wanted.add(i);
+            for(int i:scan)if(all||!known[i]||(!job.refresh&&ids[i].equals(active))||(!active.equals(before)&&ids[i].equals(before))||ids[i].equals(playing)||source.cache.libraryStatusDue(source.cacheHost,ids[i],location,nowMs))wanted.add(i);
             libraryLoader.submit(()->{
                 java.util.HashMap<Integer,LibraryDownloadStatus> updates=new java.util.HashMap<>();final ArrayList<DownloadQueue.Item> nextQueue=queue.items();
                 long posted=SystemClock.elapsedRealtime();

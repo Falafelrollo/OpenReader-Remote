@@ -7,6 +7,12 @@ public final class DownloadQueueTest {
         DownloadQueue.Item a=book('a'),b=book('b'),c=book('c');
         DownloadQueue q=new DownloadQueue(Arrays.asList(a,b,a));check(q.size()==2&&q.first().equals(a));
         check(!q.append(a)&&q.append(c)&&q.index(c.doc)==2);
+        DownloadQueue.Item refresh=new DownloadQueue.Item(a.doc,a.title,true);
+        check(!a.equals(refresh)&&refresh.refresh&&!a.refresh);
+        check(!q.append(refresh)); // no simultaneous actions on the same book
+        DownloadQueue mixed=new DownloadQueue(Arrays.asList(refresh,b,c));
+        check(mixed.first().refresh&&mixed.remove(a.doc)&&!mixed.first().refresh);
+        mixed.prepend(refresh);check(mixed.list().get(0).refresh);
         q.prepend(b);check(q.first().equals(b)&&q.size()==3);
         check(q.remove(b.doc)&&q.first().equals(a));
         q.clearExcept(c.doc);check(q.size()==1&&q.first().equals(c));
