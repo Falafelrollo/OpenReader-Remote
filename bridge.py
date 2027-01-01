@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, hmac, http.server, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
+import argparse, hashlib, hmac, http.server, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
 from pathlib import Path
 
 STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
@@ -147,9 +147,29 @@ def skip_sentence(ident, direction):
 
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from phone_stream import PhoneStream, BackgroundBook, SID
+from phone_stream import PhoneStream, BackgroundBook, PronunciationRefresh, SID
 from update_channel import latest as latest_update, payload as update_payload, UpdateError
 PHONE=PhoneStream(api,APIError,doc_id,OPENER,read_json,save_json,STATE)
+
+_refresh_owner_cache=None
+def refresh_owner():
+    global _refresh_owner_cache
+    d=read_json(STATE/"oauth.json")
+    if not isinstance(d.get("client_id"),str) or not d.get("client_id"):raise APIError(401,{"error":"OpenReader authorization is required"})
+    grant=(d.get("base"),d["client_id"])
+    with LOCK:
+        if _refresh_owner_cache and _refresh_owner_cache[0]==grant:return _refresh_owner_cache[1]
+    result=api("/me");ident=result.get("id") if isinstance(result,dict) else None
+    if not isinstance(ident,str) or not ident or len(ident)>512:raise APIError(401,{"error":"OpenReader identity is unavailable"})
+    owner=hashlib.sha256((bridge_identity()+"\n"+ident).encode("utf-8")).hexdigest()
+    with LOCK:
+        current=read_json(STATE/"oauth.json")
+        if (current.get("base"),current.get("client_id"))!=grant:raise APIError(409,{"error":"OpenReader authorization changed."})
+        _refresh_owner_cache=(grant,owner)
+    return owner
+
+REFRESH=PronunciationRefresh(PHONE,api,APIError,STATE,refresh_owner,MAINTENANCE_LOCK,lambda:ensure_not_maintaining())
+PHONE.refresh_cache=REFRESH
 
 def background_read_session(ident,plan,scope):
     # A real phone player owns the live session. Never re-prepare it;
@@ -280,6 +300,7 @@ def maintenance(body):
             return {"locked":False}
         if phone_busy():raise APIError(409,{"error":{"code":"PHONE_SESSION_ACTIVE","message":"Phone playback is active. Pause and wait for the connection to close."}})
         if BACKGROUND.busy():raise APIError(409,{"error":{"code":"BACKGROUND_TRANSFER_ACTIVE","message":"A background book download is active. Pause it and wait for the transfer to become idle."}})
+        if REFRESH.busy():raise APIError(409,{"error":{"code":"PRONUNCIATION_REFRESH_ACTIVE","message":"Wait for the current pronunciation correction to finish."}})
         # Keep the maintenance gate across the actual bridge process restart.
         # It expires if the manager crashes before it can unlock the new process.
         save_json(manager_dir()/"maintenance.json",{"until":time.time()+60})
@@ -446,6 +467,9 @@ def dispatch(method,path,body=None):
         ident=match.group(1)
         if method=="GET":return voice_details(ident)
         if method=="POST":return change_voice(ident,body)
+    if path in ("/v1/phone/refresh-preview","/v1/phone/refresh-segment"):
+        if method!="POST":raise APIError(400,{"error":"Invalid refresh request"})
+        return REFRESH.preview(body) if path.endswith("refresh-preview") else REFRESH.render(body)
     if path in ("/v1/phone/background-start","/v1/phone/background-ready","/v1/phone/background-stop"):
         if method!="POST" or not isinstance(body,dict):raise APIError(400,{"error":"Invalid background request"})
         if path.endswith("background-start"):

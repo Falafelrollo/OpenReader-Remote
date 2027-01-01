@@ -101,11 +101,141 @@ def sentence_header(text):
     encoded=base64.b64encode(gzip.compress(text.encode("utf-8"),mtime=0)).decode("ascii")
     return encoded if len(encoded)<=2500 else None
 
+REFRESH_REVISION="kokoro-medial-apostrophes-v1"
+HEX64=re.compile(r"[a-f0-9]{64}\Z")
+
+class PronunciationRefresh:
+    """Bridge-owned correction cache; canonical OpenReader audio remains intact."""
+    def __init__(self,phone,api,api_error,state,owner,gate,ensure_available):
+        self.phone,self.api,self.error=phone,api,api_error
+        self.state,self.owner=state,owner
+        self.gate,self.ensure_available=gate,ensure_available
+        self.lock=threading.RLock();self.job=None;self.active=False
+    def fail(self,status,message):
+        raise self.error(status,{"error":message})
+    @contextmanager
+    def operation(self):
+        with self.gate:
+            self.ensure_available()
+            with self.lock:
+                if self.active:self.fail(423,"Another pronunciation refresh is running.")
+                self.active=True
+        try:yield
+        finally:
+            with self.lock:self.active=False
+    def busy(self):
+        with self.lock:return self.active
+    def path(self,doc,scope,n,owner=None):
+        owner=owner or self.owner()
+        if not all(isinstance(v,str) and HEX64.fullmatch(v) for v in (owner,doc,scope)) or type(n) is not int or n<0:return None
+        return self.state/"pronunciation-refresh-v1"/owner/doc/scope/(str(n)+".json")
+    def _checked(self,record,n,key,text,scope,identity=None):
+        try:
+            if not isinstance(record,dict) or record.get("revision")!=REFRESH_REVISION or record.get("scope")!=scope or record.get("ordinal")!=n or record.get("segmentKey")!=key:return None
+            if identity is not None and record.get("identity")!=identity:return None
+            if not isinstance(text,str) or not text or record.get("textHash")!=hashlib.sha256(text.encode("utf-8")).hexdigest():return None
+            data=record.get("audio")
+            if not isinstance(data,str) or len(data)>4_266_672:return None
+            raw=base64.b64decode(data,validate=True)
+            if not 4<=len(raw)<=3_200_000 or record.get("audioHash")!=hashlib.sha256(raw).hexdigest():return None
+            duration=record.get("durationMs")
+            if type(duration) not in (int,float) or not 0<duration<=180000:return None
+            if exact_mp3_segment(raw,duration)!=raw:return None
+            alignment=record.get("alignment")
+            if not isinstance(alignment,dict) or alignment.get("sentence")!=text:return None
+            timing=word_timing_header({"ordinal":n,"alignment":alignment},n,duration)
+            if not timing:return None
+            return raw,timing,sentence_header(text)
+        except (ValueError,TypeError,UnicodeError,OverflowError,OSError):return None
+    def read(self,doc,scope,n,key,text,identity=None,owner=None):
+        try:
+            if not (self.state/"pronunciation-refresh-v1").is_dir():return None
+            path=self.path(doc,scope,n,owner)
+            if path is None or not path.is_file() or path.stat().st_size>6_000_000:return None
+            record=json.loads(path.read_text(encoding="utf-8"))
+            result=self._checked(record,n,key,text,scope,identity)
+            return (record,*result) if result else None
+        except (OSError,ValueError,AttributeError,self.error):return None
+    def overlay(self,doc,scope,n,key,text,identity):
+        if not isinstance(identity,str) or not HEX64.fullmatch(identity):return None
+        found=self.read(doc,scope,n,key,text,identity)
+        if found is None:return None
+        _,raw,timing,sentence=found
+        return raw,timing,sentence
+    def get_job(self,token):
+        with self.lock:j=self.job
+        if not isinstance(token,str) or not TOKEN.fullmatch(token) or not j or token!=j["token"] or j["owner"]!=self.owner() or time.monotonic()-j["last"]>3600:
+            self.fail(409,"Refresh selection expired. Scan the book again.")
+        j["last"]=time.monotonic()
+        return j
+    def preview(self,body):
+        if not isinstance(body,dict) or set(body)-{"documentId","token","offset"}:self.fail(400,"Invalid refresh selection")
+        offset=body.get("offset",0)
+        if type(offset) is not int or offset<0:self.fail(400,"Invalid preview page")
+        with self.operation():
+            if offset==0 and not body.get("token"):
+                doc=self.phone.doc_id(body.get("documentId"))
+                plan,keys,voice=self.phone.plan(doc)
+                rows={x["ordinal"]:x.get("text","") for x in plan["segments"] if x.get("ordinal") in keys}
+                scope=render_scope(doc,keys,rows,voice)
+                if not scope:self.fail(409,"Book is not prepared")
+                prepared_identity=plan.get("pronunciationRefreshIdentity")
+                if not isinstance(prepared_identity,str) or not HEX64.fullmatch(prepared_identity):self.fail(409,"Selective refresh requires compatible local Kokoro Desktop support.")
+                j={"token":secrets.token_urlsafe(24),"owner":self.owner(),"doc":doc,"scope":scope,"planId":plan["planId"],"planSignature":plan["planSignature"],
+                    "keys":keys,"texts":rows,"offset":0,"identity":prepared_identity,"ordinals":set(),"last":time.monotonic(),"done":False}
+                with self.lock:self.job=j
+            else:
+                j=self.get_job(body.get("token"))
+                if j["doc"]!=body.get("documentId") or j["offset"]!=offset or j["done"]:self.fail(409,"Refresh preview changed")
+            try:r=self.api("/documents/"+j["doc"]+"/playback/pronunciation-refresh",{"planId":j["planId"],"planSignature":j["planSignature"],"action":"preview","offset":offset})
+            except self.error as e:
+                if e.status in (404,405):self.fail(409,"Selective refresh requires a compatible OpenReader Desktop update.")
+                raise
+            if not isinstance(r,dict) or r.get("revision")!=REFRESH_REVISION or not isinstance(r.get("identity"),str) or not HEX64.fullmatch(r["identity"]) or r.get("count")!=len(j["keys"]):
+                self.fail(409,"Refresh plan or pronunciation revision does not match")
+            if j["identity"]!=r["identity"]:self.fail(409,"Book or voice changed during preview")
+            ordinals=r.get("ordinals");next_offset=r.get("nextOffset")
+            if not isinstance(ordinals,list) or len(ordinals)>256 or any(type(n) is not int or n not in j["keys"] for n in ordinals) or (next_offset is not None and (type(next_offset) is not int or not offset<next_offset<=len(j["keys"]))):
+                self.fail(502,"Invalid pronunciation refresh preview")
+            if j["owner"]!=self.owner():self.fail(409,"OpenReader authorization changed.")
+            j["identity"]=r["identity"];j["ordinals"].update(ordinals);j["offset"]=next_offset;j["done"]=next_offset is None
+            return {"token":j["token"],"renderScope":j["scope"],"revision":REFRESH_REVISION,"count":r["count"],"ordinals":ordinals,"nextOffset":next_offset}
+    def render(self,body):
+        if not isinstance(body,dict) or not {"token","ordinal"}.issubset(body) or set(body)-{"token","ordinal","includeAudio"} or type(body.get("includeAudio",True)) is not bool:self.fail(400,"Invalid refresh request")
+        with self.operation():
+            j=self.get_job(body["token"]);n=body["ordinal"]
+            if not j["done"] or type(n) is not int or n not in j["ordinals"]:self.fail(400,"Sentence was not selected by the completed preview")
+            found=self.read(j["doc"],j["scope"],n,j["keys"][n],j["texts"][n],j["identity"],j["owner"])
+            if found:
+                record,raw,timing,sentence=found
+            else:
+                record=self.api("/documents/"+j["doc"]+"/playback/pronunciation-refresh",{"planId":j["planId"],"planSignature":j["planSignature"],"action":"render","identity":j["identity"],"ordinal":n})
+                if not isinstance(record,dict):self.fail(502,"Invalid correction response")
+                record={**record,"scope":j["scope"]}
+                result=self._checked(record,n,j["keys"][n],j["texts"][n],j["scope"],j["identity"])
+                if result is None:self.fail(502,"Corrected audio or timings failed verification; original kept.")
+                if j["owner"]!=self.owner():self.fail(409,"OpenReader authorization changed.")
+                raw,timing,sentence=result
+                path=self.path(j["doc"],j["scope"],n,j["owner"]);path.parent.mkdir(parents=True,exist_ok=True)
+                import shutil
+                if shutil.disk_usage(path.parent).free < 128*1024*1024+len(raw)*2:self.fail(507,"PC storage is too low to safely save a correction.")
+                tmp=path.with_name(path.name+"."+secrets.token_hex(8)+".tmp")
+                try:
+                    with tmp.open("w",encoding="utf-8") as out:
+                        json.dump(record,out,ensure_ascii=False,separators=(",",":"));out.flush()
+                        import os
+                        os.fsync(out.fileno())
+                    tmp.replace(path)
+                finally:
+                    if tmp.exists():tmp.unlink()
+            return {"renderScope":j["scope"],"revision":REFRESH_REVISION,"ordinal":n,"textHash":record["textHash"],
+                "audioHash":record["audioHash"],**({"audio":record["audio"],"wordTiming":timing} if body.get("includeAudio",True) else {})}
+
 class PhoneStream:
     def __init__(self,api,api_error,doc_id,opener,read_json,save_json,state):
         self.api,self.error,self.doc_id,self.opener=api,api_error,doc_id,opener
         self.read_json,self.save_json,self.state=read_json,save_json,state
-        self.lock=threading.RLock();self.session=None;self.text_cache=None;self.closing=0
+        self.lock=threading.RLock();self.session=None;self.text_cache=None;self.closing=0;self.refresh_cache=None
     def fail(self,status,msg): raise self.error(status,{"error":msg})
     def ordinal(self,v):
         if type(v) is not int or not 0<=v<=10_000_000: self.fail(400,"Invalid sentence position")
@@ -221,7 +351,7 @@ class PhoneStream:
         if not SID.fullmatch(sid) or not s0.get("sessionInstanceId"):self.fail(502,"OpenReader did not return a valid playback session")
         try:url=signed_audio_url(s0["audioUrl"],sid,ordinal)
         except (ValueError,KeyError):self.fail(502,"OpenReader returned an unexpected worker audio address")
-        s={"download":download,"end":download_end,"scope":scope,"texts":text_rows,"token":secrets.token_urlsafe(24),"sid":sid,"doc":ident,"instance":s0["sessionInstanceId"],"path":f"/documents/{ident}/playback/sessions/{sid}","start":ordinal,"ordinal":ordinal,"keys":keys,"count":max(keys)+1,"url":url,"last":time.monotonic(),"lastSaved":0}
+        s={"download":download,"end":download_end,"scope":scope,"refreshIdentity":plan.get("pronunciationRefreshIdentity"),"texts":text_rows,"token":secrets.token_urlsafe(24),"sid":sid,"doc":ident,"instance":s0["sessionInstanceId"],"path":f"/documents/{ident}/playback/sessions/{sid}","start":ordinal,"ordinal":ordinal,"keys":keys,"count":max(keys)+1,"url":url,"last":time.monotonic(),"lastSaved":0}
         with self.lock:self.session=s
         try:self.cursor(s,True,True)
         except Exception:
@@ -271,6 +401,12 @@ class PhoneStream:
             s["ordinal"]=n
         elif n not in s["keys"] or n<s["start"] or n>s["ordinal"]+12:self.fail(400,"Invalid audio segment")
         self.cursor(s,True,True)
+        corrected=self.refresh_cache.overlay(s["doc"],s["scope"],n,s["keys"].get(n),s["texts"].get(n),s.get("refreshIdentity")) if self.refresh_cache else None
+        if corrected:
+            raw,timing,sentence=corrected
+            if with_cache:return raw,timing,s["scope"],sentence
+            if with_timing:return raw,timing
+            return raw
         deadline=time.monotonic()+35
         while True:
             self.current(token)
@@ -474,12 +610,12 @@ class BackgroundBook:
             for k in ("model","voice","modelSpeed"):
                 if voice.get(k) is not None:settings[k]=voice[k]
             path=f"/documents/{ident}/audiobooks"
-            result=self.api(path,settings)
+            result=self.api(path,{**settings,"retrySkipped":True} if plan.get("pronunciationRefreshIdentity") else settings)
             aid=result.get("id","")
             if not isinstance(aid,str) or not SID.fullmatch(aid):self.fail(502,"Invalid audiobook job")
             if old:self.drop_group(old)
             self.job={"token":secrets.token_urlsafe(24),"doc":ident,"scope":scope,"count":count,"keys":keys,"texts":texts,
-                "plan":plan,"sid":"tts-export-document-"+match[1],"settings":settings,"path":path,"aid":aid,
+                "plan":plan,"refreshIdentity":plan.get("pronunciationRefreshIdentity"),"sid":"tts-export-document-"+match[1],"settings":settings,"path":path,"aid":aid,
                 "groups":{},"artifacts":{},"file":None,"index":{},"loaded":-1,"rendered":0,"watches":{}}
             self._publish_lease(self.job)
             return {"token":self.job["token"],"renderScope":scope,"count":count}
@@ -638,6 +774,11 @@ class BackgroundBook:
     def _segment(self,token,n):
         with self.lock:
             j=self.current(token)
+            corrected=getattr(self.phone,"refresh_cache",None)
+            corrected=corrected.overlay(j["doc"],j["scope"],n,j["keys"].get(n),j["texts"].get(n),j.get("refreshIdentity")) if isinstance(corrected,PronunciationRefresh) else None
+            if corrected:
+                raw,timing,sentence=corrected
+                return raw,timing,j["scope"],sentence
             match=next(((i,*g) for i,g in j["groups"].items() if g[0]<=n<g[1]),None)
             if match is None:self.fail(503,"Background chapter is still rendering.")
             i,start,end,url=match

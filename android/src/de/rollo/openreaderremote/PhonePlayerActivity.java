@@ -1170,8 +1170,8 @@ public class PhonePlayerActivity extends Activity {
         }
         void bookActions(int i){
             if(closed||source!=api||i<0||i>=ids.length)return;
-            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle(labels[i]).setItems(new String[]{"Move to folder","Manage saved audio"},(d,n)->{
-                if(n==0){ArrayList<Integer> one=new ArrayList<>();one.add(i);chooseDestination(one);}else showStorage(i);
+            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle(labels[i]).setItems(new String[]{"Move to folder","Manage saved audio","Refresh affected audio"},(d,n)->{
+                if(n==0){ArrayList<Integer> one=new ArrayList<>();one.add(i);chooseDestination(one);}else if(n==1)showStorage(i);else scanRefresh(i);
             }).setNegativeButton("Close",null).show();
         }
         void manageFolders(){
@@ -1186,7 +1186,8 @@ public class PhonePlayerActivity extends Activity {
             if(!visibleBooks.isEmpty()){
                 choices.add("Select books to move");actions.add(()->pickBooks("Select books to move",new ArrayList<>(visibleBooks),this::chooseDestination));
             }
-            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle("Manage folders").setItems(choices.toArray(new String[0]),(d,n)->actions.get(n).run()).setNegativeButton("Close",null).show();
+            if(!savedOnly){choices.add("Refresh affected audio in books");actions.add(this::pickRefreshBooks);}
+            new PopupLists.Builder(PhonePlayerActivity.this,appearance).setTitle("Manage library").setItems(choices.toArray(new String[0]),(d,n)->actions.get(n).run()).setNegativeButton("Close",null).show();
         }
         void folderActions(String id){
             if(closed||!LibraryFolders.validId(id)||!folders.exists(id))return;
@@ -1278,6 +1279,108 @@ public class PhonePlayerActivity extends Activity {
             PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;
             if(id.equals(PhonePlaybackService.snapshot.doc)||activeHere(d)&&id.equals(d.doc))return true;
             for(DownloadQueue.Item item:queue.items())if(item.doc.equals(id))return true;return false;
+        }
+        boolean canRefresh(int i){
+            return !closed&&!savedOnly&&api==source&&location.equals(source.cache.selectedLocation())
+                &&!source.cache.offline()&&!storageBlocked(ids[i]);
+        }
+        void pickRefreshBooks(){
+            ArrayList<Integer> available=new ArrayList<>();
+            ArrayList<Integer> candidates=new ArrayList<>(visibleBooks);
+            if(rootFolder()&&search!=null&&search.getText().toString().trim().isEmpty()){candidates.clear();for(int i=0;i<ids.length;i++)candidates.add(i);}
+            for(int i:candidates)if(canRefresh(i))available.add(i);
+            if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No available books to refresh. Pause queued downloads and connect online.",Toast.LENGTH_LONG).show();return;}
+            pickBooks("Select books to refresh",available,chosen->{
+                if(chosen.isEmpty())return;
+                new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refresh "+chosen.size()+" books?")
+                    .setMessage("Each selected book will be scanned and only changed pronunciations will be regenerated. Existing PC audio is kept separately; matching saved phone sentences are replaced only after verification. Unsaved sentences will use corrected PC audio on the next download.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Scan and refresh",(d,w)->runBatchRefresh(chosen)).show();
+            });
+        }
+        void runBatchRefresh(ArrayList<Integer> chosen){
+            final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean(false);
+            AlertDialog progress=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refreshing books").setMessage("Preparing...")
+                .setNegativeButton("Stop",null).setCancelable(false).create();
+            progress.setOnShowListener(d->progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{cancelled.set(true);progress.setMessage("Stopping after the current sentence...");v.setEnabled(false);}));
+            progress.show();
+            libraryLoader.submit(()->{int booksDone=0,corrections=0,local=0;Exception failure=null;
+                for(int i:chosen){
+                    if(cancelled.get()||!canRefresh(i))break;
+                    final int bookNumber=booksDone+1;final PronunciationRefreshPlan plan=new PronunciationRefreshPlan();
+                    try{
+                        while(!plan.complete&&!cancelled.get()&&canRefresh(i)){
+                            source.refreshPreviewPage(ids[i],plan);final int checked=plan.offset,total=plan.count;
+                            runOnUiThread(()->{if(progress.isShowing()&&!cancelled.get())progress.setMessage("Book "+bookNumber+" / "+chosen.size()+"\n"+labels[i]+"\nChecked "+checked+" / "+total+" sentences");});
+                        }
+                        if(cancelled.get()||!canRefresh(i)||!plan.complete)break;
+                        int done=0;java.util.List<Integer> affected=plan.ordinals();
+                        for(int n:affected){
+                            if(cancelled.get()||!canRefresh(i))break;
+                            if(source.refreshSaved(ids[i],location,plan,n))local++;corrections++;done++;
+                            final int current=done;
+                            runOnUiThread(()->{if(progress.isShowing()&&!cancelled.get())progress.setMessage("Book "+bookNumber+" / "+chosen.size()+"\n"+labels[i]+"\n"+current+" / "+affected.size()+" corrections");});
+                        }
+                        if(done!=affected.size())break;
+                        booksDone++;
+                    }catch(Exception e){failure=e;break;}
+                }
+                final int result=booksDone,changed=corrections,saved=local;final Exception errorResult=failure;
+                runOnUiThread(()->{if(progress.isShowing())progress.dismiss();if(closed||isDestroyed())return;initial=true;refreshStorage();
+                    if(errorResult!=null)error(errorResult);
+                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(result==chosen.size()?"Refresh complete":"Refresh paused")
+                        .setMessage(result+" / "+chosen.size()+" books checked. "+changed+" PC corrections ready; "+saved+" phone sentences refreshed. Unchanged audio and unfinished records were kept. Select the books again to resume.")
+                        .setPositiveButton("Done",null).show();
+                });
+            });
+        }
+        void scanRefresh(int i){
+            if(!canRefresh(i)){Toast.makeText(PhonePlayerActivity.this,"Connect online, switch away from this book and pause its queued download first.",Toast.LENGTH_LONG).show();return;}
+            final PronunciationRefreshPlan plan=new PronunciationRefreshPlan();
+            final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean(false);
+            AlertDialog scanning=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Check affected audio").setMessage("Checking pronunciation, without changing audio...")
+                .setNegativeButton("Cancel",null).setCancelable(false).create();
+            scanning.setOnShowListener(d->scanning.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{cancelled.set(true);scanning.setMessage("Stopping after the current check...");v.setEnabled(false);}));
+            scanning.show();
+            libraryLoader.submit(()->{try{
+                while(!plan.complete&&!cancelled.get()&&canRefresh(i)){
+                    source.refreshPreviewPage(ids[i],plan);final int checked=plan.offset,total=plan.count;
+                    runOnUiThread(()->{if(scanning.isShowing()&&!cancelled.get())scanning.setMessage("Checked "+checked+" / "+total+" sentences");});
+                }
+                runOnUiThread(()->{
+                    if(scanning.isShowing())scanning.dismiss();
+                    if(cancelled.get()||!canRefresh(i)||!plan.complete)return;
+                    if(plan.ordinals().isEmpty()){new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("No affected sentences").setMessage("No pronunciation change is needed for this book.").setPositiveButton("Done",null).show();return;}
+                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refresh affected audio?")
+                        .setMessage(labels[i]+"\n"+plan.ordinals().size()+" of "+plan.count+" sentences change. The PC stores corrected copies and replaces only matching saved phone audio. Deleted or missing phone copies will use the corrections on the next download. Reading progress and other audio are unchanged.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Refresh",(d,w)->runRefresh(i,plan)).show();
+                });
+            }catch(Exception e){runOnUiThread(()->{if(scanning.isShowing())scanning.dismiss();if(!cancelled.get()&&!closed)error(e);});}});
+        }
+        void runRefresh(int i,PronunciationRefreshPlan plan){
+            if(!canRefresh(i))return;
+            final java.util.List<Integer> ordinals=plan.ordinals();
+            final java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean(false);
+            AlertDialog progress=new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refreshing affected audio").setMessage("0 / "+ordinals.size()+" sentences")
+                .setNegativeButton("Stop",null).setCancelable(false).create();
+            progress.setOnShowListener(d->progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v->{cancelled.set(true);progress.setMessage("Stopping after the current sentence...");v.setEnabled(false);}));
+            progress.show();
+            libraryLoader.submit(()->{int done=0,local=0;Exception failure=null;
+                for(int n:ordinals){
+                    if(cancelled.get()||!canRefresh(i))break;
+                    try{if(source.refreshSaved(ids[i],location,plan,n))local++;done++;}
+                    catch(Exception e){failure=e;break;}
+                    final int completed=done,saved=local;
+                    runOnUiThread(()->{if(progress.isShowing()&&!cancelled.get())progress.setMessage(completed+" / "+ordinals.size()+" PC corrections\n"+saved+" saved phone sentences refreshed");});
+                }
+                final int result=done,saved=local;final Exception errorResult=failure;
+                runOnUiThread(()->{if(progress.isShowing())progress.dismiss();if(closed||isDestroyed())return;
+                    known[i]=false;initial=true;refreshStorage();
+                    if(errorResult!=null)error(errorResult);
+                    new AlertDialog.Builder(PhonePlayerActivity.this).setTitle(result==ordinals.size()?"Refresh complete":"Refresh paused")
+                        .setMessage(result+" / "+ordinals.size()+" PC corrections ready. "+saved+" phone sentences refreshed. Unchanged and unreplaced audio was kept. You can scan again to resume.")
+                        .setPositiveButton("Done",null).show();
+                });
+            });
         }
         void showStorage(int i){
             if(closed||busy||api!=source||i<0||i>=ids.length)return;

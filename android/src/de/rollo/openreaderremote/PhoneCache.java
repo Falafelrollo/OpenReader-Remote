@@ -197,6 +197,18 @@ final class PhoneCache {
             if(ok){coverage.written(f,record.scope,record.ordinal);textMemo.remember(f,record.scope,record.ordinal,record.text);}return ok;
         }catch(Exception e){return false;}
     }
+    /** Only replace the same previously validated local record. Cancellation,
+     * storage/voice change, failed checksum or a write failure leaves it intact. */
+    synchronized boolean replaceRefresh(String host,String id,String location,StoredAudio old,StoredAudio replacement){
+        if(!location.equals(selectedLocation())||old==null||replacement==null||!old.scope.equals(replacement.scope)||
+            old.ordinal!=replacement.ordinal||!old.text.equals(replacement.text)||replacement.timing==null)return false;
+        try{
+            StoredAudio current=read(host,id,old.scope,old.ordinal);
+            if(current==null||!java.util.Arrays.equals(current.encode(),old.encode()))return false;
+            if(java.util.Arrays.equals(current.encode(),replacement.encode()))return true;
+            return save(host,id,replacement,true);
+        }catch(Exception e){return false;}
+    }
     synchronized void invalidate(String host,String id,String render,int n){
         if(!StoredAudio.validScope(render))return;try{File f=audio(host,id,render,n);invalidateLibrary(host,selectedLocation(),id);long len=f.length();if(f.delete()&&used>=0)used=Math.max(0,used-len);coverage.forget(f);textMemo.forget(f);}catch(Exception ignored){}
     }

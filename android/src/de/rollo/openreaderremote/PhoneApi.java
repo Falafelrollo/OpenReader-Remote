@@ -211,6 +211,44 @@ final class PhoneApi {
             return j;
         }finally{c.disconnect();}
     }
+    void refreshPreviewPage(String id,PronunciationRefreshPlan plan)throws Exception{
+        JSONObject body=data("documentId",voiceDocument(id),"offset",plan.offset);
+        if(!plan.token.isEmpty())body.put("token",plan.token);
+        JSONObject r=req("/v1/phone/refresh-preview",body,120000);
+        JSONArray rows=r.getJSONArray("ordinals");ArrayList<Integer> values=new ArrayList<>();
+        if(rows.length()>256)throw new IOException("Refresh preview too large");
+        for(int i=0;i<rows.length();i++)values.add(rows.getInt(i));
+        plan.add(r.getString("token"),r.getString("renderScope"),r.getString("revision"),r.getInt("count"),
+            r.isNull("nextOffset")?-1:r.getInt("nextOffset"),values);
+    }
+    /** A removed phone book is still refreshed on the PC. Replace only local
+     * audio already present in the selected render; never delete or fill gaps. */
+    boolean refreshSaved(String id,String location,PronunciationRefreshPlan plan,int n)throws Exception{
+        if(!location.equals(cache.selectedLocation())||!plan.complete||n<0||n>=plan.count)throw new IOException("Refresh selection changed");
+        StoredAudio old=cache.read(cacheHost,id,plan.scope,n);
+        JSONObject r=req("/v1/phone/refresh-segment",data("token",plan.token,"ordinal",n,"includeAudio",old!=null),120000);
+        if(!plan.scope.equals(r.optString("renderScope"))||!PronunciationRefreshPlan.REVISION.equals(r.optString("revision"))||n!=r.optInt("ordinal",-1))
+            throw new IOException("The PC returned a different refresh selection");
+        if(!StoredAudio.validScope(r.optString("audioHash"))||!StoredAudio.validScope(r.optString("textHash")))throw new IOException("Invalid correction checksum");
+        if(old==null)return false; // PC correction is ready; avoid transferring an unsaved sentence.
+        String encoded=r.getString("audio");
+        if(encoded.length()>4266672)throw new IOException("Corrected audio too large");
+        byte[] audio=java.util.Base64.getDecoder().decode(encoded);
+        if(audio.length<4||audio.length>StoredAudio.MAX_AUDIO||!java.util.Arrays.equals(StoredAudio.hash(audio),hex(r.getString("audioHash"))))
+            throw new IOException("Corrected audio failed its checksum");
+        String textHash=r.getString("textHash");
+        WordTiming timing=decodeWordTiming(r.getString("wordTiming"),n);
+        if(timing==null||!timing.hash.equals(textHash))throw new IOException("Corrected word timings unavailable");
+        if(!location.equals(cache.selectedLocation()))throw new IOException("Storage location changed");
+        if(!WordTiming.digest(old.text).equals(textHash)||!timing.matches(old.text))throw new IOException("Saved sentence text changed");
+        if(!cache.replaceRefresh(cacheHost,id,location,old,new StoredAudio(plan.scope,n,old.text,audio,timing)))
+            throw new IOException("Could not replace the saved sentence. Original kept.");
+        return true;
+    }
+    private static byte[] hex(String value)throws IOException{
+        if(!StoredAudio.validScope(value))throw new IOException("Invalid correction checksum");
+        byte[] bytes=new byte[32];for(int i=0;i<bytes.length;i++)bytes[i]=(byte)Integer.parseInt(value.substring(i*2,i*2+2),16);return bytes;
+    }
     static final class AudioSegment {
         final byte[] audio;final WordTiming timing;final boolean stored;
         AudioSegment(byte[] audio,WordTiming timing,boolean stored){this.audio=audio;this.timing=timing;this.stored=stored;}
