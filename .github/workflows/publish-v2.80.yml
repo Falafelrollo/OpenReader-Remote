@@ -1,0 +1,65 @@
+name: Publish signed Android v2.80
+on:
+  push:
+    branches: [release/v2.80]
+permissions:
+  contents: read
+concurrency:
+  group: openreader-bridge-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0d65832cfa0bf32c1e11d34bce2969ff6017b0f3
+          persist-credentials: false
+      - name: Verify and publish signed Android assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source=0d65832cfa0bf32c1e11d34bce2969ff6017b0f3
+          test "$(git rev-parse HEAD)" = "$source"
+          test "$(git rev-parse 'HEAD^{tree}')" = "24d73341999eb55e0b9f2a15dbe2889d229143a8"
+          work=$(mktemp -d)
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/90b0b0860d8be9042ae1305950c989701b39e23e" --jq .content | base64 --decode > "$work/OpenReader-Remote.apk"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/e022698be6793c5091d7f3f644a007e6bab3e4ab" --jq .content | base64 --decode > "$work/update.json"
+          verify_assets() {
+            (cd "$1" && printf '%s\n' '01fcf5a18f519a8a7d38549d13f997884ac546cbe8983c337070a083fe45be63  OpenReader-Remote.apk' '8575a5c348d4b56217ab3af086d2128a66298d7b4021f714d640f8570fab6e35  update.json' | sha256sum -c -)
+            python3 - "$1" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          assert (root / "OpenReader-Remote.apk").stat().st_size == 283848
+          assert json.loads((root / "update.json").read_text()) == {
+              "package": "de.rollo.openreaderremote", "versionCode": 84, "versionName": "2.80",
+              "sha256": "01fcf5a18f519a8a7d38549d13f997884ac546cbe8983c337070a083fe45be63",
+              "size": 283848, "commit": "0d65832cfa0bf32c1e11d34bce2969ff6017b0f3"}
+          PY
+          }
+          guard_latest() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name | python3 -c 'import re,sys; v=sys.stdin.read().strip(); m=re.fullmatch(r"v(\d+)\.(\d+)(?:\.(\d+))?",v); assert m and tuple(int(x or 0) for x in m.groups()) <= (2,80,0), "Cannot verify latest or newer Android release already exists"'
+          }
+          verify_assets "$work"
+          guard_latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$source"
+          pc_before=$(mktemp -d)
+          gh release download bridge-channel --repo "$GITHUB_REPOSITORY" --pattern bridge-channel.json --dir "$pc_before"
+          if ! gh release view v2.80 --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            gh release create v2.80 "$work/OpenReader-Remote.apk" "$work/update.json" LICENSE NOTICE --repo "$GITHUB_REPOSITORY" --target "$source" --title 'OpenReader Remote v2.80' --notes 'Selective pronunciation refresh can now run while you listen to the same book. The active sentence, four upcoming buffered clips and in-flight playback loads are deferred; other affected clips are corrected first, then deferred clips are retried automatically as playback advances or parks. Existing decoder bytes, word timings, reading progress and manual pause/resume remain intact. PC bridge v2.77 remains sufficient. All eight hosted regression jobs and 48 Android JVM test programs passed; physical phone validation pending.' --latest=false
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v2.80" --jq .sha)" = "$source"
+          verify=$(mktemp -d)
+          gh release download v2.80 --repo "$GITHUB_REPOSITORY" --pattern OpenReader-Remote.apk --pattern update.json --dir "$verify"
+          verify_assets "$verify"
+          guard_latest
+          gh release edit v2.80 --repo "$GITHUB_REPOSITORY" --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v2.80
+          pc_after=$(mktemp -d)
+          gh release download bridge-channel --repo "$GITHUB_REPOSITORY" --pattern bridge-channel.json --dir "$pc_after"
+          cmp "$pc_before/bridge-channel.json" "$pc_after/bridge-channel.json"
