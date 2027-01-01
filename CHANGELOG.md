@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.77 (development preview)
+- Optional selective pronunciation refresh for local English Kokoro on compatible Desktop builds. Scan selected books for affected sentences, regenerate only those clips and retain existing good phone audio and the original Desktop library. Requires PC bridge 2.77 and a compatible Desktop fork or future upstream version.
+- Test bridge mode uses isolated pairing, state and loopback port 8771. Correction requests have explicit timeouts and retryable errors; no change to ordinary playback timeouts.
+
 ## 2.76 (development preview)
 - Swipe left on Player to open Options, or right on Options to return to Player. Only the main screens support this gesture; Read-along, Remote, vertical scrolling, sliders and system back gestures are unchanged.
 - Restore current-book focus when opening Library: select the book's virtual folder (or root if unfiled), scroll to the current book, and avoid snapping away during storage status updates. Explicit folder browsing and search remain independent. No PC bridge update required.

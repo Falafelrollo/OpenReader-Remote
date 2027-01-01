@@ -214,7 +214,7 @@ final class PhoneApi {
     void refreshPreviewPage(String id,PronunciationRefreshPlan plan)throws Exception{
         JSONObject body=data("documentId",voiceDocument(id),"offset",plan.offset);
         if(!plan.token.isEmpty())body.put("token",plan.token);
-        JSONObject r=req("/v1/phone/refresh-preview",body,120000);
+        JSONObject r=req("/v1/phone/refresh-preview",body,180000);
         JSONArray rows=r.getJSONArray("ordinals");ArrayList<Integer> values=new ArrayList<>();
         if(rows.length()>256)throw new IOException("Refresh preview too large");
         for(int i=0;i<rows.length();i++)values.add(rows.getInt(i));
@@ -226,7 +226,7 @@ final class PhoneApi {
     boolean refreshSaved(String id,String location,PronunciationRefreshPlan plan,int n)throws Exception{
         if(!location.equals(cache.selectedLocation())||!plan.complete||n<0||n>=plan.count)throw new IOException("Refresh selection changed");
         StoredAudio old=cache.read(cacheHost,id,plan.scope,n);
-        JSONObject r=req("/v1/phone/refresh-segment",data("token",plan.token,"ordinal",n,"includeAudio",old!=null),120000);
+        JSONObject r=req("/v1/phone/refresh-segment",data("token",plan.token,"ordinal",n,"includeAudio",old!=null),180000);
         if(!plan.scope.equals(r.optString("renderScope"))||!PronunciationRefreshPlan.REVISION.equals(r.optString("revision"))||n!=r.optInt("ordinal",-1))
             throw new IOException("The PC returned a different refresh selection");
         if(!StoredAudio.validScope(r.optString("audioHash"))||!StoredAudio.validScope(r.optString("textHash")))throw new IOException("Invalid correction checksum");

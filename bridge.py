@@ -2,10 +2,20 @@ from __future__ import annotations
 import argparse, hashlib, hmac, http.server, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
 from pathlib import Path
 
-STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "OpenReaderRemote"
-PORT_FILE = Path(os.environ.get("APPDATA", "")) / "OpenReader" / "app-port"
-BRIDGE_VERSION = "2.72"
-BRIDGE_VERSION_CODE = 76
+# Explicit process-only test mode. Never fall back to the installed profile.
+ISOLATED_TEST = os.environ.get("OPENREADER_REMOTE_ISOLATED_TEST") == "1"
+STATE = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / ("OpenReaderRemoteSelectiveRefreshTest" if ISOLATED_TEST else "OpenReaderRemote")
+PORT_FILE = Path(os.environ.get("APPDATA", "")) / ("OpenReaderSelectiveRefreshTest" if ISOLATED_TEST else "OpenReader") / "app-port"
+BRIDGE_PORT = 8771 if ISOLATED_TEST else 8770
+if ISOLATED_TEST:
+    # Fail before any key, OAuth or manager state can be written through an
+    # accidentally redirected test directory. Both directories must be distinct.
+    for test,production in ((STATE,STATE.parent/"OpenReaderRemote"),(PORT_FILE.parent,PORT_FILE.parent.parent/"OpenReader")):
+        t,p=test.resolve(),production.resolve()
+        if t==p or p in t.parents or t in p.parents:raise RuntimeError("Isolated test directory overlaps production")
+REFRESH_UPSTREAM_TIMEOUT = 150
+BRIDGE_VERSION = "2.77"
+BRIDGE_VERSION_CODE = 77
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -57,11 +67,21 @@ def http_json(url, *, form=None, obj=None, bearer=None, timeout=70, method=None)
         except Exception: d={"error":"OpenReader returned HTTP "+str(e.code)}
         raise APIError(e.code,d) from None
     except (OSError,ValueError) as e:
+        if timeout==REFRESH_UPSTREAM_TIMEOUT and (isinstance(e,TimeoutError) or isinstance(getattr(e,"reason",None),TimeoutError)):
+            raise APIError(504,{"error":{"code":"PRONUNCIATION_REFRESH_TIMEOUT","message":"Pronunciation correction took too long. Retry this sentence; existing audio was kept."}}) from None
         raise APIError(503,{"error":"OpenReader is unavailable. Open Desktop and try again."}) from None
 def discover():
     try: port=int(PORT_FILE.read_text().strip())
     except (OSError, ValueError): raise APIError(503,{"error":"Start OpenReader Desktop first."})
     if not 1<=port<=65535: raise APIError(503,{"error":"OpenReader port is invalid."})
+    if ISOLATED_TEST:
+        production=Path(os.environ.get("APPDATA",""))/"OpenReader"/"app-port"
+        production_state=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"OpenReaderRemote"
+        if STATE.resolve()==production_state.resolve() or PORT_FILE.resolve()==production.resolve():
+            raise APIError(503,{"error":"Test profile overlaps the installed OpenReader."})
+        try: live_port=int(production.read_text().strip())
+        except (OSError,ValueError): live_port=None
+        if port==live_port:raise APIError(503,{"error":"Test OpenReader port overlaps the installed profile."})
     base=f"http://127.0.0.1:{port}"
     meta=http_json(base+"/.well-known/oauth-authorization-server/api/auth",timeout=5)
     resource=base+"/api/v1"
@@ -71,7 +91,7 @@ def discover():
     return base,resource,meta
 def authorize():
     base,resource,meta=discover()
-    client=http_json(meta["registration_endpoint"],obj={"client_name":"OpenReader Remote","application_type":"native","redirect_uris":["http://127.0.0.1:8770/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:device_code"],"response_types":["code"],"scope":SCOPES,"resources":[resource]})
+    client=http_json(meta["registration_endpoint"],obj={"client_name":"OpenReader Remote","application_type":"native","redirect_uris":[f"http://127.0.0.1:{BRIDGE_PORT}/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:device_code"],"response_types":["code"],"scope":SCOPES,"resources":[resource]})
     cid=client["client_id"]
     d=http_json(meta["device_authorization_endpoint"],form={"client_id":cid,"scope":SCOPES,"resource":resource})
     verify=d.get("verification_uri_complete") or d["verification_uri"]
@@ -123,6 +143,8 @@ def token_for(base,resource,meta,force=False):
 def api(path,obj=None,method=None):
     base,resource,meta=discover()
     t=token_for(base,resource,meta)
+    if re.fullmatch(r"/documents/[a-f0-9]{64}/playback/pronunciation-refresh",path):
+        return http_json(resource+path,obj=obj,bearer=t,method=method,timeout=REFRESH_UPSTREAM_TIMEOUT)
     return http_json(resource+path,obj=obj,bearer=t,method=method)
 def doc_id(value):
     if not isinstance(value,str) or not ID.fullmatch(value): raise APIError(400,{"error":"Invalid document ID"})
@@ -450,6 +472,8 @@ def books_page(body):
     return {"data":data,"more":raw_cursor is not None and raw_cursor!="","nextCursor":next_cursor}
 
 def dispatch(method,path,body=None):
+    if ISOLATED_TEST and path in ("/v1/update","/v1/bridge/update","/v1/bridge/maintenance"):
+        raise APIError(403,{"error":"Updates and maintenance disabled in the isolated test bridge."})
     if method=="GET" and path=="/v1/update":
         try: return latest_update(STATE/"updates")
         except UpdateError: raise APIError(503,{"error":"Update is unavailable"}) from None
@@ -595,8 +619,8 @@ def main():
         print(json.dumps(authorization_status()))
     else:
         key()
-        print("OpenReader Remote bridge: http://127.0.0.1:8770 (loopback only)")
+        print(f"OpenReader Remote bridge: http://127.0.0.1:{BRIDGE_PORT} (loopback only; isolated test={ISOLATED_TEST})")
         threading.Thread(target=PHONE.sweep,daemon=True).start()
         threading.Thread(target=BACKGROUND.sweep,daemon=True).start()
-        BoundedBridgeServer(("127.0.0.1",8770),Handler).serve_forever()
+        BoundedBridgeServer(("127.0.0.1",BRIDGE_PORT),Handler).serve_forever()
 if __name__=="__main__": main()

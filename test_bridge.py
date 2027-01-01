@@ -1,8 +1,51 @@
-import json, socket, tempfile, threading, time, unittest, urllib.request, urllib.error
+import json, os, socket, subprocess, sys, tempfile, threading, time, unittest, urllib.request, urllib.error
 from pathlib import Path
 from unittest.mock import patch
 import bridge
 class Tests(unittest.TestCase):
+ def test_refresh_timeout_and_slow_response(self):
+  path="/documents/"+"a"*64+"/playback/pronunciation-refresh";body={"action":"render"}
+  with patch.object(bridge,"discover",return_value=("http://127.0.0.1:99","http://127.0.0.1:99/api/v1",{})),patch.object(bridge,"token_for",return_value="fake"),patch.object(bridge,"http_json",return_value={"ok":True}) as http:
+   self.assertEqual(bridge.api(path,body),{"ok":True})
+   self.assertGreater(http.call_args.kwargs["timeout"],105)
+   bridge.api("/me");self.assertNotIn("timeout",http.call_args.kwargs)
+  for error in [TimeoutError(),urllib.error.URLError(TimeoutError())]:
+   with patch.object(bridge.OPENER,"open",side_effect=error):
+    with self.assertRaises(bridge.APIError) as caught:bridge.http_json("http://127.0.0.1:99",timeout=bridge.REFRESH_UPSTREAM_TIMEOUT)
+    self.assertEqual(caught.exception.status,504)
+    self.assertEqual(caught.exception.data["error"]["code"],"PRONUNCIATION_REFRESH_TIMEOUT")
+  # The threshold is simulated (no real 150-second wait); a response slower
+  # than the ordinary bridge budget is accepted by the refresh path.
+  def slow(_request,timeout):
+   if timeout<91:raise TimeoutError()
+   import io
+   return io.BytesIO(b'{"ok":true}')
+  with patch.object(bridge.OPENER,"open",side_effect=slow):
+   self.assertEqual(bridge.http_json("http://127.0.0.1:99",timeout=bridge.REFRESH_UPSTREAM_TIMEOUT),{"ok":True})
+   with self.assertRaises(bridge.APIError) as old:bridge.http_json("http://127.0.0.1:99")
+   self.assertEqual(old.exception.status,503)
+ def test_isolated_bridge_cannot_use_production_profile_or_port(self):
+  with tempfile.TemporaryDirectory() as d:
+   env={**os.environ,"APPDATA":d,"LOCALAPPDATA":d,"OPENREADER_REMOTE_ISOLATED_TEST":"1"}
+   check="""import bridge, pathlib
+from unittest.mock import patch
+assert bridge.STATE.name=='OpenReaderRemoteSelectiveRefreshTest' and bridge.PORT_FILE.parent.name=='OpenReaderSelectiveRefreshTest' and bridge.BRIDGE_PORT==8771
+assert bridge.PHONE.state==bridge.STATE and bridge.REFRESH.state==bridge.STATE
+prod=pathlib.Path(bridge.PORT_FILE.parent.parent/'OpenReader'/'app-port');prod.parent.mkdir();prod.write_text('4242')
+with patch.object(bridge,'http_json') as http:
+ try:bridge.discover();raise AssertionError('missing test profile accepted')
+ except bridge.APIError as e:assert e.status==503
+ http.assert_not_called();bridge.PORT_FILE.parent.mkdir();bridge.PORT_FILE.write_text('4242')
+ try:bridge.discover();raise AssertionError('production port accepted')
+ except bridge.APIError as e:assert e.status==503
+ http.assert_not_called();bridge.PORT_FILE.write_text('4343');http.return_value={k:'http://127.0.0.1:4343/api/auth/x' for k in ('registration_endpoint','device_authorization_endpoint','token_endpoint')}
+ assert bridge.discover()[0]=='http://127.0.0.1:4343'
+for path in ('/v1/update','/v1/bridge/update','/v1/bridge/maintenance'):
+ try:bridge.dispatch('GET',path);raise AssertionError('test management permitted')
+ except bridge.APIError as e:assert e.status==403
+"""
+   subprocess.run([sys.executable,"-B","-c",check],cwd=Path(__file__).parent,env=env,check=True)
+
  def test_valid_paths(self):
   with patch.object(bridge,"api") as api:
    api.return_value={"source":"live","document":{"id":"a"*64},"selection":"secret","sentence":"hidden","playback":"playing"}
