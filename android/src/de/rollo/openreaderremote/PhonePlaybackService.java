@@ -137,8 +137,8 @@ public class PhonePlaybackService extends Service {
         skipRules=skipStore.active();skipRetryAt=0;
         if(this.active)pumpAudio(SystemClock.elapsedRealtime());
     };
-    private volatile PhoneApi api;private String doc="",title="",voice="",token="",status="Idle",renderScope="";private boolean finished,localFallback,pcUnavailable;private int offlineMissing=-1;
-    private long lastTick,retryConnectAt,nextLoadAt,watchTime,watchProgress,watchTick,waitingSince;private int watchPosition=-1;private boolean watchScreen,watchIdle,watchExempt,watchPowerKnown;private MediaPlayer watchedPlayer;private boolean reconnecting;private int loading=-1,readyOrdinal=-1,audioSessionId;private MediaPlayer readyNext;private int ordinal=0,count=0,run=0;private float speed=1f;private boolean active,playing,ticking,foreground,pausedPlayer,savingPause,resumeWhenSaved;
+    private volatile PhoneApi api;private String playbackLocation="";private String doc="",title="",voice="",token="",status="Idle",renderScope="";private boolean finished,localFallback,pcUnavailable;private int offlineMissing=-1;
+    private long lastTick,retryConnectAt,nextLoadAt,watchTime,watchProgress,watchTick,waitingSince;private int watchPosition=-1;private boolean watchScreen,watchIdle,watchExempt,watchPowerKnown;private MediaPlayer watchedPlayer;private boolean reconnecting;private int loading=-1,readyOrdinal=-1,audioSessionId;private MediaPlayer readyNext;private int ordinal=0,count=0,run=0;private float speed=1f;private boolean active,playing,ticking,foreground,pausedPlayer,pausedRefreshParked,savingPause,resumeWhenSaved;
     private PowerManager.WakeLock playbackWake;private WifiManager.WifiLock playbackWifi;private MediaPlayer player;private LoudnessEnhancer enhancer;private boolean boostUnavailable;private MediaSession session;private AudioManager audio;
     private final AudioResumeGate resumeGate=new AudioResumeGate();
     private final SegmentLookahead lookahead=new SegmentLookahead();
@@ -276,7 +276,7 @@ public class PhonePlaybackService extends Service {
     private float effectiveSpeed(){return ReaderScreenPolicy.playbackSpeed(speed,sleepGate.enabled(),ReaderScreenSettings.slowPlayback(this));}
     private void applySpeed(){if(player!=null&&playing){try{player.setPlaybackParams(new PlaybackParams().setSpeed(effectiveSpeed()).setPitch(1f));}catch(Exception e){status="Speed change not supported by device";}}}
     private void begin(int target){begin(target,true);}
-    private void begin(int target,boolean allowFallback){if(api==null||doc.isEmpty())return;finished=false;resumeGate.cancel();diagnostic("Start playback session");nextLoadAt=0;watchedPlayer=null;main.removeCallbacks(expirePause);pausedPlayer=false;savingPause=false;resumeWhenSaved=false;final int generation=++run;final PhoneApi a=api;final String id=doc;final String old=token;token="";renderScope="";offlineMissing=-1;releasePlayer();audioSessionId=audio.generateAudioSessionId();active=true;ticking=false;reconnecting=true;retryConnectAt=0;ordinal=Math.max(0,Math.min(count>0?count-1:Integer.MAX_VALUE,target));status=a.offline?"Preparing saved audio...":"Preparing PC audio...";publish();ensureForeground();
+    private void begin(int target,boolean allowFallback){if(api==null||doc.isEmpty())return;finished=false;resumeGate.cancel();diagnostic("Start playback session");nextLoadAt=0;watchedPlayer=null;main.removeCallbacks(expirePause);pausedPlayer=false;savingPause=false;resumeWhenSaved=false;final int generation=++run;final PhoneApi a=api;final String id=doc;final String old=token;playbackLocation=a.cache.selectedLocation();token="";renderScope="";offlineMissing=-1;releasePlayer();audioSessionId=audio.generateAudioSessionId();active=true;ticking=false;reconnecting=true;retryConnectAt=0;ordinal=Math.max(0,Math.min(count>0?count-1:Integer.MAX_VALUE,target));status=a.offline?"Preparing saved audio...":"Preparing PC audio...";publish();ensureForeground();
         if(requestFocus()!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){fail(generation,"Could not obtain audio focus");return;}
         final int start=ordinal;
         final String label=title;final boolean wasFallback=localFallback,wasUnavailable=pcUnavailable;
@@ -370,7 +370,12 @@ public class PhonePlaybackService extends Service {
         fail(run,"Saved audio ends here. Switch to online mode to continue.");
     }
     // Keep four upcoming numbered MP3s in RAM; prepare no more than one decoder ahead.
+    private void reservePlaybackWindow(){
+        PhoneApi a=api;
+        PlaybackRefreshGuard.INSTANCE.window(a==null?"":a.cacheHost,playbackLocation,doc,renderScope,ordinal,a!=null&&!doc.isEmpty()&&PlaybackRefreshGuard.held(active,pausedPlayer,pausedRefreshParked));
+    }
     private void pumpAudio(long now){
+        reservePlaybackWindow();
         if(!active||api.offline&&reconnecting)return;
         lookahead.prune(ordinal);wordTimings.headMap(ordinal,false).clear();wordTimings.tailMap(ordinal+SegmentLookahead.AHEAD,false).clear();
         if(!skipRules.isEmpty()){
@@ -518,7 +523,7 @@ public class PhonePlaybackService extends Service {
         // A short pause keeps the native decoder at the exact audio frame.
         // Do not tear down the stream or start another one just to resume.
         if(playing&&player!=null){
-            try{position();player.pause();playing=false;active=false;pausedPlayer=true;
+            try{position();player.pause();playing=false;active=false;pausedPlayer=true;pausedRefreshParked=false;
                 if(!keepFocus)abandonFocus();status=pausedStatus();publish();
                 if(!ticking&&!token.isEmpty())heartbeat();
                 main.removeCallbacks(expirePause);main.postDelayed(expirePause,20000);
@@ -529,6 +534,10 @@ public class PhonePlaybackService extends Service {
     }
     private void parkConnection(){
         if(!pausedPlayer)return;
+        // The native decoder is retained for frame-exact resume, but its
+        // bytes/timing are independent of disk. Long pauses must not block
+        // the refresh queue. Any outstanding loader remains separately leased.
+        pausedRefreshParked=true;
         final PhoneApi a=api;final String old=token;final int n=ordinal;
         token="";cancelDownload();ticking=false;
         if(!old.isEmpty()&&a!=null)network.submit(()->{saveSegment(a,old,n);safeStop(a,old);});
@@ -654,6 +663,6 @@ public class PhonePlaybackService extends Service {
         if(playbackWake!=null&&playbackWake.isHeld())playbackWake.release();
         if(playbackWifi!=null&&playbackWifi.isHeld())playbackWifi.release();
     }
-    private void publish(){syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting()||sleepGate.waiting(),voice,renderScope,finished);if(floating!=null)floating.updateSource(api,snapshot);if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(finished?PlaybackState.STATE_STOPPED:playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?effectiveSpeed():0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
-    @Override public void onDestroy(){if(instance==this)instance=null;if(floating!=null){floating.close();floating=null;}if(skipStore!=null)skipStore.prefs.unregisterOnSharedPreferenceChangeListener(skipChanged);resetSkipWindow();skipLoader.shutdownNow();diagnostic("Playback service destroyed");main.removeCallbacks(tick);main.removeCallbacks(expirePause);final PhoneApi a=api;final String t=token;final int n=ordinal;token="";active=false;releasePlaybackPower();++run;releasePlayer();if(a!=null&&!t.isEmpty())network.submit(()->{saveSegment(a,t,n);safeStop(a,t);});network.shutdown();localControl.shutdownNow();segmentLoader.shutdownNow();resumeGate.cancel();abandonFocus();try{unregisterReceiver(noisy);}catch(Exception ignored){}try{unregisterReceiver(screenEvents);}catch(Exception ignored){}sleepGate.cancel();if(session!=null)session.release();snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);super.onDestroy();}
+    private void publish(){reservePlaybackWindow();syncPlaybackPower();snapshot=new Snapshot(doc,title,ordinal,count,speed,status,playing,active,resumeGate.isWaiting()||sleepGate.waiting(),voice,renderScope,finished);if(floating!=null)floating.updateSource(api,snapshot);if(session!=null){session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title).build());session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_STOP).setState(finished?PlaybackState.STATE_STOPPED:playing?PlaybackState.STATE_PLAYING:active?PlaybackState.STATE_BUFFERING:PlaybackState.STATE_PAUSED,position(),playing?effectiveSpeed():0).build());}if(foreground)((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFY,notification());}
+    @Override public void onDestroy(){if(instance==this)instance=null;if(floating!=null){floating.close();floating=null;}if(skipStore!=null)skipStore.prefs.unregisterOnSharedPreferenceChangeListener(skipChanged);resetSkipWindow();skipLoader.shutdownNow();diagnostic("Playback service destroyed");main.removeCallbacks(tick);main.removeCallbacks(expirePause);final PhoneApi a=api;final String t=token;final int n=ordinal;token="";active=false;releasePlaybackPower();++run;releasePlayer();if(a!=null&&!t.isEmpty())network.submit(()->{saveSegment(a,t,n);safeStop(a,t);});network.shutdown();localControl.shutdownNow();segmentLoader.shutdownNow();resumeGate.cancel();abandonFocus();try{unregisterReceiver(noisy);}catch(Exception ignored){}try{unregisterReceiver(screenEvents);}catch(Exception ignored){}sleepGate.cancel();if(session!=null)session.release();pausedPlayer=false;reservePlaybackWindow();snapshot=new Snapshot("","",0,0,1f,"Idle",false,false,false);super.onDestroy();}
 }

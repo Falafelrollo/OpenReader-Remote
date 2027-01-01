@@ -235,12 +235,13 @@ final class PhoneApi {
     }
     /** A removed phone book is still refreshed on the PC. Replace only local
      * audio already present in the selected render; never delete or fill gaps. */
-    boolean refreshSaved(String id,String location,PronunciationRefreshPlan plan,int n,java.util.function.BooleanSupplier proceed)throws Exception{
+    RefreshQueueJob.Render refreshSaved(String id,String location,PronunciationRefreshPlan plan,int n,java.util.function.BooleanSupplier proceed)throws Exception{
         if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
+        if(PlaybackRefreshGuard.INSTANCE.blocked(cacheHost,location,id,plan.scope,n))return RefreshQueueJob.Render.DEFERRED;
         StoredAudio old=cache.read(cacheHost,id,plan.scope,n);
         JSONObject r=refreshResponse(location,plan,n,old!=null);
         if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
-        if(old==null)return false; // PC correction is ready; avoid transferring an unsaved sentence.
+        if(old==null)return cache.finishMissingRefresh(cacheHost,id,location,plan.scope,n,proceed); // Avoid transferring an unsaved sentence.
         String encoded=r.getString("audio");
         if(encoded.length()>4266672)throw new IOException("Corrected audio too large");
         byte[] audio=java.util.Base64.getDecoder().decode(encoded);
@@ -252,9 +253,7 @@ final class PhoneApi {
         if(!location.equals(cache.selectedLocation()))throw new IOException("Storage location changed");
         if(!WordTiming.digest(old.text).equals(textHash)||!timing.matches(old.text))throw new IOException("Saved sentence text changed");
         if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
-        if(!cache.replaceRefresh(cacheHost,id,location,old,new StoredAudio(plan.scope,n,old.text,audio,timing)))
-            throw new IOException("Could not replace the saved sentence. Original kept.");
-        return true;
+        return cache.replaceRefresh(cacheHost,id,location,old,new StoredAudio(plan.scope,n,old.text,audio,timing),proceed);
     }
     private static byte[] hex(String value)throws IOException{
         if(!StoredAudio.validScope(value))throw new IOException("Invalid correction checksum");
@@ -285,7 +284,11 @@ final class PhoneApi {
             String text=out.toString("UTF-8");return text.isEmpty()?null:text;
         }catch(Exception e){return null;}
     }
-    AudioSegment segment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,false,false);}
+    AudioSegment segment(String token,int ordinal,String id,String scope)throws Exception{
+        try(PlaybackRefreshGuard.Lease lease=PlaybackRefreshGuard.INSTANCE.load(cacheHost,cache.selectedLocation(),id,scope,ordinal)){
+            return segment(token,ordinal,id,scope,false,false);
+        }
+    }
     AudioSegment downloadSegment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,true,false);}
     AudioSegment backgroundSegment(String token,int ordinal,String id,String scope)throws Exception{return segment(token,ordinal,id,scope,true,true);}
     private AudioSegment segment(String token,int ordinal,String id,String scope,boolean explicit,boolean background)throws Exception{

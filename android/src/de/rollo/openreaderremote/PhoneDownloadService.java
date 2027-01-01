@@ -101,7 +101,7 @@ public final class PhoneDownloadService extends Service {
         else worker.submit(()->runDownload(api,plan,id,scope,book,location,automatic,queued,recovering));
     }
     private boolean refreshAllowed(PhoneApi api,String id,String location){
-        return !cancelled&&!destroyed&&!api.cache.offline()&&location.equals(api.cache.selectedLocation())&&!id.equals(PhonePlaybackService.snapshot.doc);
+        return !cancelled&&!destroyed&&!api.cache.offline()&&location.equals(api.cache.selectedLocation());
     }
     private void runRefresh(PhoneApi api,String id,String location){
         int attempts=0,outages=0;boolean success=false;String result="Refresh paused; corrections retained";
@@ -110,15 +110,23 @@ public final class PhoneDownloadService extends Service {
                 try{
                     RefreshQueueJob.Result r=RefreshQueueJob.run(new RefreshQueueJob.Source(){
                         public void preview(PronunciationRefreshPlan p)throws Exception{api.refreshPreviewPage(id,p);jobScope=p.scope;}
-                        public boolean render(PronunciationRefreshPlan p,int ordinal)throws Exception{return api.refreshSaved(id,location,p,ordinal,()->refreshAllowed(api,id,location));}
+                        public RefreshQueueJob.Render render(PronunciationRefreshPlan p,int ordinal)throws Exception{return api.refreshSaved(id,location,p,ordinal,()->refreshAllowed(api,id,location));}
                     },new RefreshQueueJob.Control(){
                         public boolean proceed(){return refreshAllowed(api,id,location);}
                         private long lastUpdate;
                         private Boolean lastPhase;
+                        private boolean waitingForPlayback;
+                        public void awaitPlayback(int done,int total,int phone)throws InterruptedException{
+                            if(!waitingForPlayback){
+                                publish(true,"Waiting for buffered playback to advance",done,total);
+                                waitingForPlayback=true;
+                            }
+                            if(proceed())retrySleep(api,location,1000L,true);
+                        }
                         public void progress(boolean scanning,int done,int total,int phone){
                             long now=SystemClock.elapsedRealtime();
-                            if(!cancelled&&!destroyed&&(lastPhase==null||lastPhase!=scanning||done==0||done==total||now-lastUpdate>=700)){
-                                lastPhase=scanning;lastUpdate=now;publish(true,scanning?"Scanning pronunciation":"Refreshing audio",done,total);
+                            if(!cancelled&&!destroyed&&(waitingForPlayback||lastPhase==null||lastPhase!=scanning||done==0||done==total||now-lastUpdate>=700)){
+                                waitingForPlayback=false;lastPhase=scanning;lastUpdate=now;publish(true,scanning?"Scanning pronunciation":"Refreshing audio",done,total);
                             }
                         }
                     });
@@ -138,7 +146,6 @@ public final class PhoneDownloadService extends Service {
                     retrySleep(api,location,seconds*1000L,outages>8);
                 }
             }
-            if(!success&&!cancelled&&id.equals(PhonePlaybackService.snapshot.doc))result="Refresh paused: switch away from this book and resume";
         }catch(Exception e){
             diagnostic("Refresh stopped: "+failureLabel(e));result=cancelled?"Refresh paused; corrections retained":"Refresh paused: "+refreshFailure(e)+"; corrections retained";
         }finally{

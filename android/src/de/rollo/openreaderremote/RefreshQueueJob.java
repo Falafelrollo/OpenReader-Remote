@@ -3,13 +3,15 @@ package de.rollo.openreaderremote;
 /** Single-book worker. A rescan obtains a fresh bridge token; completed PC
  * corrections are reused and matching phone records are replaced atomically. */
 final class RefreshQueueJob {
+    enum Render { PHONE, PC_ONLY, DEFERRED }
     interface Source {
         void preview(PronunciationRefreshPlan plan)throws Exception;
-        boolean render(PronunciationRefreshPlan plan,int ordinal)throws Exception;
+        Render render(PronunciationRefreshPlan plan,int ordinal)throws Exception;
     }
     interface Control {
         boolean proceed();
         void progress(boolean scanning,int done,int total,int phone);
+        void awaitPlayback(int done,int total,int phone)throws InterruptedException;
     }
     static final class Result {
         final boolean complete;final int done,total,phone;
@@ -31,11 +33,18 @@ final class RefreshQueueJob {
         java.util.List<Integer> affected=plan.ordinals();
         int done=0,phone=0,total=affected.size();
         control.progress(false,0,total,0);
-        for(int ordinal:affected){
-            if(!control.proceed())return new Result(false,done,total,phone);
-            if(source.render(plan,ordinal))phone++;
-            control.progress(false,++done,total,phone);
+        java.util.List<Integer> pending=new java.util.ArrayList<>(affected);
+        while(!pending.isEmpty()&&control.proceed()){
+            boolean advanced=false;
+            java.util.Iterator<Integer> it=pending.iterator();
+            while(it.hasNext()&&control.proceed()){
+                Render result=source.render(plan,it.next());
+                if(result==Render.DEFERRED)continue;
+                it.remove();advanced=true;if(result==Render.PHONE)phone++;
+                control.progress(false,++done,total,phone);
+            }
+            if(!pending.isEmpty()&&control.proceed()&&!advanced)control.awaitPlayback(done,total,phone);
         }
-        return new Result(control.proceed(),done,total,phone);
+        return new Result(pending.isEmpty()&&control.proceed(),done,total,phone);
     }
 }

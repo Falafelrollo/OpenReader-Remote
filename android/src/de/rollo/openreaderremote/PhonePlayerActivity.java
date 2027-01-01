@@ -1277,25 +1277,26 @@ public class PhonePlayerActivity extends Activity {
                 picker.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{if(chosen.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"Select at least one book.",Toast.LENGTH_SHORT).show();return;}ArrayList<Integer> result=new ArrayList<>(chosen);picker.dismiss();done.accept(result);});
             });picker.show();
         }
-        boolean storageBlocked(String id){
+        boolean storageBlocked(String id){return id.equals(PhonePlaybackService.snapshot.doc)||queueBlocked(id);}
+        boolean queueBlocked(String id){
             PhoneDownloadService.Snapshot d=PhoneDownloadService.snapshot;
-            if(id.equals(PhonePlaybackService.snapshot.doc)||activeHere(d)&&id.equals(d.doc))return true;
+            if(activeHere(d)&&id.equals(d.doc))return true;
             for(DownloadQueue.Item item:queue.items())if(item.doc.equals(id))return true;return false;
         }
         boolean canRefresh(int i){
             return !closed&&!savedOnly&&api==source&&location.equals(source.cache.selectedLocation())
-                &&!source.cache.offline()&&!storageBlocked(ids[i]);
+                &&!source.cache.offline()&&!queueBlocked(ids[i]);
         }
         void pickRefreshBooks(){
             ArrayList<Integer> available=new ArrayList<>();
             ArrayList<Integer> candidates=new ArrayList<>(visibleBooks);
             if(rootFolder()&&search!=null&&search.getText().toString().trim().isEmpty()){candidates.clear();for(int i=0;i<ids.length;i++)candidates.add(i);}
             for(int i:candidates)if(canRefresh(i))available.add(i);
-            if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No available books to refresh. Connect online and switch away from any selected or already queued book.",Toast.LENGTH_LONG).show();return;}
+            if(available.isEmpty()){Toast.makeText(PhonePlayerActivity.this,"No available books to refresh. Connect online and remove any existing queued job first.",Toast.LENGTH_LONG).show();return;}
             pickBooks("Select books to refresh",available,chosen->{
                 if(chosen.isEmpty())return;
                 new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refresh "+chosen.size()+" books?")
-                    .setMessage("Add selected books to the background queue. Only changed pronunciations will be regenerated; matching phone sentences are replaced after verification. You can listen to another book while refreshing.")
+                    .setMessage("Add selected books to the background queue. Only changed pronunciations will be regenerated; matching phone sentences are replaced after verification. You can continue listening. Currently buffered sentences are refreshed after playback moves past them.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Add to queue",(d,w)->enqueueRefresh(chosen)).show();
             });
         }
@@ -1306,9 +1307,9 @@ public class PhonePlayerActivity extends Activity {
             enqueue(jobs);
         }
         void scanRefresh(int i){
-            if(!canRefresh(i)){Toast.makeText(PhonePlayerActivity.this,"Connect online, switch away from this book and remove any existing queued job first.",Toast.LENGTH_LONG).show();return;}
+            if(!canRefresh(i)){Toast.makeText(PhonePlayerActivity.this,"Connect online and remove any existing queued job first.",Toast.LENGTH_LONG).show();return;}
             new AlertDialog.Builder(PhonePlayerActivity.this).setTitle("Refresh affected audio?")
-                .setMessage(labels[i]+"\nScan and regenerate only affected sentences in the background. Existing audio and reading progress are kept. Progress and pause/resume are available in the download queue.")
+                .setMessage(labels[i]+"\nScan and regenerate only affected sentences in the background. You can keep listening; buffered sentences are deferred until playback advances. Existing audio and reading progress are kept. Progress and pause/resume are available in the download queue.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Add to queue",(d,w)->{ArrayList<Integer> one=new ArrayList<>();one.add(i);enqueueRefresh(one);}).show();
         }
         void showStorage(int i){

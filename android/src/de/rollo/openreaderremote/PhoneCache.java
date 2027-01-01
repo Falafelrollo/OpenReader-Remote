@@ -199,15 +199,31 @@ final class PhoneCache {
     }
     /** Only replace the same previously validated local record. Cancellation,
      * storage/voice change, failed checksum or a write failure leaves it intact. */
-    synchronized boolean replaceRefresh(String host,String id,String location,StoredAudio old,StoredAudio replacement){
+    synchronized RefreshQueueJob.Render finishMissingRefresh(String host,String id,String location,String scope,int ordinal,java.util.function.BooleanSupplier proceed)throws IOException{
+        if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
+        if(!location.equals(selectedLocation()))throw new IOException("Storage location changed");
+        // A live loader may add a new saved record while the PC renders.
+        // Never count that clip as done before checking the local record again.
+        return PlaybackRefreshGuard.INSTANCE.blocked(host,location,id,scope,ordinal)||read(host,id,scope,ordinal)!=null
+            ?RefreshQueueJob.Render.DEFERRED:RefreshQueueJob.Render.PC_ONLY;
+    }
+    synchronized RefreshQueueJob.Render replaceRefresh(String host,String id,String location,StoredAudio old,StoredAudio replacement,java.util.function.BooleanSupplier proceed)throws IOException{
+        if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
         if(!location.equals(selectedLocation())||old==null||replacement==null||!old.scope.equals(replacement.scope)||
-            old.ordinal!=replacement.ordinal||!old.text.equals(replacement.text)||replacement.timing==null)return false;
-        try{
-            StoredAudio current=read(host,id,old.scope,old.ordinal);
-            if(current==null||!java.util.Arrays.equals(current.encode(),old.encode()))return false;
-            if(java.util.Arrays.equals(current.encode(),replacement.encode()))return true;
-            return save(host,id,replacement,true);
-        }catch(Exception e){return false;}
+            old.ordinal!=replacement.ordinal||!old.text.equals(replacement.text)||replacement.timing==null)
+            throw new IOException("Could not replace the saved sentence. Original kept.");
+        if(PlaybackRefreshGuard.INSTANCE.blocked(host,location,id,old.scope,old.ordinal))return RefreshQueueJob.Render.DEFERRED;
+        StoredAudio current=read(host,id,old.scope,old.ordinal);
+        if(current==null||!java.util.Arrays.equals(current.encode(),old.encode()))
+            throw new IOException("Could not replace the saved sentence. Original kept.");
+        if(java.util.Arrays.equals(current.encode(),replacement.encode()))return RefreshQueueJob.Render.PHONE;
+        if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
+        // While this monitor is held, any newly requested playback reads
+        // wait for the complete atomic record. Buffered/active clips are
+        // deferred; their already-decoded audio and timing remain matched.
+        if(PlaybackRefreshGuard.INSTANCE.blocked(host,location,id,old.scope,old.ordinal))return RefreshQueueJob.Render.DEFERRED;
+        if(!save(host,id,replacement,true))throw new IOException("Could not replace the saved sentence. Original kept.");
+        return RefreshQueueJob.Render.PHONE;
     }
     synchronized void invalidate(String host,String id,String render,int n){
         if(!StoredAudio.validScope(render))return;try{File f=audio(host,id,render,n);invalidateLibrary(host,selectedLocation(),id);long len=f.length();if(f.delete()&&used>=0)used=Math.max(0,used-len);coverage.forget(f);textMemo.forget(f);}catch(Exception ignored){}

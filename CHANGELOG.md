@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.80 (development preview)
+- Selective pronunciation refresh can run while listening to the same book. The active sentence, lookahead and in-flight playback loads are deferred, other affected clips are corrected first, and the queue automatically revisits deferred clips when playback advances or parks. Existing decoder bytes, timing, reading progress and pause/resume remain intact. No PC bridge update required (2.77).
+
 ## 2.79 (development preview)
 - Compatible PC forks automatically check pronunciation before normal downloads, and prepare corrected PC clips only for affected missing sentences in the requested range. Existing phone audio and reading progress are not modified; use Refresh affected audio for already-saved clips. Older PC/official Desktop builds fall back to ordinary downloads. No PC bridge update required.
 - Recheck cancellation and current-book playback before saving the final explicit refresh correction and completing the queue.
