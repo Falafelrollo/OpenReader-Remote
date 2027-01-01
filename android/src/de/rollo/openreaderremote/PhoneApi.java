@@ -221,15 +221,25 @@ final class PhoneApi {
         plan.add(r.getString("token"),r.getString("renderScope"),r.getString("revision"),r.getInt("count"),
             r.isNull("nextOffset")?-1:r.getInt("nextOffset"),values);
     }
-    /** A removed phone book is still refreshed on the PC. Replace only local
-     * audio already present in the selected render; never delete or fill gaps. */
-    boolean refreshSaved(String id,String location,PronunciationRefreshPlan plan,int n)throws Exception{
+    private JSONObject refreshResponse(String location,PronunciationRefreshPlan plan,int n,boolean includeAudio)throws Exception{
         if(!location.equals(cache.selectedLocation())||!plan.complete||n<0||n>=plan.count)throw new IOException("Refresh selection changed");
-        StoredAudio old=cache.read(cacheHost,id,plan.scope,n);
-        JSONObject r=req("/v1/phone/refresh-segment",data("token",plan.token,"ordinal",n,"includeAudio",old!=null),180000);
+        JSONObject r=req("/v1/phone/refresh-segment",data("token",plan.token,"ordinal",n,"includeAudio",includeAudio),180000);
         if(!plan.scope.equals(r.optString("renderScope"))||!PronunciationRefreshPlan.REVISION.equals(r.optString("revision"))||n!=r.optInt("ordinal",-1))
             throw new IOException("The PC returned a different refresh selection");
         if(!StoredAudio.validScope(r.optString("audioHash"))||!StoredAudio.validScope(r.optString("textHash")))throw new IOException("Invalid correction checksum");
+        return r;
+    }
+    /** Prepare only the PC overlay before a normal download. No phone record is changed. */
+    void refreshOnPc(String location,PronunciationRefreshPlan plan,int n)throws Exception{
+        refreshResponse(location,plan,n,false);
+    }
+    /** A removed phone book is still refreshed on the PC. Replace only local
+     * audio already present in the selected render; never delete or fill gaps. */
+    boolean refreshSaved(String id,String location,PronunciationRefreshPlan plan,int n,java.util.function.BooleanSupplier proceed)throws Exception{
+        if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
+        StoredAudio old=cache.read(cacheHost,id,plan.scope,n);
+        JSONObject r=refreshResponse(location,plan,n,old!=null);
+        if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
         if(old==null)return false; // PC correction is ready; avoid transferring an unsaved sentence.
         String encoded=r.getString("audio");
         if(encoded.length()>4266672)throw new IOException("Corrected audio too large");
@@ -241,6 +251,7 @@ final class PhoneApi {
         if(timing==null||!timing.hash.equals(textHash))throw new IOException("Corrected word timings unavailable");
         if(!location.equals(cache.selectedLocation()))throw new IOException("Storage location changed");
         if(!WordTiming.digest(old.text).equals(textHash)||!timing.matches(old.text))throw new IOException("Saved sentence text changed");
+        if(!proceed.getAsBoolean())throw new java.util.concurrent.CancellationException("Refresh paused");
         if(!cache.replaceRefresh(cacheHost,id,location,old,new StoredAudio(plan.scope,n,old.text,audio,timing)))
             throw new IOException("Could not replace the saved sentence. Original kept.");
         return true;

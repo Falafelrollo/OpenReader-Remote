@@ -110,7 +110,7 @@ public final class PhoneDownloadService extends Service {
                 try{
                     RefreshQueueJob.Result r=RefreshQueueJob.run(new RefreshQueueJob.Source(){
                         public void preview(PronunciationRefreshPlan p)throws Exception{api.refreshPreviewPage(id,p);jobScope=p.scope;}
-                        public boolean render(PronunciationRefreshPlan p,int ordinal)throws Exception{return api.refreshSaved(id,location,p,ordinal);}
+                        public boolean render(PronunciationRefreshPlan p,int ordinal)throws Exception{return api.refreshSaved(id,location,p,ordinal,()->refreshAllowed(api,id,location));}
                     },new RefreshQueueJob.Control(){
                         public boolean proceed(){return refreshAllowed(api,id,location);}
                         private long lastUpdate;
@@ -157,6 +157,51 @@ public final class PhoneDownloadService extends Service {
         if("Could not replace the saved sentence. Original kept.".equals(e.getMessage()))return "could not save to phone storage";
         return failureLabel(e);
     }
+    private boolean downloadAllowed(PhoneApi api,String location){
+        return !cancelled&&!destroyed&&!api.cache.offline()&&location.equals(api.cache.selectedLocation());
+    }
+    private boolean prepareDownloadPronunciation(PhoneApi api,String id,String location,String scope,int count)throws Exception{
+        int attempts=0,outages=0;
+        while(downloadAllowed(api,location)){
+            try{
+                DownloadPronunciationJob.Result check=DownloadPronunciationJob.run(new DownloadPronunciationJob.Source(){
+                    public boolean preview(PronunciationRefreshPlan p)throws Exception{
+                        try{api.refreshPreviewPage(id,p);return true;}
+                        catch(PhoneApi.HttpError e){
+                            if(p.token.isEmpty()&&p.offset==0&&DownloadPronunciationJob.unsupported(e.status,e.getMessage()))return false;
+                            throw e;
+                        }
+                    }
+                    public boolean missing(int n){return api.cache.read(api.cacheHost,id,scope,n)==null;}
+                    public void correct(PronunciationRefreshPlan p,int n)throws Exception{api.refreshOnPc(location,p,n);}
+                },new DownloadPronunciationJob.Control(){
+                    private long lastUpdate;
+                    private Boolean lastPhase;
+                    public boolean proceed(){return downloadAllowed(api,location);}
+                    public void progress(boolean scan,int done,int total){
+                        long now=SystemClock.elapsedRealtime();
+                        if(proceed()&&(lastPhase==null||lastPhase!=scan||done==0||done==total||now-lastUpdate>=700)){
+                            lastPhase=scan;lastUpdate=now;publish(true,scan?"Checking pronunciation":"Preparing corrected audio",done,total);
+                        }
+                    }
+                },scope,count,range.start,range.end);
+                if(check==DownloadPronunciationJob.Result.UNSUPPORTED)diagnostic("Selective pronunciation not supported by this PC; normal download");
+                return check!=DownloadPronunciationJob.Result.PAUSED;
+            }catch(Exception e){
+                if(!downloadAllowed(api,location))return false;
+                boolean outage=e instanceof PhoneApi.HttpError?RefreshQueueJob.waitForPc(((PhoneApi.HttpError)e).status,e.getMessage()):e instanceof java.io.IOException&&DownloadRetryPolicy.network((java.io.IOException)e);
+                boolean retry=outage||e instanceof PhoneApi.HttpError&&(((PhoneApi.HttpError)e).status==423||
+                    ((PhoneApi.HttpError)e).status==409&&"Refresh selection expired. Scan the book again.".equals(e.getMessage())||
+                    DownloadRetryPolicy.http(((PhoneApi.HttpError)e).status,e.getMessage(),true))&&++attempts<DownloadRetryPolicy.ATTEMPTS;
+                if(!retry)throw e;
+                // Rescan after an ambiguous response. Verified PC corrections are reusable.
+                int seconds=DownloadRetryPolicy.backoffSeconds(outage?++outages:attempts);
+                Snapshot s=snapshot;publish(true,"Pronunciation check waiting for PC; retry in "+seconds+"s",s.done,s.total);
+                retrySleep(api,location,seconds*1000L,outages>8);
+            }
+        }
+        return false;
+    }
     private void runDownload(PhoneApi api,JSONObject plan,String id,String scope,String book,String location,boolean automatic,boolean queued,boolean recovering){
         int done=0;String token="",result="Download paused";long lastUpdate=0;boolean background=false;
         try{
@@ -179,6 +224,11 @@ public final class PhoneDownloadService extends Service {
             if(!api.cache.remember(api.cacheHost,id,book,fresh,true))throw new Exception("Not enough storage for book information.");
             JSONObject chapters=retryMetadata(api,"chapters",()->api.get("/v1/chapters/"+id));
             if(!api.cache.rememberChapters(api.cacheHost,id,chapters,true))throw new Exception("Could not save chapter information.");
+            // Normal re-downloads must not silently reuse the pre-fix PC clips.
+            // Prepare corrected PC overlays only for missing affected sentences;
+            // current phone playback and existing saved audio remain untouched.
+            if(!prepareDownloadPronunciation(api,id,location,scope,fresh.getInt("count"))){result="Download paused; saved sentences retained";return;}
+            publish(true,"Preparing download...",0,range.total());
             for(int n=range.start;n<range.end;n++){
                 if(cancelled||destroyed||api.cache.offline())break;
                 if(!location.equals(api.cache.selectedLocation()))throw new Exception("Storage destination changed.");

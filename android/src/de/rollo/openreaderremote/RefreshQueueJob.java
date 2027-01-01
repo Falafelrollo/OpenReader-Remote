@@ -36,6 +36,6 @@ final class RefreshQueueJob {
             if(source.render(plan,ordinal))phone++;
             control.progress(false,++done,total,phone);
         }
-        return new Result(true,done,total,phone);
+        return new Result(control.proceed(),done,total,phone);
     }
 }

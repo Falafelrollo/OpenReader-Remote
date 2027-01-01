@@ -27,6 +27,8 @@ public final class RefreshQueueJobTest {
         check(complete.progress.equals(Arrays.asList("scan:0/0:0","scan:4/8:0","scan:8/8:0","refresh:0/3:0","refresh:1/3:1","refresh:2/3:1","refresh:3/3:2")));
         Fake paused=new Fake();paused.stopAfter=1;r=RefreshQueueJob.run(paused,paused);
         check(!r.complete&&r.done==1&&r.total==3&&paused.rendered.equals(Collections.singletonList(0)));
+        Fake lastPaused=new Fake();lastPaused.stopAfter=3;r=RefreshQueueJob.run(lastPaused,lastPaused);
+        check(!r.complete&&r.done==3&&r.total==3);
         Fake scanPaused=new Fake();scanPaused.stopScan=1;r=RefreshQueueJob.run(scanPaused,scanPaused);
         check(!r.complete&&scanPaused.rendered.isEmpty()&&scanPaused.previews==1);
         Fake empty=new Fake();empty.empty=true;r=RefreshQueueJob.run(empty,empty);

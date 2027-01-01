@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.79 (development preview)
+- Compatible PC forks automatically check pronunciation before normal downloads, and prepare corrected PC clips only for affected missing sentences in the requested range. Existing phone audio and reading progress are not modified; use Refresh affected audio for already-saved clips. Older PC/official Desktop builds fall back to ordinary downloads. No PC bridge update required.
+- Recheck cancellation and current-book playback before saving the final explicit refresh correction and completing the queue.
+
 ## 2.78 (development preview)
 - Selective pronunciation refresh runs in the existing persistent background download queue, with scan and correction percentages, foreground notifications, pause/resume and batch scheduling. Existing PC bridge 2.77 is sufficient; reading other books remains available.
 
