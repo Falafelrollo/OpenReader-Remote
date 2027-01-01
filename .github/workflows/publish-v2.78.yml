@@ -1,0 +1,59 @@
+name: Publish signed Android v2.78
+on:
+  push:
+    branches: [release/v2.78]
+permissions:
+  contents: read
+concurrency:
+  group: openreader-bridge-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6a664dfe82f1b581f0d6de3342e7a704e408de54
+          persist-credentials: false
+      - name: Verify and publish signed Android assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source=6a664dfe82f1b581f0d6de3342e7a704e408de54
+          test "$(git rev-parse HEAD)" = "$source"
+          test "$(git rev-parse 'HEAD^{tree}')" = "735b90fd44bf361591e4c7be14119e0456a3df5d"
+          work=$(mktemp -d)
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/f07b27a6d8fbcf28d0075f1fb0fbd9d0e0deac0c" --jq .content | base64 --decode > "$work/OpenReader-Remote.apk"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/7dcdd647a82b5c2df31ab3d5848f7bf11b82b533" --jq .content | base64 --decode > "$work/update.json"
+          verify_assets() {
+            (cd "$1" && printf '%s\n' 'cbbdb1585f23be0d3ec9c406234bf2a0328e3905daf10f8b1b07452d774196ac  OpenReader-Remote.apk' 'ce337b55b0d2b4700437efdb78a71f759f9c8af62083c458ee2f945a9bc973d7  update.json' | sha256sum -c -)
+            python3 - "$1" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          assert (root / "OpenReader-Remote.apk").stat().st_size == 279752
+          assert json.loads((root / "update.json").read_text()) == {
+              "package": "de.rollo.openreaderremote", "versionCode": 82, "versionName": "2.78",
+              "sha256": "cbbdb1585f23be0d3ec9c406234bf2a0328e3905daf10f8b1b07452d774196ac",
+              "size": 279752, "commit": "6a664dfe82f1b581f0d6de3342e7a704e408de54"}
+          PY
+          }
+          guard_latest() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name | python3 -c 'import re,sys; v=sys.stdin.read().strip(); m=re.fullmatch(r"v(\d+)\.(\d+)(?:\.(\d+))?",v); assert m and tuple(int(x or 0) for x in m.groups()) <= (2,78,0), "Cannot verify latest or newer Android release already exists"'
+          }
+          verify_assets "$work"
+          guard_latest
+          if ! gh release view v2.78 --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            gh release create v2.78 "$work/OpenReader-Remote.apk" "$work/update.json" LICENSE NOTICE --repo "$GITHUB_REPOSITORY" --target "$source" --title 'OpenReader Remote v2.78' --notes 'Selective pronunciation refresh now runs in the persistent background download queue. Scan and correction percentages appear in Library and notifications, with pause/resume and batch scheduling. Continue listening to another book while refreshing. Previously completed PC corrections are reused when resuming. No change to canonical audio or reading positions. PC bridge v2.77 and the compatible OpenReader Desktop fork remain sufficient. All eight hosted regression jobs and 46 Android JVM test programs passed; physical phone validation pending.' --latest=false
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v2.78" --jq .sha)" = "$source"
+          verify=$(mktemp -d)
+          gh release download v2.78 --repo "$GITHUB_REPOSITORY" --pattern OpenReader-Remote.apk --pattern update.json --dir "$verify"
+          verify_assets "$verify"
+          guard_latest
+          gh release edit v2.78 --repo "$GITHUB_REPOSITORY" --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v2.78
