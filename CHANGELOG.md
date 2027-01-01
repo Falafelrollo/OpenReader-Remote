@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.81 (development preview)
+- Existing enabled note-label rules can skip a complete, explicitly bracketed multi-sentence note across adjacent sentences. A bounded lookahead verifies the closing bracket; unclear boundaries and trailing story text are preserved. PC bridge v2.77 remains sufficient.
+
 ## 2.80 (development preview)
 - Selective pronunciation refresh can run while listening to the same book. The active sentence, lookahead and in-flight playback loads are deferred, other affected clips are corrected first, and the queue automatically revisits deferred clips when playback advances or parks. Existing decoder bytes, timing, reading progress and pause/resume remain intact. No PC bridge update required (2.77).
 

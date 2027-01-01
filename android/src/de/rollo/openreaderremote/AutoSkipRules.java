@@ -1,6 +1,9 @@
 package de.rollo.openreaderremote;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
@@ -55,15 +58,80 @@ final class AutoSkipRules {
         for(String rule:rules)if(matches(text,rule))return true;
         return false;
     }
+    /** Extend an explicit label rule only through a proven, fully delimited note.
+     * A missing or mismatched closing delimiter never excludes continuation text.
+     * The old literal sentence rules remain independent of this optional extension.
+     */
+    private static final String OPEN="([{\uFF08\u3010\u3014\uFF3B\uFF5B", CLOSE=")]}\uFF09\u3011\u3015\uFF3D\uFF5D";
+    private static final int MAX_BLOCK_ROWS=100,MAX_BLOCK_CHARS=65536;
+    private static final Pattern NOTE_TRAILER=Pattern.compile("[\\s\\p{Z}.!?\u2026]*");
+    private static boolean noteStart(String text,Collection<String> rules){
+        if(text==null)return false;
+        int n=0;
+        while(n<text.length()&&(Character.isWhitespace(text.charAt(n))||Character.isSpaceChar(text.charAt(n))))n++;
+        if(n==text.length()||OPEN.indexOf(text.charAt(n))<0)return false;
+        for(String rule:rules)if(prefix(rule).endsWith(":")&&matches(text,rule))return true;
+        return false;
+    }
+    private static final class Block {
+        final int last;final boolean pending;
+        Block(int last,boolean pending){this.last=last;this.pending=pending;}
+    }
+    private static Block block(TreeMap<Integer,String> text,int start,int count){
+        StringBuilder stack=new StringBuilder();int chars=0;
+        for(int ordinal=start;ordinal<count&&ordinal-start<MAX_BLOCK_ROWS;ordinal++){
+            String row=text.get(ordinal);
+            if(row==null)return new Block(start,true);
+            if(row.length()>MAX_BLOCK_CHARS-chars)return new Block(start,false);
+            chars+=row.length();
+            for(int i=0;i<row.length();i++){
+                char ch=row.charAt(i);int opened=OPEN.indexOf(ch),closed=CLOSE.indexOf(ch);
+                if(opened>=0)stack.append(CLOSE.charAt(opened));
+                else if(closed>=0){
+                    if(stack.length()==0||stack.charAt(stack.length()-1)!=ch)return new Block(start,false);
+                    stack.setLength(stack.length()-1);
+                    if(stack.length()==0){
+                        // If story text follows on the closing sentence, keep that
+                        // entire sentence rather than losing part of the prose.
+                        return new Block(Math.max(start,ordinal-(NOTE_TRAILER.matcher(row.substring(i+1)).matches()?0:1)),false);
+                    }
+                }
+            }
+        }
+        return new Block(start,false);
+    }
+    static Set<Integer> matchingOrdinals(TreeMap<Integer,String> text,int count,Collection<String> rules){
+        Set<Integer> result=new HashSet<>();
+        if(rules.isEmpty())return result;
+        for(Map.Entry<Integer,String> row:text.entrySet()){
+            int n=row.getKey();if(n<0||n>=count)continue;
+            if(matchesAny(row.getValue(),rules))result.add(n);
+            if(!noteStart(row.getValue(),rules))continue;
+            Block block=block(text,n,count);
+            for(int i=n+1;i<=block.last;i++)result.add(i);
+        }
+        return result;
+    }
     /** One bounded text window, separate from audio. Missing text is never skipped. */
     static final class Window {
         private final TreeMap<Integer,String> text=new TreeMap<>();
-        void replace(Map<Integer,String> rows){text.clear();text.putAll(rows);}
-        void clear(){text.clear();}
+        private ArrayList<String> classifiedRules;private int classifiedCount=-1;
+        private Set<Integer> skipped=new HashSet<>();
+        void replace(Map<Integer,String> rows){clear();text.putAll(rows);}
+        void clear(){text.clear();classifiedRules=null;skipped.clear();}
         boolean has(int ordinal){return text.containsKey(ordinal);}
+        boolean needsBlockLookahead(int ordinal,int count,Collection<String> rules){
+            return noteStart(text.get(ordinal),rules)&&block(text,ordinal,count).pending;
+        }
+        boolean skipped(int ordinal,int count,Collection<String> rules){
+            if(classifiedRules==null||classifiedCount!=count||!classifiedRules.equals(new ArrayList<>(rules))){
+                skipped=matchingOrdinals(text,count,rules);classifiedRules=new ArrayList<>(rules);classifiedCount=count;
+            }
+            return skipped.contains(ordinal);
+        }
         int skipTo(int start,int count,Collection<String> rules){
             int n=start;
-            while(n<count&&text.containsKey(n)&&matchesAny(text.get(n),rules))n++;
+            while(n<count&&text.containsKey(n)&&skipped(n,count,rules))n++;
             return n;
         }
     }

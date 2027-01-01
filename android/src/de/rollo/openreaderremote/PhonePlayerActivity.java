@@ -744,12 +744,12 @@ public class PhonePlayerActivity extends Activity {
     }
     private void refreshSkipRules(){
         if(skipButton!=null)skipButton.setText("Auto-skip rules ("+skipStore.active().size()+" active)");
-        if(reader!=null){reader.rules=skipStore.active();reader.adapter.notifyDataSetChanged();}
+        if(reader!=null){reader.rules=skipStore.active();reader.refreshSkipped();reader.adapter.notifyDataSetChanged();}
     }
     private void addSkipRule(String sample,int selectedOrdinal,boolean returnToOptions){
         LinearLayout form=new LinearLayout(this);form.setOrientation(1);form.setPadding(dp(18),dp(8),dp(18),dp(8));
         EditText prefix=new EditText(this);prefix.setSingleLine(true);prefix.setHint("Example: TL note: or #separator");prefix.setText(AutoSkipRules.suggest(sample));prefix.setSelectAllOnFocus(true);form.addView(prefix);
-        TextView explanation=text("Matches the start of a sentence, ignoring capitalization, brackets and spaces around the colon. Use #number for standalone markers like #123 and #separator for punctuation/symbol-only lines like ...... or ***. Only matching sentences are skipped, across all books on this phone. Saving a rule enables auto-skip.",14,MUTED,false);form.addView(explanation);
+        TextView explanation=text("Matches the start of a sentence, ignoring capitalization, brackets and spaces around the colon. Use #number for standalone markers like #123 and #separator for punctuation/symbol-only lines like ...... or ***. Matching sentences and fully enclosed multi-sentence notes with matching labels are skipped, across all books on this phone. Saving a rule enables auto-skip.",14,MUTED,false);form.addView(explanation);
         TextView preview=text("",14,FG,false);preview.setPadding(0,dp(8),0,0);form.addView(preview);
         Runnable previewRule=()->{
             String rule=AutoSkipRules.prefix(prefix.getText().toString());
@@ -1717,7 +1717,8 @@ public class PhonePlayerActivity extends Activity {
     private final class ReaderPanel {
         final Dialog dialog=new Dialog(PhonePlayerActivity.this,appearance.themeId(PhonePlayerActivity.this));
         final ExecutorService loader=Executors.newSingleThreadExecutor();
-        final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();
+        final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();java.util.Set<Integer> skippedNotes=java.util.Collections.emptySet();
+        void refreshSkipped(){TreeMap<Integer,String> rows=new TreeMap<>();for(int i=0;i<indices.size();i++)rows.put(indices.get(i),contents.get(i));skippedNotes=AutoSkipRules.matchingOrdinals(rows,count,rules);}
         ListView list;FrameLayout textViewport;LinearLayout rsvpPanel;RsvpWordView rsvpWord;TextView rsvpStatus,rsvpSpeedLabel;Button playerBack;
         boolean rsvpMode,rsvpRunning,rsvpFinished;int wpm=RsvpCursor.speed(playerPreferences().getInt("rsvp_wpm",RsvpCursor.DEFAULT_WPM));RsvpCursor cursor;
         String tokenText;java.util.List<RsvpCursor.Word> tokenWords;int tokenOrdinal=-1,shownOrdinal=-1,shownOffset=-1;long shownAt,lastRsvpSave;
@@ -1847,7 +1848,7 @@ public class PhonePlayerActivity extends Activity {
                 if(tokenOrdinal!=n||!android.text.TextUtils.equals(tokenText,sentence)){
                     tokenOrdinal=n;tokenText=sentence;tokenWords=RsvpCursor.words(sentence);
                 }
-                if(AutoSkipRules.matchesAny(sentence,rules)||tokenWords.isEmpty()){
+                if(skippedNotes.contains(n)||tokenWords.isEmpty()){
                     if(n+1>=count){finishRsvp();rsvpWord.word("");return;}
                     cursor=RsvpCursor.sentence(n+1);tokenOrdinal=-1;saveRsvp(false);continue;
                 }
@@ -2015,7 +2016,7 @@ public class PhonePlayerActivity extends Activity {
             try{
                 indices.clear();contents.clear();
                 for(java.util.Map.Entry<Integer,String> row:merged.entrySet()){indices.add(row.getKey());contents.add(row.getValue());}
-                adapter.notifyDataSetChanged();syncFollowSpacer();
+                refreshSkipped();adapter.notifyDataSetChanged();syncFollowSpacer();
                 int target=following?audible:anchor,at=indices.indexOf(target);
                 if(following&&(pinned()||direction==ReaderTextWindow.REPLACE||jumpOnUpdate)){
                     if(at>=0)list.setSelectionFromTop(at,ReaderFollowMode.offset(true,appearance.followTop,dp(72)));
@@ -2032,7 +2033,7 @@ public class PhonePlayerActivity extends Activity {
             @Override public boolean hasStableIds(){return true;}
             @Override public View getView(int i,View recycled,android.view.ViewGroup parent){
                 ReaderSentenceView t=recycled instanceof ReaderSentenceView?(ReaderSentenceView)recycled:new ReaderSentenceView(PhonePlayerActivity.this);t.setTextSize(appearance.readingSize);
-                boolean hot=indices.get(i)==highlight;boolean skipped=AutoSkipRules.matchesAny(contents.get(i),rules);t.setTag(indices.get(i));t.setText(contents.get(i),appearance.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);t.setTextColor(appearance.readerColor(hot,skipped));applyWordSpan(t,indices.get(i));t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(appearance.readerCard(PhonePlayerActivity.this,hot));
+                boolean hot=indices.get(i)==highlight;boolean skipped=skippedNotes.contains(indices.get(i));t.setTag(indices.get(i));t.setText(contents.get(i),appearance.wordHighlight?TextView.BufferType.SPANNABLE:TextView.BufferType.NORMAL);t.setTextColor(appearance.readerColor(hot,skipped));applyWordSpan(t,indices.get(i));t.setPaintFlags(skipped?t.getPaintFlags()|android.graphics.Paint.STRIKE_THRU_TEXT_FLAG:t.getPaintFlags()&~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);t.setBackground(appearance.readerCard(PhonePlayerActivity.this,hot));
                 t.setPadding(dp(12),dp(9),dp(12),dp(9));t.setLineSpacing(dp(2),1.16f);return t;
             }
         }

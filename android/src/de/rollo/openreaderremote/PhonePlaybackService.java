@@ -132,9 +132,9 @@ public class PhonePlaybackService extends Service {
     private final ExecutorService skipLoader=Executors.newSingleThreadExecutor();
     private final AutoSkipRules.Window skipWindow=new AutoSkipRules.Window();
     private SkipRuleStore skipStore;private ArrayList<String> skipRules=new ArrayList<>();
-    private boolean skipLoading;private long skipEpoch,skipAskedAt,skipRetryAt;
+    private boolean skipLoading;private int skipWideCenter=-1;private long skipEpoch,skipAskedAt,skipRetryAt;
     private final SharedPreferences.OnSharedPreferenceChangeListener skipChanged=(prefs,key)->{
-        skipRules=skipStore.active();skipRetryAt=0;
+        skipRules=skipStore.active();skipRetryAt=0;skipWideCenter=-1;
         if(this.active)pumpAudio(SystemClock.elapsedRealtime());
     };
     private volatile PhoneApi api;private String playbackLocation="";private String doc="",title="",voice="",token="",status="Idle",renderScope="";private boolean finished,localFallback,pcUnavailable;private int offlineMissing=-1;
@@ -303,12 +303,12 @@ public class PhonePlaybackService extends Service {
     }
     // Auto-skip is decided on the service thread before the decoder starts,
     // independently of whether the reader UI is open. Missing text is fail-open.
-    private void resetSkipWindow(){++skipEpoch;skipLoading=false;skipAskedAt=0;skipRetryAt=0;skipWindow.clear();}
+    private void resetSkipWindow(){++skipEpoch;skipLoading=false;skipAskedAt=0;skipRetryAt=0;skipWideCenter=-1;skipWindow.clear();}
     private void requestSkipText(int n,long now){
         if(skipLoader.isShutdown()||skipLoading||skipRules.isEmpty()||api==null||n<0||n>=count||now<skipRetryAt)return;
-        skipLoading=true;skipAskedAt=now;final long generation=++skipEpoch;final PhoneApi a=api;final String id=doc;final int size=count;
+        skipLoading=true;skipAskedAt=now;final boolean wide=skipWindow.needsBlockLookahead(n,count,skipRules);if(wide)skipWideCenter=n;final long generation=++skipEpoch;final PhoneApi a=api;final String id=doc;final int size=count;
         skipLoader.submit(()->{try{
-            JSONObject response=a.offline?a.cache.textWindow(a.cacheHost,id,n,2,20):a.textWindow(id,n);
+            JSONObject response=a.offline?a.cache.textWindow(a.cacheHost,id,n,wide?0:2,wide?100:20):a.textWindow(id,wide?(int)Math.min((long)size-1,(long)n+20):n);
             if(!id.equals(response.optString("documentId"))||response.optInt("count",-1)!=size)throw new Exception("Text plan changed");
             JSONArray rows=response.getJSONArray("segments");TreeMap<Integer,String> text=new TreeMap<>();
             if(rows.length()>100)throw new Exception("Invalid text window");
@@ -340,6 +340,13 @@ public class PhonePlaybackService extends Service {
             }
             if(!skipLoading)return true;
             return false;
+        }
+        // A matched opener near the window edge may need one wider lookup
+        // before skipping its verified continuation. On failure retain only
+        // the original literal-match behavior instead of losing story prose.
+        if(skipWindow.needsBlockLookahead(ordinal,count,skipRules)&&now>=skipRetryAt){
+            if(skipWideCenter!=ordinal)requestSkipText(ordinal,now);
+            if(skipLoading&&now-skipAskedAt<3500)return false;
         }
         int next=skipWindow.skipTo(ordinal,count,skipRules);
         if(next==ordinal)return true;
