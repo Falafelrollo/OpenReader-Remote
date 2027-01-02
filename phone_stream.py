@@ -657,8 +657,26 @@ class BackgroundBook:
             # polling of the same now-invalid locally cached audiobook id.
             if e.status in (404,410):self._retire(j)
             raise
+    @classmethod
+    def _queued(cls,row,key):
+        # Whole generation and chapter export are different operations.
+        # OpenReader reports queued generation explicitly, while its artifact
+        # "building" state includes both scheduled and running work. Never
+        # exempt ambiguous building states from the active watchdog.
+        generation=cls._state(row,"generation")
+        artifact=cls._state(row,"artifact")
+        if key=="whole":
+            return generation=="queued" if generation is not None else row.get("status")=="queued"
+        if artifact=="queued":
+            return True
+        if artifact=="waiting":
+            retry=row.get("retryAfterMs")
+            return type(retry) in (int,float) and math.isfinite(retry) and retry>0
+        return artifact is None and row.get("status")=="queued" and generation not in ("generating","preparing")
+
     def _watch(self,j,key,row,count,timeout,message):
         now=self.clock()
+        queued=self._queued(row,key)
         fraction=row.get("progress")
         if type(fraction) not in (int,float) or not math.isfinite(fraction) or not 0<=fraction<=1:fraction=0
         # Both published total and per-chapter completed counts may advance.
@@ -669,17 +687,26 @@ class BackgroundBook:
             ("artifact",self._state(row,"artifact"))) if isinstance(v,str) and v in self.PROGRESS_STATES}
         previous=j["watches"].get(key)
         if previous is None:
-            j["watches"][key]={"count":count,"fraction":fraction,"phases":phases,"advanced":now,"seen":now}
-            return
+            j["watches"][key]={"count":count,"fraction":fraction,"phases":phases,"advanced":now,"seen":now,"queued":queued}
+            return queued
         if count>previous["count"] or fraction>previous["fraction"] or phases-previous["phases"]:
             previous["advanced"]=now
         elif now-previous["seen"]>self.OBSERVATION_GAP_SECONDS:
             # Don't charge time not actually observed (for example while the
             # phone was saving a previously completed chapter).
             previous["advanced"]=now
-        previous["seen"]=now
+        elif queued and previous["queued"]:
+            # Do not charge a continuously observed queue wait against active
+            # progress. Preserve prior active elapsed time across requeues.
+            previous["advanced"]+=now-previous["seen"]
+        elif previous["queued"] and not queued:
+            # The prior interval was waiting; the first active poll starts
+            # charging time again. Repeated state toggles do not reset it.
+            previous["advanced"]+=now-previous["seen"]
+        previous["seen"]=now;previous["queued"]=queued
         previous["count"]=max(count,previous["count"]);previous["fraction"]=max(fraction,previous["fraction"]);previous["phases"].update(phases)
-        if now-previous["advanced"]>=timeout:self._terminal(j,message)
+        if not queued and now-previous["advanced"]>=timeout:self._terminal(j,message)
+        return queued
     def ready(self,token,n):
         with self.operation(token=token),self.lock:
             j=self.current(token)
@@ -704,7 +731,7 @@ class BackgroundBook:
             complete=status in self.COMPLETED_STATES or generation in self.COMPLETED_STATES
             if group is None:
                 if complete:self._terminal(j,"OpenReader completed the export without a usable chapter plan. Resume the download.")
-                self._watch(j,"whole",whole,rendered,self.RENDER_STALL_SECONDS,
+                report["queued"]=self._watch(j,"whole",whole,rendered,self.RENDER_STALL_SECONDS,
                     "OpenReader background rendering made no progress for 10 minutes. Resume the download.")
                 return report
             i,start,end,g=group
@@ -717,7 +744,7 @@ class BackgroundBook:
                 chapters=segments["chapters"]
                 chapter_progress=sum(min(r["plannedSegments"],max(0,r.get("completedSegments",0))) for r in chapters
                     if type(r.get("completedSegments")) is int)
-                self._watch(j,"whole",whole,max(rendered,chapter_progress),self.RENDER_STALL_SECONDS,
+                report["queued"]=self._watch(j,"whole",whole,max(rendered,chapter_progress),self.RENDER_STALL_SECONDS,
                     "OpenReader background rendering made no progress for 10 minutes. Resume the download.")
                 return report
             artifact=j["artifacts"].get(i)
@@ -736,7 +763,7 @@ class BackgroundBook:
             if artifact.get("status")!="ready" and artifact_state!="ready":
                 aid=artifact.get("id","")
                 if not isinstance(aid,str) or not SID.fullmatch(aid):self._terminal(j,"Invalid chapter export job",502)
-                self._watch(j,("chapter",i),artifact,0,self.EXPORT_STALL_SECONDS,
+                report["queued"]=self._watch(j,("chapter",i),artifact,0,self.EXPORT_STALL_SECONDS,
                     "Chapter audio export made no progress for 15 minutes. Resume the download.")
                 return report
             url=artifact.get("downloadUrl")

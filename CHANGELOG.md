@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.82 (development preview)
+- Background downloads stay connected while a PC render or chapter export is genuinely queued. Active renders still time out if progress stops. The phone displays the queue wait and records safe, specific stall diagnostics. Update the PC bridge to 2.82 for this fix.
+
 ## 2.81 (development preview)
 - Existing enabled note-label rules can skip a complete, explicitly bracketed multi-sentence note across adjacent sentences. A bounded lookahead verifies the closing bracket; unclear boundaries and trailing story text are preserved. PC bridge v2.77 remains sufficient.
 

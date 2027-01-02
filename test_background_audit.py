@@ -29,7 +29,7 @@ class Fixture:
         self.phone.ordinal.side_effect=lambda n:n
         self.whole_status="generating";self.generation_state=None;self.whole_segments=True
         self.rendered=0;self.whole_progress=0;self.skip=0
-        self.artifact_status="building";self.artifact_state=None;self.artifact_progress=0;self.artifact_url=None
+        self.artifact_status="building";self.artifact_state=None;self.artifact_retry=None;self.artifact_progress=0;self.artifact_url=None
         self.calls=[]
         self.reader=Mock(side_effect=self.read_session)
         self.opener=Mock()
@@ -57,6 +57,7 @@ class Fixture:
     def artifact(self):
         result={"id":"chapter","status":self.artifact_status,"progress":self.artifact_progress,"downloadUrl":self.artifact_url}
         if self.artifact_state is not None:result["artifact"]={"state":self.artifact_state}
+        if self.artifact_retry is not None:result["retryAfterMs"]=self.artifact_retry
         return result
 
 class BackgroundAuditTests(unittest.TestCase):
@@ -199,17 +200,69 @@ class BackgroundAuditTests(unittest.TestCase):
     def test_whole_watchdog_does_not_reset_on_oscillation(self):
         t=self.start()
         self.assertFalse(self.ready(t)["ready"])
-        for i in range(1,10):
+        for i in range(1,21):
             self.f.clock.advance(60)
-            self.f.whole_status="generating" if i%2 else "queued"
-            self.assertFalse(self.ready(t)["ready"])
-        # queued first appeared at +120; ten minutes after this real phase transition:
-        # toggling the same phase cannot refresh the watchdog again.
-        for _ in range(2):
+            self.f.whole_status="queued" if i%2 else "generating"
+            self.assertEqual(self.ready(t)["queued"],i%2==1)
+        # One finite phase transition can renew the progress clock, but
+        # subsequent requeues only park it, never discard active elapsed time.
+        self.f.clock.advance(60);self.f.whole_status="queued"
+        self.assertTrue(self.ready(t)["queued"])
+        self.f.clock.advance(60);self.f.whole_status="generating"
+        with self.assertRaises(bridge.APIError) as err:self.ready(t)
+        self.assertIn("no progress",str(err.exception.data));self.assertFalse(self.f.bg.busy())
+    def test_whole_queue_can_wait_hours_then_render(self):
+        for has_plan in (False,True):
+            self.f.whole_segments=has_plan;self.f.rendered=0
+            self.f.whole_status="queued";self.f.generation_state="queued"
+            t=self.start()
+            for _ in range(181):
+                r=self.ready(t)
+                self.assertTrue(r["queued"]);self.assertFalse(r["ready"])
+                self.f.clock.advance(60)
+            self.f.whole_status="generating";self.f.generation_state="generating"
+            self.assertFalse(self.ready(t)["queued"])
+            for _ in range(9):
+                self.f.clock.advance(60);self.assertFalse(self.ready(t)["ready"])
+            self.f.clock.advance(60)
+            with self.assertRaises(bridge.APIError) as err:self.ready(t)
+            self.assertIn("10 minutes",str(err.exception.data));self.assertFalse(self.f.bg.busy())
+    def test_queued_export_can_wait_hours_and_finish(self):
+        self.f.whole_status="complete";self.f.rendered=10
+        self.f.artifact_status="waiting";self.f.artifact_state="waiting";self.f.artifact_retry=5000
+        t=self.start()
+        for _ in range(181):
+            self.assertTrue(self.ready(t)["queued"]);self.f.clock.advance(60)
+        self.f.artifact_status="building";self.f.artifact_state="building"
+        self.assertFalse(self.ready(t)["queued"])
+        for _ in range(14):
+            self.f.clock.advance(60);self.assertFalse(self.ready(t)["ready"])
+        self.f.artifact_status="ready";self.f.artifact_state="ready";self.f.artifact_url="/valid"
+        self.assertTrue(self.ready(t)["ready"])
+    def test_ambiguous_building_and_wait_without_retry_are_not_exempt(self):
+        for state,status,retry in (("building","queued",5000),("waiting","waiting",None)):
+            self.f.rendered=10;self.f.whole_status="complete"
+            self.f.artifact_status=status;self.f.artifact_state=state;self.f.artifact_retry=retry
+            t=self.start()
+            for _ in range(15):
+                self.assertFalse(self.ready(t)["queued"]);self.f.clock.advance(60)
+            with self.assertRaises(bridge.APIError) as err:self.ready(t)
+            self.assertIn("15 minutes",str(err.exception.data))
+    def test_explicit_active_state_overrides_queued_summary(self):
+        self.f.whole_status="queued";self.f.generation_state="generating"
+        t=self.start()
+        self.assertFalse(self.ready(t)["queued"])
+        for _ in range(9):
             self.f.clock.advance(60);self.assertFalse(self.ready(t)["ready"])
         self.f.clock.advance(60)
         with self.assertRaises(bridge.APIError) as err:self.ready(t)
-        self.assertIn("no progress",str(err.exception.data));self.assertFalse(self.f.bg.busy())
+        self.assertIn("10 minutes",str(err.exception.data))
+    def test_queued_job_still_fails_on_terminal_error(self):
+        self.f.whole_status="queued";self.f.generation_state="queued"
+        t=self.start();self.assertTrue(self.ready(t)["queued"])
+        self.f.generation_state="failed"
+        with self.assertRaises(bridge.APIError) as err:self.ready(t)
+        self.assertEqual(err.exception.status,409);self.assertFalse(self.f.bg.busy())
     def test_advancing_whole_render_survives_more_than_watchdog_duration(self):
         t=self.start()
         for i in range(26):

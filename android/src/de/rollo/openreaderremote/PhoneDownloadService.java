@@ -315,7 +315,11 @@ public final class PhoneDownloadService extends Service {
     private void diagnostic(String message){DiagnosticEvents.record(this,"Download: "+message);}
     private static String failureLabel(Exception e){
         if(e instanceof PhoneApi.HttpError){
-            PhoneApi.HttpError h=(PhoneApi.HttpError)e;return "HTTP "+h.status+(DownloadRetryPolicy.PREPARING.equals(h.getMessage())?" (book preparing)":"");
+            PhoneApi.HttpError h=(PhoneApi.HttpError)e;
+            String detail=h.getMessage(),reason=DownloadRetryPolicy.PREPARING.equals(detail)?" (book preparing)":
+                "OpenReader background rendering made no progress for 10 minutes. Resume the download.".equals(detail)?" (PC render stalled)":
+                "Chapter audio export made no progress for 15 minutes. Resume the download.".equals(detail)?" (PC chapter export stalled)":"";
+            return "HTTP "+h.status+reason;
         }
         // Fixed local messages only; raw exception messages can contain an address or book data.
         String message=e.getMessage();
@@ -388,7 +392,7 @@ public final class PhoneDownloadService extends Service {
         while(!cancelled&&!destroyed&&!api.cache.offline()){
             JSONObject r=api.post("/v1/phone/background-ready",PhoneApi.data("token",token,"ordinal",ordinal));
             if(r.optBoolean("ready"))return true;
-            publish(true,"PC rendered "+r.optInt("rendered",0)+"/"+range.total()+"; saving when ready",done,range.total());
+            publish(true,r.optBoolean("queued")?"Waiting in PC render queue":"PC rendered "+r.optInt("rendered",0)+"/"+range.total()+"; saving when ready",done,range.total());
             Thread.sleep(2000);
         }
         return false;
