@@ -189,6 +189,33 @@ final class PhoneApi {
             if(!retired&&!cache.offline())cache.rememberText(cacheHost,documentId,r);return r;
         }catch(Exception e){if(!connectionUnavailable(e))throw e;noteUnavailable();return cache.textWindow(cacheHost,documentId,ordinal);}
     }
+    /** Read-along prefers a fully available local window for the exact
+     * selected render, even when the app is in Online mode. A small initial
+     * page gives first paint quickly; adjacent pages keep normal geometry. */
+    JSONObject readAlongText(String id,String scope,int ordinal,int total,boolean initial)throws Exception{
+        int before=initial?12:20,size=initial?40:100;
+        if(offline||cache.offline()){
+            JSONObject local=cache.textWindow(cacheHost,id,ordinal,before,size);
+            if(!id.equals(local.optString("documentId"))||total!=local.optInt("count",-1)
+                ||StoredAudio.validScope(scope)&&!scope.equals(local.optString("renderScope")))
+                throw new IOException("Reading plan changed. Reopen the book.");
+            return local; // explicit offline never requests the PC, even for gaps
+        }
+        if(StoredAudio.validScope(scope))try{
+            JSONObject local=cache.textWindow(cacheHost,id,ordinal,before,size,false);
+            if(SavedTextWindow.sameRender(id,scope,total,local.optString("documentId"),local.optString("renderScope"),local.optInt("count",-1))){
+                SavedTextWindow.Range range=new SavedTextWindow.Range(ordinal,total,before,size);
+                TreeMap<Integer,String> rows=new TreeMap<>();JSONArray data=local.optJSONArray("segments");
+                if(data!=null)for(int i=0;i<Math.min(100,data.length());i++){
+                    JSONObject row=data.getJSONObject(i);rows.put(row.getInt("ordinal"),row.getString("text"));
+                }
+                if(range.complete(rows))return local;
+            }
+        }catch(InterruptedIOException interrupted){throw interrupted;}catch(Exception ignored){}
+        // Preserve the existing PC fallback, including harmless voice-only
+        // scope changes; only the new local shortcut requires exact identity.
+        return textWindow(id,ordinal);
+    }
     private volatile boolean desktopDemandUnsupported;
     void requestDesktopRecovery(){
         if(desktopDemandUnsupported||retired||offline||cache.offline())return;

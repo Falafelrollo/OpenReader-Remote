@@ -388,7 +388,20 @@ public class PhonePlaybackService extends Service {
         if(!skipRules.isEmpty()){
             // A 100-sentence window is warmed up before the current one runs out.
             if(player!=null&&!skipWindow.has(Math.min(count-1,ordinal+12)))requestSkipText(Math.min(count-1,ordinal+12),now);
-            if(player==null&&!allowCurrentSentence(now))return;
+            if(player==null){
+                int requested=ordinal,generation=run;
+                if(!allowCurrentSentence(now)){
+                    // For local playback, fetch the immutable audio while the
+                    // independent auto-skip text lookup is pending. Decoding
+                    // and starting it still require an allowed sentence;
+                    // a skipped/changed cursor discards the old load as usual.
+                    if(active&&api.offline&&!reconnecting&&run==generation&&ordinal==requested
+                        &&skipLoading&&loading<0&&readyOrdinal!=ordinal&&preparingOrdinal!=ordinal
+                        &&lookahead.get(ordinal)==null&&offlineMissing!=ordinal&&now>=nextLoadAt)
+                        loadSegment(run,api,token,ordinal);
+                    return;
+                }
+            }
         }
         if(player==null&&readyNext!=null&&readyOrdinal==ordinal){
             MediaPlayer next=readyNext;readyNext=null;readyOrdinal=-1;startSegment(run,api,ordinal,next);

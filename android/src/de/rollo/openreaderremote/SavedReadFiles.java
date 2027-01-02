@@ -34,11 +34,13 @@ final class SavedReadFiles {
             Iterator<Item> items=entries.values().iterator();
             while((bytes>TEXT_BYTES||entries.size()>MAX)&&items.hasNext()){bytes-=items.next().bytes();items.remove();}
         }
-        String text(File file,String scope,int ordinal)throws IOException{
+        String text(File file,String scope,int ordinal)throws IOException{return text(file,scope,ordinal,true);}
+        String header(File file,String scope,int ordinal)throws IOException{return text(file,scope,ordinal,false);}
+        private String text(File file,String scope,int ordinal,boolean allowLegacy)throws IOException{
             Item hit=get(file,scope,ordinal);if(hit!=null)return hit.text;
             long length=file.length(),modified=file.lastModified();
-            String text=StoredAudio.readText(file,scope,ordinal);
-            if(file.isFile()&&file.length()==length&&file.lastModified()==modified)remember(file,scope,ordinal,text);
+            String text=allowLegacy?StoredAudio.readText(file,scope,ordinal):StoredAudio.readTextHeader(file,scope,ordinal);
+            if(text!=null&&file.isFile()&&file.length()==length&&file.lastModified()==modified)remember(file,scope,ordinal,text);
             return text;
         }
         synchronized void forget(File file){Item old=entries.remove(file.getAbsolutePath());if(old!=null)bytes-=old.bytes();}

@@ -56,6 +56,11 @@ final class StoredAudio {
     }
     /** For reading only; playback and repair still verify the complete audio record. */
     static String readText(File file,String scope,int ordinal)throws IOException{
+        String header=readTextHeader(file,scope,ordinal);
+        return header!=null?header:decode(read(file,MAX_AUDIO+MAX_TEXT+20000),scope,ordinal).text;
+    }
+    /** Returns null for a legacy record, whose text is only verified by its complete checksum. */
+    static String readTextHeader(File file,String scope,int ordinal)throws IOException{
         if(!file.isFile()||file.length()>MAX_AUDIO+MAX_TEXT+20000)throw new IOException("Saved file unavailable");
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
             int magic=in.readInt();
@@ -67,8 +72,9 @@ final class StoredAudio {
             }
             if(magic!=MAGIC)throw new IOException("Wrong audio identity");
         }
-        // Old records have only the full checksum. Decode once, without the cache lock.
-        return decode(read(file,MAX_AUDIO+MAX_TEXT+20000),scope,ordinal).text;
+        // Old records have only the full checksum. A reader can prefer
+        // saved text pages first, then fully verify remaining legacy records.
+        return null;
     }
     static byte[] read(File file,int max)throws IOException{
         if(!file.isFile()||file.length()>max)throw new IOException("Saved file unavailable");

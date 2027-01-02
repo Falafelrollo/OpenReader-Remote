@@ -244,24 +244,25 @@ final class PhoneCache {
         }catch(Exception ignored){}
     }
     JSONObject textWindow(String host,String id,int n)throws Exception{return textWindow(host,id,n,20,100);}
-    JSONObject textWindow(String host,String id,int n,int before,int size)throws Exception{
+    JSONObject textWindow(String host,String id,int n,int before,int size)throws Exception{return textWindow(host,id,n,before,size,true);}
+    JSONObject textWindow(String host,String id,int n,int before,int size,boolean includeTextPages)throws Exception{
         final JSONObject j;final File folder;final String location,render;
         synchronized(this){location=selectedLocation();j=info(host,id);render=j.getString("renderScope");folder=scope(host,id,render);}
         int count=j.getInt("count");
-        if(n<0||n>=count||before<0||size<=before||size>100)throw new IOException("Sentence unavailable offline");
-        TreeMap<Integer,String> found=new TreeMap<>();int start=Math.max(0,n-before),end=Math.min(count,start+size);
-        for(int k=Math.max(0,start-99);k<end;k++)try{
-            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-            File f=new File(folder,"text-"+k+".json");if(!f.isFile())continue;JSONArray rows=json(f).getJSONArray("segments");
-            for(int i=0;i<Math.min(100,rows.length());i++){JSONObject row=rows.getJSONObject(i);int index=row.getInt("ordinal");
-                if(index>=start&&index<end)found.put(index,row.getString("text"));}
-        }catch(InterruptedIOException interrupted){throw interrupted;}catch(Exception ignored){}
+        final SavedTextWindow.Range range;
+        try{range=new SavedTextWindow.Range(n,count,before,size);}catch(IllegalArgumentException unavailable){throw new IOException("Sentence unavailable offline");}
+        TreeMap<Integer,String> found=SavedTextWindow.read(range,k->includeTextPages?textMemo.header(new File(folder,k+".ora"),render,k):textMemo.text(new File(folder,k+".ora"),render,k),includeTextPages?k->{
+            File f=new File(folder,"text-"+k+".json");if(!f.isFile())return null;
+            TreeMap<Integer,String> page=new TreeMap<>();
+            try{
+                JSONArray rows=json(f).getJSONArray("segments");
+                for(int i=0;i<Math.min(100,rows.length());i++){JSONObject row=rows.getJSONObject(i);int index=row.getInt("ordinal");
+                    if(range.contains(index))page.put(index,row.getString("text"));}
+            }catch(InterruptedIOException interrupted){throw interrupted;}catch(Exception ignored){}
+            return page;
+        }:null,includeTextPages?k->textMemo.text(new File(folder,k+".ora"),render,k):null);
         JSONArray rows=new JSONArray();
-        for(int k=start;k<end;k++){
-            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-            String t=found.get(k);if(t==null)try{t=textMemo.text(new File(folder,k+".ora"),render,k);}catch(IOException ignored){}
-            if(t!=null)rows.put(new JSONObject().put("ordinal",k).put("text",t));
-        }
+        for(Map.Entry<Integer,String> row:found.entrySet())rows.put(new JSONObject().put("ordinal",row.getKey()).put("text",row.getValue()));
         if(!location.equals(selectedLocation()))throw new IOException("Storage location changed");
         return new JSONObject().put("documentId",id).put("count",count).put("renderScope",render).put("segments",rows);
     }

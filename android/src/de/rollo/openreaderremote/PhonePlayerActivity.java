@@ -1958,7 +1958,7 @@ public class PhonePlayerActivity extends Activity {
             int n=ReaderTextWindow.request(direction,edge,count);if(n>=0)loadPage(n,direction,edge);
         }
         void update(){
-            if(closed||list==null)return;
+            if(closed||list==null||!id.equals(doc))return;
             if(rsvpMode){updateRsvp();return;}
             int n=currentOrdinal();boolean active=same()&&PhonePlaybackService.snapshot.active;playPause.setIcon(active?TransportButton.Icon.PAUSE:TransportButton.Icon.PLAY,active?"Pause phone playback":"Resume phone playback");
             if(n!=highlight){
@@ -1973,8 +1973,8 @@ public class PhonePlayerActivity extends Activity {
             if(i<0)loadPage(n,ReaderTextWindow.REPLACE,n);
             else if(i>=indices.size()-ReaderTextWindow.EDGE&&indices.get(indices.size()-1)<count-1)loadAdjacent(ReaderTextWindow.LATER);
         }
-        TreeMap<Integer,String> requestText(PhoneApi a,int n,int total)throws Exception{
-            JSONObject response=a.post("/v1/phone/text",PhoneApi.data("documentId",id,"ordinal",n));
+        TreeMap<Integer,String> requestText(PhoneApi a,int n,int total,String scope,boolean initial)throws Exception{
+            JSONObject response=a.readAlongText(id,scope,n,total,initial);
             if(!id.equals(response.optString("documentId"))||response.optInt("count",-1)!=total)throw new Exception("Reading plan changed. Reopen the book.");
             JSONArray data=response.getJSONArray("segments");TreeMap<Integer,String> rows=new TreeMap<>();
             for(int k=0;k<data.length();k++){JSONObject x=data.getJSONObject(k);int ordinal=x.getInt("ordinal");if(ordinal>=0&&ordinal<total)rows.put(ordinal,x.getString("text"));}
@@ -1987,17 +1987,27 @@ public class PhonePlayerActivity extends Activity {
         }
         void loadPage(int n,int direction,int edge){
             if(closed||loading||n<0||n>=count)return;loading=true;final int g=++loadGeneration,total=count;final PhoneApi a=api;
+            final String scope=renderScope;final boolean initial=direction==ReaderTextWindow.REPLACE;
             if(indices.isEmpty())caption.setText("Loading text...");
             loader.submit(()->{try{
                 TreeMap<Integer,String> incoming;
-                try{incoming=requestText(a,n,total);}
-                catch(PhoneApi.HttpError e){if(direction==ReaderTextWindow.REPLACE||n==edge||e.status!=400)throw e;incoming=requestText(a,edge,total);}
-                if(direction!=ReaderTextWindow.REPLACE&&!connectedPage(incoming,direction,edge)&&n!=edge)incoming=requestText(a,edge,total);
+                try{incoming=requestText(a,n,total,scope,initial);}
+                catch(PhoneApi.HttpError e){if(direction==ReaderTextWindow.REPLACE||n==edge||e.status!=400)throw e;incoming=requestText(a,edge,total,scope,false);}
+                if(direction!=ReaderTextWindow.REPLACE&&!connectedPage(incoming,direction,edge)&&n!=edge)incoming=requestText(a,edge,total,scope,false);
                 if(direction!=ReaderTextWindow.REPLACE&&!connectedPage(incoming,direction,edge))throw new Exception("More text unavailable.");
                 if(direction==ReaderTextWindow.REPLACE&&!incoming.containsKey(n))throw new Exception("Current sentence unavailable.");
                 final TreeMap<Integer,String> page=incoming;
-                runOnUiThread(()->applyPage(g,page,direction));
-            }catch(Exception e){runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;retryAfter=SystemClock.elapsedRealtime()+8000;caption.setText("Text unavailable. Retrying...");});}});
+                runOnUiThread(()->{
+                    if(closed||g!=loadGeneration)return;
+                    if(!id.equals(doc)){loading=false;caption.setText("Book changed. Reopen Read-along.");return;}
+                    if(total!=count||!scope.equals(renderScope)){
+                        // The service may have reconnected to a different
+                        // render while we were reading these old records.
+                        loading=false;retryAfter=0;indices.clear();contents.clear();refreshSkipped();adapter.notifyDataSetChanged();current=-1;update();return;
+                    }
+                    applyPage(g,page,direction);
+                });
+            }catch(Exception e){runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;retryAfter=!id.equals(doc)||total!=count||!scope.equals(renderScope)?0:SystemClock.elapsedRealtime()+8000;caption.setText("Text unavailable. Retrying...");});}});
         }
         void applyPage(int g,TreeMap<Integer,String> incoming,int direction){
             if(closed||g!=loadGeneration)return;
