@@ -1,0 +1,87 @@
+name: Publish signed Android and PC v2.86
+on:
+  push:
+    branches: [release/v2.86]
+permissions:
+  contents: read
+concurrency:
+  group: openreader-bridge-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d33f670282c92d31bab89f999ecd319486cf19d1
+          persist-credentials: false
+      - name: Verify and publish signed v2.86 assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source=d33f670282c92d31bab89f999ecd319486cf19d1
+          test "$(git rev-parse HEAD)" = "$source"
+          test "$(git rev-parse 'HEAD^{tree}')" = "9c80396b9dd880f74a02b5c09fb675705eb2159f"
+          work=$(mktemp -d)
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/098ff57c3dee7ad78f01ac904715b76c90ff2a6c" --jq .content | base64 --decode > "$work/OpenReader-Remote.apk"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/02d1b80a00530be865bf01074b9447f4ca63535c" --jq .content | base64 --decode > "$work/update.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/c6cca459af4bdf568bfdc6fa768b725f04023654" --jq .content | base64 --decode > "$work/OpenReader-Bridge.zip"
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/c3a0b4e211d4fd259a3133e83b9c3e40e7f3763a" --jq .content | base64 --decode > "$work/bridge-channel.json"
+          verify_assets() {
+            (cd "$1" && printf '%s\n' 'ee40c8ea81675be1b43694b9b7bb6fb5bcd4d8f29f068f4db456c01f0a2af7ab  OpenReader-Remote.apk' '1795d45eb45d8ec5a3669bdbfb1d6142551ec4ca38d77c9cd4ef7042a579c54f  update.json' 'cc0a47283b9ee07f11041c3308b9337185277bff26e036dc632083ae0902b641  OpenReader-Bridge.zip' '5858d224e684486e62b505a70a4f330eb3f6d3c5e5046326f594e5222b605314  bridge-channel.json' | sha256sum -c -)
+            python3 - "$1" "$source" <<'PY'
+          import base64, json, pathlib, sys, zipfile
+          root = pathlib.Path(sys.argv[1])
+          assert (root / "OpenReader-Remote.apk").stat().st_size == 287944
+          assert json.loads((root / "update.json").read_text()) == {
+              "package": "de.rollo.openreaderremote", "versionCode": 90, "versionName": "2.86",
+              "sha256": "ee40c8ea81675be1b43694b9b7bb6fb5bcd4d8f29f068f4db456c01f0a2af7ab", "size": 287944, "commit": sys.argv[2]}
+          manifest = json.loads((root / "bridge-channel.json").read_text())
+          payload = json.loads(base64.b64decode(manifest["payload"], validate=True))
+          assert payload == {"version":"2.86", "versionCode":86, "tag":"v2.86", "sha256":"cc0a47283b9ee07f11041c3308b9337185277bff26e036dc632083ae0902b641", "size":30544}
+          with zipfile.ZipFile(root / "OpenReader-Bridge.zip") as z:
+              assert sorted(z.namelist()) == ["bridge.py", "phone_stream.py", "update_channel.py"]
+              for name in z.namelist():
+                  assert z.read(name).replace(b"\r\n", b"\n") == pathlib.Path(name).read_bytes().replace(b"\r\n", b"\n"), name
+          PY
+          }
+          guard_latest() {
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name | python3 -c 'import re,sys; v=sys.stdin.read().strip(); m=re.fullmatch(r"v(\d+)\.(\d+)(?:\.(\d+))?",v); assert m and tuple(int(x or 0) for x in m.groups()) <= (2,86,0), "Cannot verify latest or newer Android release already exists"'
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$source"
+          }
+          stable_digest() {
+            local check
+            check=$(mktemp -d)
+            gh release download bridge-channel --repo "$GITHUB_REPOSITORY" --pattern bridge-channel.json --dir "$check"
+            sha256sum "$check/bridge-channel.json" | cut -d' ' -f1
+          }
+          old=ced5af988ea0851281468b318948e08ada8c9d3c70bc910684efa230e3f18221
+          new=5858d224e684486e62b505a70a4f330eb3f6d3c5e5046326f594e5222b605314
+          verify_assets "$work"
+          guard_latest
+          current=$(stable_digest)
+          test "$current" = "$old" || test "$current" = "$new"
+          if ! gh release view v2.86 --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            gh release create v2.86 "$work/OpenReader-Remote.apk" "$work/update.json" "$work/OpenReader-Bridge.zip" "$work/bridge-channel.json" LICENSE NOTICE --repo "$GITHUB_REPOSITORY" --target "$source" --title 'OpenReader Remote v2.86' --notes 'Fixes intermittent Windows bridge-manager detection during atomic status-file replacement. Android retries transient legacy status responses without replaying update requests. Invalid or unreadable manager records fail closed. All 78 Python regressions, 49 Android JVM programs, eight hosted CI jobs and independent review passed. Update the phone first, then the PC bridge; no new tray installer is required for this fix.' --latest=false
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v2.86" --jq .sha)" = "$source"
+          verify=$(mktemp -d)
+          gh release download v2.86 --repo "$GITHUB_REPOSITORY" --pattern OpenReader-Remote.apk --pattern update.json --pattern OpenReader-Bridge.zip --pattern bridge-channel.json --dir "$verify"
+          verify_assets "$verify"
+          guard_latest
+          current=$(stable_digest)
+          if test "$current" = "$old"; then
+            gh release upload bridge-channel "$work/bridge-channel.json" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            test "$current" = "$new"
+          fi
+          test "$(stable_digest)" = "$new"
+          guard_latest
+          gh release edit v2.86 --repo "$GITHUB_REPOSITORY" --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v2.86
+          test "$(stable_digest)" = "$new"
