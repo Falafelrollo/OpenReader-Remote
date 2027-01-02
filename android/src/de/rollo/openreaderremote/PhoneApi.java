@@ -231,7 +231,7 @@ final class PhoneApi {
     private JSONObject refreshResponse(String location,PronunciationRefreshPlan plan,int n,boolean includeAudio)throws Exception{
         if(!location.equals(cache.selectedLocation())||!plan.complete||n<0||n>=plan.count)throw new IOException("Refresh selection changed");
         JSONObject r=req("/v1/phone/refresh-segment",data("token",plan.token,"ordinal",n,"includeAudio",includeAudio),180000);
-        if(!plan.scope.equals(r.optString("renderScope"))||!PronunciationRefreshPlan.REVISION.equals(r.optString("revision"))||n!=r.optInt("ordinal",-1))
+        if(!plan.scope.equals(r.optString("renderScope"))||!plan.revision.equals(r.optString("revision"))||n!=r.optInt("ordinal",-1))
             throw new IOException("The PC returned a different refresh selection");
         if(!StoredAudio.validScope(r.optString("audioHash"))||!StoredAudio.validScope(r.optString("textHash")))throw new IOException("Invalid correction checksum");
         return r;

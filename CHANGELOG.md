@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.84 (development preview)
+- Selective refresh supports the fork's new contextual dialogue No. pronunciation rule and source-timing repair, alongside the earlier apostrophe rule. Correction cache revisions remain separate, with old verified audio retained until replacements are ready. Compatible with both v1 and v2 Desktop previews; update Android and PC bridge before switching Desktop.
+
 ## 2.83 (development preview)
 - Optional PC Desktop auto-reopen on active phone downloads, refresh or streaming. Windows tray manager 2.10 lets you choose the executable (including a fork) or disable recovery. Passive status polls never start Desktop, and duplicate launches or repeated crash loops are guarded. Requires PC bridge 2.83 and the optional new manager for configuring the policy.
 

@@ -14,8 +14,8 @@ if ISOLATED_TEST:
         t,p=test.resolve(),production.resolve()
         if t==p or p in t.parents or t in p.parents:raise RuntimeError("Isolated test directory overlaps production")
 REFRESH_UPSTREAM_TIMEOUT = 150
-BRIDGE_VERSION = "2.83"
-BRIDGE_VERSION_CODE = 83
+BRIDGE_VERSION = "2.84"
+BRIDGE_VERSION_CODE = 84
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0

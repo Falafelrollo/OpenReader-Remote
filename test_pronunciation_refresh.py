@@ -2,7 +2,7 @@ import base64, hashlib, json, tempfile, threading, unittest
 from pathlib import Path
 from unittest.mock import Mock
 import bridge
-from phone_stream import PhoneStream, PronunciationRefresh, REFRESH_REVISION, render_scope, BackgroundBook
+from phone_stream import PhoneStream, PronunciationRefresh, REFRESH_REVISION, REFRESH_REVISION_V2, render_scope, BackgroundBook
 
 DOC="a"*64
 OWNER="b"*64
@@ -98,6 +98,47 @@ class RefreshTests(unittest.TestCase):
         bg=BackgroundBook(self.phone,Mock(),bridge.APIError,Mock(),Mock())
         bg.current=Mock(return_value={"doc":DOC,"scope":p["renderScope"],"refreshIdentity":IDENTITY,"keys":self.keys,"texts":self.texts,"groups":{}})
         self.assertEqual(bg._segment("fake",1)[0],raw)
+    def test_v2_refresh_keeps_old_cache_until_new_record_verified(self):
+        old=self.preview();self.refresh.render({"token":old["token"],"ordinal":1})
+        scope=old["renderScope"]
+        old_path=self.refresh.path(DOC,scope,1)
+        old_bytes=old_path.read_bytes()
+        new_raw=(bytes.fromhex("fffb90c4")+b"y"*413)*10
+        new_hash=hashlib.sha256(new_raw).hexdigest()
+        def upstream(path,body):
+            if body["action"]=="preview":return {"revision":REFRESH_REVISION_V2,"identity":IDENTITY,"ordinals":[1],"count":2,"nextOffset":None}
+            self.renders+=1
+            r=fixture()
+            if self.bad:return r # stale v1 response must fail
+            return {**r,"revision":REFRESH_REVISION_V2,"audio":base64.b64encode(new_raw).decode(),"audioHash":new_hash}
+        self.refresh.api=Mock(side_effect=upstream)
+        p=self.preview();self.assertEqual(p["revision"],REFRESH_REVISION_V2)
+        self.assertEqual(self.refresh.overlay(DOC,scope,1,KEY,TEXT,IDENTITY)[0],raw)
+        self.bad=True
+        with self.assertRaises(bridge.APIError):self.refresh.render({"token":p["token"],"ordinal":1})
+        self.assertEqual(self.refresh.overlay(DOC,scope,1,KEY,TEXT,IDENTITY)[0],raw)
+        self.assertIsNone(self.refresh.read(DOC,scope,1,KEY,TEXT,IDENTITY,revision=REFRESH_REVISION_V2))
+        self.bad=False
+        result=self.refresh.render({"token":p["token"],"ordinal":1});self.assertEqual(result["revision"],REFRESH_REVISION_V2)
+        self.assertEqual(result["audioHash"],new_hash)
+        self.assertEqual(old_path.read_bytes(),old_bytes)
+        self.assertEqual(self.refresh.overlay(DOC,scope,1,KEY,TEXT,IDENTITY)[0],new_raw)
+        self.assertEqual(self.renders,3)
+        self.assertEqual(self.refresh.render({"token":p["token"],"ordinal":1}),result)
+        self.assertEqual(self.renders,3)
+        self.assertIsNone(self.refresh.overlay(DOC,scope,1,KEY,TEXT,"f"*64))
+        self.assertIsNotNone(self.refresh.read(DOC,scope,1,KEY,TEXT,IDENTITY))
+        self.assertIsNotNone(self.refresh.read(DOC,scope,1,KEY,TEXT,IDENTITY,revision=REFRESH_REVISION_V2))
+
+    def test_mixed_preview_revisions_rejected(self):
+        self.refresh.api=Mock(side_effect=[
+            {"revision":REFRESH_REVISION_V2,"identity":IDENTITY,"ordinals":[],"count":2,"nextOffset":1},
+            {"revision":REFRESH_REVISION,"identity":IDENTITY,"ordinals":[1],"count":2,"nextOffset":None},
+        ])
+        p=self.preview()
+        with self.assertRaises(bridge.APIError) as caught:self.refresh.preview({"documentId":DOC,"offset":1,"token":p["token"]})
+        self.assertEqual(caught.exception.status,409)
+        self.assertFalse(self.refresh.job["done"])
     def test_no_unsupported_version_writes(self):
         self.refresh.api=Mock(side_effect=bridge.APIError(404,{}))
         with self.assertRaises(bridge.APIError) as err:self.preview()

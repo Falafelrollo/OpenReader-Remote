@@ -102,6 +102,8 @@ def sentence_header(text):
     return encoded if len(encoded)<=2500 else None
 
 REFRESH_REVISION="kokoro-medial-apostrophes-v1"
+REFRESH_REVISION_V2="kokoro-dialogue-no-v2"
+REFRESH_REVISIONS=(REFRESH_REVISION,REFRESH_REVISION_V2)
 HEX64=re.compile(r"[a-f0-9]{64}\Z")
 
 class PronunciationRefresh:
@@ -125,17 +127,18 @@ class PronunciationRefresh:
             with self.lock:self.active=False
     def busy(self):
         with self.lock:return self.active
-    def path(self,doc,scope,n,owner=None):
+    def path(self,doc,scope,n,owner=None,revision=REFRESH_REVISION):
         owner=owner or self.owner()
         if not all(isinstance(v,str) and HEX64.fullmatch(v) for v in (owner,doc,scope)) or type(n) is not int or n<0:return None
         # A three-level owner/document/scope path exceeds legacy Windows
         # MAX_PATH even under an ordinary LOCALAPPDATA directory. Hash the
         # complete, validated tuple without dropping any identity boundary.
+        if revision not in REFRESH_REVISIONS:return None
         cache_key=hashlib.sha256((owner+"\n"+doc+"\n"+scope).encode("ascii")).hexdigest()
-        return self.state/"pronunciation-refresh-v1"/cache_key/(str(n)+".json")
-    def _checked(self,record,n,key,text,scope,identity=None):
+        return self.state/("pronunciation-refresh-v2" if revision==REFRESH_REVISION_V2 else "pronunciation-refresh-v1")/cache_key/(str(n)+".json")
+    def _checked(self,record,n,key,text,scope,identity=None,revision=REFRESH_REVISION):
         try:
-            if not isinstance(record,dict) or record.get("revision")!=REFRESH_REVISION or record.get("scope")!=scope or record.get("ordinal")!=n or record.get("segmentKey")!=key:return None
+            if not isinstance(record,dict) or record.get("revision")!=revision or record.get("scope")!=scope or record.get("ordinal")!=n or record.get("segmentKey")!=key:return None
             if identity is not None and record.get("identity")!=identity:return None
             if not isinstance(text,str) or not text or record.get("textHash")!=hashlib.sha256(text.encode("utf-8")).hexdigest():return None
             data=record.get("audio")
@@ -151,18 +154,21 @@ class PronunciationRefresh:
             if not timing:return None
             return raw,timing,sentence_header(text)
         except (ValueError,TypeError,UnicodeError,OverflowError,OSError):return None
-    def read(self,doc,scope,n,key,text,identity=None,owner=None):
+    def read(self,doc,scope,n,key,text,identity=None,owner=None,revision=REFRESH_REVISION):
         try:
-            if not (self.state/"pronunciation-refresh-v1").is_dir():return None
-            path=self.path(doc,scope,n,owner)
+            folder="pronunciation-refresh-v2" if revision==REFRESH_REVISION_V2 else "pronunciation-refresh-v1"
+            if not (self.state/folder).is_dir():return None
+            path=self.path(doc,scope,n,owner,revision)
             if path is None or not path.is_file() or path.stat().st_size>6_000_000:return None
             record=json.loads(path.read_text(encoding="utf-8"))
-            result=self._checked(record,n,key,text,scope,identity)
+            result=self._checked(record,n,key,text,scope,identity,revision)
             return (record,*result) if result else None
         except (OSError,ValueError,AttributeError,self.error):return None
     def overlay(self,doc,scope,n,key,text,identity):
         if not isinstance(identity,str) or not HEX64.fullmatch(identity):return None
-        found=self.read(doc,scope,n,key,text,identity)
+        # Prefer verified v2 corrections. If one has not been produced, retain
+        # the previous valid v1 clip; never discard it during a revision upgrade.
+        found=self.read(doc,scope,n,key,text,identity,revision=REFRESH_REVISION_V2) or self.read(doc,scope,n,key,text,identity)
         if found is None:return None
         _,raw,timing,sentence=found
         return raw,timing,sentence
@@ -195,32 +201,38 @@ class PronunciationRefresh:
             except self.error as e:
                 if e.status in (404,405):self.fail(409,"Selective refresh requires a compatible OpenReader Desktop update.")
                 raise
-            if not isinstance(r,dict) or r.get("revision")!=REFRESH_REVISION or not isinstance(r.get("identity"),str) or not HEX64.fullmatch(r["identity"]) or r.get("count")!=len(j["keys"]):
+            if not isinstance(r,dict) or r.get("revision") not in REFRESH_REVISIONS or not isinstance(r.get("identity"),str) or not HEX64.fullmatch(r["identity"]) or r.get("count")!=len(j["keys"]):
                 self.fail(409,"Refresh plan or pronunciation revision does not match")
+            if j.get("revision",r["revision"])!=r["revision"]:self.fail(409,"Pronunciation revision changed during preview")
+            j["revision"]=r["revision"]
             if j["identity"]!=r["identity"]:self.fail(409,"Book or voice changed during preview")
             ordinals=r.get("ordinals");next_offset=r.get("nextOffset")
             if not isinstance(ordinals,list) or len(ordinals)>256 or any(type(n) is not int or n not in j["keys"] for n in ordinals) or (next_offset is not None and (type(next_offset) is not int or not offset<next_offset<=len(j["keys"]))):
                 self.fail(502,"Invalid pronunciation refresh preview")
             if j["owner"]!=self.owner():self.fail(409,"OpenReader authorization changed.")
             j["identity"]=r["identity"];j["ordinals"].update(ordinals);j["offset"]=next_offset;j["done"]=next_offset is None
-            return {"token":j["token"],"renderScope":j["scope"],"revision":REFRESH_REVISION,"count":r["count"],"ordinals":ordinals,"nextOffset":next_offset}
+            return {"token":j["token"],"renderScope":j["scope"],"revision":j["revision"],"count":r["count"],"ordinals":ordinals,"nextOffset":next_offset}
     def render(self,body):
         if not isinstance(body,dict) or not {"token","ordinal"}.issubset(body) or set(body)-{"token","ordinal","includeAudio"} or type(body.get("includeAudio",True)) is not bool:self.fail(400,"Invalid refresh request")
         with self.operation():
             j=self.get_job(body["token"]);n=body["ordinal"]
             if not j["done"] or type(n) is not int or n not in j["ordinals"]:self.fail(400,"Sentence was not selected by the completed preview")
-            found=self.read(j["doc"],j["scope"],n,j["keys"][n],j["texts"][n],j["identity"],j["owner"])
+            revision=j["revision"]
+            # Reuse only records for the exact rule revision reported by the
+            # Desktop. Mapped speech text may differ from raw sentence text,
+            # so never infer v1 compatibility from a raw-text regex.
+            found=self.read(j["doc"],j["scope"],n,j["keys"][n],j["texts"][n],j["identity"],j["owner"],revision)
             if found:
                 record,raw,timing,sentence=found
             else:
                 record=self.api("/documents/"+j["doc"]+"/playback/pronunciation-refresh",{"planId":j["planId"],"planSignature":j["planSignature"],"action":"render","identity":j["identity"],"ordinal":n})
                 if not isinstance(record,dict):self.fail(502,"Invalid correction response")
                 record={**record,"scope":j["scope"]}
-                result=self._checked(record,n,j["keys"][n],j["texts"][n],j["scope"],j["identity"])
+                result=self._checked(record,n,j["keys"][n],j["texts"][n],j["scope"],j["identity"],revision)
                 if result is None:self.fail(502,"Corrected audio or timings failed verification; original kept.")
                 if j["owner"]!=self.owner():self.fail(409,"OpenReader authorization changed.")
                 raw,timing,sentence=result
-                path=self.path(j["doc"],j["scope"],n,j["owner"])
+                path=self.path(j["doc"],j["scope"],n,j["owner"],revision)
                 tmp=path.with_name(path.name+"."+secrets.token_hex(8)+".tmp")
                 try:
                     path.parent.mkdir(parents=True,exist_ok=True)
@@ -236,7 +248,7 @@ class PronunciationRefresh:
                 finally:
                     try:tmp.unlink(missing_ok=True)
                     except OSError:pass
-            return {"renderScope":j["scope"],"revision":REFRESH_REVISION,"ordinal":n,"textHash":record["textHash"],
+            return {"renderScope":j["scope"],"revision":revision,"ordinal":n,"textHash":record["textHash"],
                 "audioHash":record["audioHash"],**({"audio":record["audio"],"wordTiming":timing} if body.get("includeAudio",True) else {})}
 
 class PhoneStream:
