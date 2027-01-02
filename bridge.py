@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, hashlib, hmac, http.server, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
+import argparse, subprocess, hashlib, hmac, http.server, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
 from pathlib import Path
 
 # Explicit process-only test mode. Never fall back to the installed profile.
@@ -14,8 +14,8 @@ if ISOLATED_TEST:
         t,p=test.resolve(),production.resolve()
         if t==p or p in t.parents or t in p.parents:raise RuntimeError("Isolated test directory overlaps production")
 REFRESH_UPSTREAM_TIMEOUT = 150
-BRIDGE_VERSION = "2.82"
-BRIDGE_VERSION_CODE = 82
+BRIDGE_VERSION = "2.83"
+BRIDGE_VERSION_CODE = 83
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -70,7 +70,7 @@ def http_json(url, *, form=None, obj=None, bearer=None, timeout=70, method=None)
         if timeout==REFRESH_UPSTREAM_TIMEOUT and (isinstance(e,TimeoutError) or isinstance(getattr(e,"reason",None),TimeoutError)):
             raise APIError(504,{"error":{"code":"PRONUNCIATION_REFRESH_TIMEOUT","message":"Pronunciation correction took too long. Retry this sentence; existing audio was kept."}}) from None
         raise APIError(503,{"error":"OpenReader is unavailable. Open Desktop and try again."}) from None
-def discover():
+def discover_desktop():
     try: port=int(PORT_FILE.read_text().strip())
     except (OSError, ValueError): raise APIError(503,{"error":"Start OpenReader Desktop first."})
     if not 1<=port<=65535: raise APIError(503,{"error":"OpenReader port is invalid."})
@@ -89,6 +89,106 @@ def discover():
         if not str(meta.get(name,"")).startswith(base+"/api/auth/"):
             raise APIError(503,{"error":"Unexpected OpenReader OAuth endpoint."})
     return base,resource,meta
+# Recovery is a local, opt-in manager setting. The paired phone can signal
+# demand, but can never provide a path or arguments. No passive poll wakes it.
+DESKTOP_RECOVERY = threading.local()
+DESKTOP_RECOVERY_LOCK = threading.Lock()
+DESKTOP_RECOVERY_ATTEMPTS = []
+DESKTOP_RECOVERY_PATHS = frozenset((
+    "/v1/phone/download-plan", "/v1/phone/download-start", "/v1/phone/start",
+    "/v1/phone/background-start", "/v1/phone/background-ready",
+    "/v1/phone/refresh-preview", "/v1/phone/refresh-segment",
+    "/v1/phone/segment-tick", "/v1/phone/tick",
+))
+def desktop_recovery_config():
+    if ISOLATED_TEST or os.name != "nt":return None
+    try:
+        path=STATE/"desktop-recovery.json"
+        if path.stat().st_size>4096:return None
+        data=read_json(path)
+        raw=data.get("executable")
+        if data.get("enabled") is not True or not isinstance(raw,str):return None
+        if not re.fullmatch(r"[A-Za-z]:[\\/].+",raw) or raw.startswith("\\\\"):return None
+        exe=Path(raw).resolve(strict=True)
+        if not exe.is_file() or exe.name.casefold()!="openreader desktop.exe" or not re.fullmatch(r"[A-Za-z]:[\\/].+",str(exe)):return None
+        return exe
+    except (OSError,ValueError,TypeError,AttributeError):return None
+
+def desktop_process_running():
+    # Toolhelp is read-only and available to a non-admin Windows process.
+    # Return unknown on any enumeration failure, never assume absence.
+    if os.name!="nt":return None
+    import ctypes
+    from ctypes import wintypes
+    class ProcessEntry(ctypes.Structure):
+        _fields_=[("dwSize",wintypes.DWORD),("cntUsage",wintypes.DWORD),
+                  ("th32ProcessID",wintypes.DWORD),("th32DefaultHeapID",ctypes.c_size_t),
+                  ("th32ModuleID",wintypes.DWORD),("cntThreads",wintypes.DWORD),
+                  ("th32ParentProcessID",wintypes.DWORD),("pcPriClassBase",wintypes.LONG),
+                  ("dwFlags",wintypes.DWORD),("szExeFile",wintypes.WCHAR*260)]
+    try:
+        kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+        create=kernel.CreateToolhelp32Snapshot
+        create.argtypes=[wintypes.DWORD,wintypes.DWORD];create.restype=wintypes.HANDLE
+        first=kernel.Process32FirstW;next_=kernel.Process32NextW
+        for fn in (first,next_):
+            fn.argtypes=[wintypes.HANDLE,ctypes.POINTER(ProcessEntry)];fn.restype=wintypes.BOOL
+        close=kernel.CloseHandle;close.argtypes=[wintypes.HANDLE];close.restype=wintypes.BOOL
+        handle=create(2,0)
+        if not handle or handle==ctypes.c_void_p(-1).value:return None
+        try:
+            row=ProcessEntry();row.dwSize=ctypes.sizeof(row)
+            if not first(handle,ctypes.byref(row)):return None
+            while True:
+                if row.szExeFile.casefold()=="openreader desktop.exe":return True
+                if not next_(handle,ctypes.byref(row)):
+                    return False if ctypes.get_last_error()==18 else None
+        finally:close(handle)
+    except (OSError,ValueError,AttributeError):return None
+
+def desktop_port_busy():
+    # Never launch a competing service into a profile with a live listener.
+    try:port=int(PORT_FILE.read_text().strip())
+    except FileNotFoundError:return False
+    except (OSError,ValueError):return True
+    if not 1<=port<=65535:return True
+    try:
+        with socket.create_connection(("127.0.0.1",port),timeout=.5):return True
+    except ConnectionRefusedError:return False
+    except OSError:return True
+
+def request_desktop_recovery():
+    if not getattr(DESKTOP_RECOVERY,"demand",False) or ISOLATED_TEST:return False
+    exe=desktop_recovery_config()
+    if exe is None:return False
+    if not DESKTOP_RECOVERY_LOCK.acquire(blocking=False):return False
+    try:
+        ensure_not_maintaining()
+        now=time.monotonic()
+        DESKTOP_RECOVERY_ATTEMPTS[:]=[t for t in DESKTOP_RECOVERY_ATTEMPTS if now-t<1800]
+        if len(DESKTOP_RECOVERY_ATTEMPTS)>=3 or (DESKTOP_RECOVERY_ATTEMPTS and now-DESKTOP_RECOVERY_ATTEMPTS[-1]<120):return False
+        if desktop_port_busy() or desktop_process_running() is not False:return False
+        # The local configuration is rechecked immediately before launch.
+        if desktop_recovery_config()!=exe:return False
+        ensure_not_maintaining()
+        DESKTOP_RECOVERY_ATTEMPTS.append(now)
+        try:
+            subprocess.Popen([str(exe),"--user-data-dir="+str(PORT_FILE.parent)],cwd=str(exe.parent),
+                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess,"CREATE_NEW_PROCESS_GROUP",0))
+        except OSError:return False
+        return True
+    finally:DESKTOP_RECOVERY_LOCK.release()
+
+def discover():
+    try:return discover_desktop()
+    except APIError as error:
+        # Do not retry/replay any upstream mutation. The phone's existing
+        # 503 retry resumes from its durable checkpoint after startup.
+        if error.status==503 and request_desktop_recovery():
+            raise APIError(503,{"error":"OpenReader Desktop is starting. Retry shortly."}) from None
+        raise
+
 def authorize():
     base,resource,meta=discover()
     client=http_json(meta["registration_endpoint"],obj={"client_name":"OpenReader Remote","application_type":"native","redirect_uris":[f"http://127.0.0.1:{BRIDGE_PORT}/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:device_code"],"response_types":["code"],"scope":SCOPES,"resources":[resource]})
@@ -597,7 +697,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             audio=re.fullmatch(r"/v1/phone/audio/([A-Za-z0-9_-]{32})",self.path)
             if self.command=="GET" and audio:
                 PHONE.relay(self,audio.group(1));return
-            self.answer(200,dispatch(self.command,self.path,body))
+            # Scope wake permission to this authenticated demand request only.
+            # Status, update, browsing, pause/stop, and malformed/non-POST calls
+            # never start Desktop. The route validates the request before api().
+            DESKTOP_RECOVERY.demand=self.command=="POST" and self.path in DESKTOP_RECOVERY_PATHS and isinstance(body,dict)
+            try:self.answer(200,dispatch(self.command,self.path,body))
+            finally:DESKTOP_RECOVERY.demand=False
         except (socket.timeout,BrokenPipeError,ConnectionResetError): return
         except APIError as e: self.answer(e.status,e.data)
         except (ValueError,TypeError): self.answer(400,{"error":"Invalid request"})

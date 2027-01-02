@@ -17,7 +17,7 @@ using Microsoft.Win32;
 
 namespace OpenReaderRemote {
 static partial class Setup {
-    const string Version="2.9", ExeName="OpenReader-Remote-Setup.exe";
+    const string Version="2.10", ExeName="OpenReader-Remote-Setup.exe";
     const int MinimumBridgeCode=26;
     static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
     static string ProgramDir { get { return CurrentProgramDir(); } }
@@ -269,6 +269,11 @@ static partial class Setup {
             menu.Items.Add("Stop managed bridge",null,(a,b)=>RunAction(()=>Append(StopBridge())));
             menu.Items.Add("Check for bridge update",null,(a,b)=>RunAction(()=>CheckUpdate()));
             menu.Items.Add("Install checked version",null,(a,b)=>RunAction(()=>LocalUpdate()));
+            menu.Items.Add("Configure Desktop auto-reopen...",null,(a,b)=>ConfigureDesktopRecovery());
+            menu.Items.Add("Disable Desktop auto-reopen",null,(a,b)=>RunAction(()=>{
+                AtomicWrite(DesktopRecoveryFile(),EncodeJSON(new{enabled=false}));
+                Append("Desktop auto-reopen disabled.");
+            }));
             menu.Items.Add("Exit manager",null,(a,b)=>ExitManager());
             tray.ContextMenuStrip=menu;tray.DoubleClick+=(a,b)=>RestoreWindow();
             FormClosing+=(a,b)=>{if(!exiting&&b.CloseReason==CloseReason.UserClosing){b.Cancel=true;Hide();tray.ShowBalloonTip(2000,"OpenReader Remote","Manager remains active in the system tray.",ToolTipIcon.Info);}};
@@ -279,6 +284,26 @@ static partial class Setup {
                 else{authorizationCheckPending=true;TickManager();}
             };
 
+        }
+        static string DesktopRecoveryFile(){return Path.Combine(Local,"OpenReaderRemote","desktop-recovery.json");}
+        void ConfigureDesktopRecovery(){
+            if(busy)return;
+            using(var dialog=new OpenFileDialog{Title="Choose the OpenReader Desktop executable to reopen on active phone demand",
+                Filter="OpenReader Desktop executable|OpenReader Desktop.exe",CheckFileExists=true,Multiselect=false}){
+                try{
+                    var prior=ReadObject(DesktopRecoveryFile(),4096);
+                    string old=TextValue(Get(prior,"executable"));
+                    if(File.Exists(old))dialog.FileName=old;
+                }catch{}
+                if(dialog.ShowDialog()!=DialogResult.OK)return;
+                string exe=Path.GetFullPath(dialog.FileName);
+                if(!Regex.IsMatch(exe,@"^[A-Za-z]:\\")||!String.Equals(Path.GetFileName(exe),"OpenReader Desktop.exe",StringComparison.OrdinalIgnoreCase)){
+                    MessageBox.Show("Select a local OpenReader Desktop.exe.","Desktop auto-reopen");return;
+                }
+                if(MessageBox.Show("Automatically reopen this Desktop executable when a paired phone actively needs rendering or playback? Passive status checks will not reopen it. You can disable this at any time from the tray.\n\n"+exe,
+                    "Enable Desktop auto-reopen",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                RunAction(()=>{AtomicWrite(DesktopRecoveryFile(),EncodeJSON(new{enabled=true,executable=exe}));Append("Desktop auto-reopen enabled for active phone demand.");});
+            }
         }
         void Ui(Action a){if(IsDisposed)return; if(InvokeRequired)BeginInvoke(a);else a();}
         void Append(string s){Ui(()=>{log.AppendText(s+Environment.NewLine);});}

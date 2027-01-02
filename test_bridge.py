@@ -77,6 +77,71 @@ for path in ('/v1/update','/v1/bridge/update','/v1/bridge/maintenance'):
  def test_not_proxy(self):
   for method,path in [("GET","/api/auth"),("GET","/v1/documents"),("POST","/v1/books"),("GET","/v1/chapters/../../auth")]:
    with self.assertRaises(bridge.APIError):bridge.dispatch(method,path)
+ def test_desktop_recovery_requires_demand_and_safe_process_state(self):
+  exe=Path("test")/"OpenReader Desktop.exe"
+  with patch.object(bridge,"desktop_recovery_config",return_value=exe),patch.object(bridge,"ensure_not_maintaining"),patch.object(bridge,"desktop_port_busy",return_value=False) as port,patch.object(bridge,"desktop_process_running",return_value=False) as running,patch.object(bridge.subprocess,"Popen") as start,patch.object(bridge,"DESKTOP_RECOVERY_ATTEMPTS",[]),patch.object(bridge,"ISOLATED_TEST",False):
+   bridge.DESKTOP_RECOVERY.demand=False
+   try:
+    self.assertFalse(bridge.request_desktop_recovery());start.assert_not_called()
+    bridge.DESKTOP_RECOVERY.demand=True
+    for value in (True,None):
+     running.return_value=value
+     self.assertFalse(bridge.request_desktop_recovery())
+    running.return_value=False;port.return_value=True
+    self.assertFalse(bridge.request_desktop_recovery());start.assert_not_called()
+    port.return_value=False
+    with patch.object(bridge,"ISOLATED_TEST",True):self.assertFalse(bridge.request_desktop_recovery())
+    with patch.object(bridge,"desktop_recovery_config",return_value=None):self.assertFalse(bridge.request_desktop_recovery())
+    with patch.object(bridge,"ensure_not_maintaining",side_effect=bridge.APIError(503,{})):
+     with self.assertRaises(bridge.APIError):bridge.request_desktop_recovery()
+    self.assertTrue(bridge.request_desktop_recovery())
+    args=start.call_args.args[0]
+    self.assertEqual(args,[str(exe),"--user-data-dir="+str(bridge.PORT_FILE.parent)])
+    self.assertFalse(bridge.request_desktop_recovery());start.assert_called_once()
+   finally:bridge.DESKTOP_RECOVERY.demand=False
+
+ def test_desktop_recovery_bounded_concurrent_and_crash_limit(self):
+  exe=Path("test")/"OpenReader Desktop.exe"
+  with patch.object(bridge,"desktop_recovery_config",return_value=exe),patch.object(bridge,"ensure_not_maintaining"),patch.object(bridge,"desktop_port_busy",return_value=False),patch.object(bridge,"desktop_process_running",return_value=False),patch.object(bridge.subprocess,"Popen",side_effect=OSError("test")) as start,patch.object(bridge,"DESKTOP_RECOVERY_ATTEMPTS",[]),patch.object(bridge,"ISOLATED_TEST",False),patch.object(bridge.time,"monotonic") as clock:
+   bridge.DESKTOP_RECOVERY.demand=True
+   try:
+    clock.return_value=100
+    with bridge.DESKTOP_RECOVERY_LOCK:self.assertFalse(bridge.request_desktop_recovery())
+    for value in (100,110,220,340,500):
+     clock.return_value=value;self.assertFalse(bridge.request_desktop_recovery())
+    self.assertEqual(start.call_count,3)
+    clock.return_value=2000;self.assertFalse(bridge.request_desktop_recovery())
+    self.assertEqual(start.call_count,4)
+   finally:bridge.DESKTOP_RECOVERY.demand=False
+
+ def test_desktop_recovery_authenticated_demand_routes(self):
+  exe=Path("test")/"OpenReader Desktop.exe"
+  def missing(*args,**kwargs):raise bridge.APIError(503,{"error":"Desktop unavailable"})
+  with tempfile.TemporaryDirectory() as d,patch.object(bridge,"STATE",Path(d)),patch.object(bridge,"discover_desktop",side_effect=missing),patch.object(bridge,"desktop_recovery_config",return_value=exe),patch.object(bridge,"ensure_not_maintaining"),patch.object(bridge,"desktop_port_busy",return_value=False),patch.object(bridge,"desktop_process_running",return_value=False),patch.object(bridge.subprocess,"Popen") as start,patch.object(bridge,"DESKTOP_RECOVERY_ATTEMPTS",[]),patch.object(bridge,"ISOLATED_TEST",False):
+   ser=bridge.BoundedBridgeServer(("127.0.0.1",0),bridge.Handler)
+   t=threading.Thread(target=ser.serve_forever,daemon=True);t.start()
+   base="http://127.0.0.1:"+str(ser.server_port)
+   bearer="Bearer "+bridge.key()
+   def request(path,body=None,auth=bearer):
+    data=None if body is None else json.dumps(body).encode()
+    return urllib.request.urlopen(urllib.request.Request(base+path,data=data,headers={"Authorization":auth,"Content-Type":"application/json"}),timeout=3)
+   try:
+    for path,body,auth,status in [
+     ("/v1/phone/download-plan",{"documentId":"a"*64},"Bearer bad",401),
+     ("/v1/status",None,bearer,503),
+     ("/v1/phone/download-plan",{"documentId":"bad"},bearer,400),
+     ("/v1/phone/prepare",{"documentId":"a"*64},bearer,503),
+     ("/v1/phone/download-plan",None,bearer,400),
+    ]:
+     with self.assertRaises(urllib.error.HTTPError) as caught:request(path,body,auth)
+     self.assertEqual(caught.exception.code,status)
+    start.assert_not_called()
+    for _ in range(2):
+     with self.assertRaises(urllib.error.HTTPError) as caught:request("/v1/phone/download-plan",{"documentId":"a"*64})
+     self.assertEqual(caught.exception.code,503)
+    start.assert_called_once()
+   finally:ser.shutdown();ser.server_close();t.join()
+
  def test_pairing_gate(self):
   with tempfile.TemporaryDirectory() as d,patch.object(bridge,"STATE",Path(d)),patch.object(bridge,"dispatch",return_value={"ok":True}) as dispatch:
    ser=bridge.http.server.ThreadingHTTPServer(("127.0.0.1",0),bridge.Handler)

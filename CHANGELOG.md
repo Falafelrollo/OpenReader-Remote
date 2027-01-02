@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.83 (development preview)
+- Optional PC Desktop auto-reopen on active phone downloads, refresh or streaming. Windows tray manager 2.10 lets you choose the executable (including a fork) or disable recovery. Passive status polls never start Desktop, and duplicate launches or repeated crash loops are guarded. Requires PC bridge 2.83 and the optional new manager for configuring the policy.
+
 ## 2.82 (development preview)
 - Background downloads stay connected while a PC render or chapter export is genuinely queued. Active renders still time out if progress stops. The phone displays the queue wait and records safe, specific stall diagnostics. Update the PC bridge to 2.82 for this fix.
 
