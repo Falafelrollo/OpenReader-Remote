@@ -142,6 +142,40 @@ for path in ('/v1/update','/v1/bridge/update','/v1/bridge/maintenance'):
     start.assert_called_once()
    finally:ser.shutdown();ser.server_close();t.join()
 
+ def test_desktop_recovery_explicit_queue_demand_not_checkpoint(self):
+  exe=Path("test")/"OpenReader Desktop.exe"
+  def missing(*args,**kwargs):raise bridge.APIError(503,{"error":"Desktop unavailable"})
+  with tempfile.TemporaryDirectory() as d,patch.object(bridge,"STATE",Path(d)),patch.object(bridge,"discover_desktop",side_effect=missing),patch.object(bridge,"desktop_recovery_config",return_value=exe),patch.object(bridge,"ensure_not_maintaining"),patch.object(bridge,"desktop_port_busy",return_value=False),patch.object(bridge,"desktop_process_running",return_value=False),patch.object(bridge.subprocess,"Popen") as start,patch.object(bridge,"DESKTOP_RECOVERY_ATTEMPTS",[]),patch.object(bridge,"ISOLATED_TEST",False):
+   # Force real Handler scope to be tested even with a valid checkpoint token.
+   original=bridge.dispatch
+   def dispatch(method,path,body):
+    if path in ("/v1/phone/segment-tick","/v1/phone/tick","/v1/phone/stop"):
+     return bridge.discover()
+    return original(method,path,body)
+   with patch.object(bridge,"dispatch",side_effect=dispatch),patch.object(bridge.PHONE,"segment_relay",side_effect=lambda *a:bridge.discover()),patch.object(bridge.BACKGROUND,"relay",side_effect=lambda *a:bridge.discover()):
+    ser=bridge.BoundedBridgeServer(("127.0.0.1",0),bridge.Handler)
+    t=threading.Thread(target=ser.serve_forever,daemon=True);t.start()
+    base="http://127.0.0.1:"+str(ser.server_port)
+    def request(path,body=None):
+     data=None if body is None else json.dumps(body).encode()
+     return urllib.request.urlopen(urllib.request.Request(base+path,data=data,headers={"Authorization":"Bearer "+bridge.key(),"Content-Type":"application/json"}),timeout=3)
+    try:
+     for path,body,status in [
+      ("/v1/chapters/"+"a"*64,None,503),
+      ("/v1/phone/segment/"+"a"*32+"/1",None,503),
+      ("/v1/phone/background-segment/"+"a"*32+"/1",None,503),
+      ("/v1/phone/segment-tick",{"token":"a"*32,"ordinal":1},503),
+      ("/v1/phone/tick",{"token":"a"*32,"positionMs":50},503),
+      ("/v1/phone/stop",{"token":"a"*32},503),
+      ("/v1/phone/desktop-demand",{"reason":"download","executable":"evil"},400),
+     ]:
+      with self.assertRaises(urllib.error.HTTPError) as caught:request(path,body)
+      self.assertEqual(caught.exception.code,status,path)
+     start.assert_not_called()
+     with self.assertRaises(urllib.error.HTTPError) as caught:request("/v1/phone/desktop-demand",{"reason":"download"})
+     self.assertEqual(caught.exception.code,503);start.assert_called_once()
+    finally:ser.shutdown();ser.server_close();t.join()
+
  def test_pairing_gate(self):
   with tempfile.TemporaryDirectory() as d,patch.object(bridge,"STATE",Path(d)),patch.object(bridge,"dispatch",return_value={"ok":True}) as dispatch:
    ser=bridge.http.server.ThreadingHTTPServer(("127.0.0.1",0),bridge.Handler)

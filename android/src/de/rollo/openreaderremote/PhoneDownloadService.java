@@ -357,6 +357,11 @@ public final class PhoneDownloadService extends Service {
         int seconds=DownloadRetryPolicy.backoffSeconds(failures);
         diagnostic("PC unavailable: "+reason+"; retry in "+seconds+"s");
         publish(true,"Waiting for PC connection - retry in "+seconds+"s",done,range.total());
+        // Metadata GETs and segment relays are normally passive/validated
+        // reads. Only the live queue can send explicit demand on an outage.
+        if(DownloadRetryPolicy.requestDesktopRecovery(reason,cancelled||destroyed,api.cache.offline(),
+            location.equals(api.cache.selectedLocation())))api.requestDesktopRecovery();
+
         // After sustained outages allow Android to sleep between the slower
         // attempts rather than holding the processor awake indefinitely.
         retrySleep(api,location,seconds*1000L,failures>8);

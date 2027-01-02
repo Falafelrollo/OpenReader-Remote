@@ -98,7 +98,7 @@ DESKTOP_RECOVERY_PATHS = frozenset((
     "/v1/phone/download-plan", "/v1/phone/download-start", "/v1/phone/start",
     "/v1/phone/background-start", "/v1/phone/background-ready",
     "/v1/phone/refresh-preview", "/v1/phone/refresh-segment",
-    "/v1/phone/segment-tick", "/v1/phone/tick",
+    "/v1/phone/desktop-demand",
 ))
 def desktop_recovery_config():
     if ISOLATED_TEST or os.name != "nt":return None
@@ -591,6 +591,13 @@ def dispatch(method,path,body=None):
         ident=match.group(1)
         if method=="GET":return voice_details(ident)
         if method=="POST":return change_voice(ident,body)
+    if path=="/v1/phone/desktop-demand":
+        # Explicit recovery nudge from an active download after a read/relay
+        # outage. Check readiness without touching reader state or any job.
+        if method!="POST" or body!={"reason":"download"}:raise APIError(400,{"error":"Invalid Desktop demand request"})
+        ensure_not_maintaining()
+        discover()
+        return {"ready":True}
     if path in ("/v1/phone/refresh-preview","/v1/phone/refresh-segment"):
         if method!="POST":raise APIError(400,{"error":"Invalid refresh request"})
         return REFRESH.preview(body) if path.endswith("refresh-preview") else REFRESH.render(body)

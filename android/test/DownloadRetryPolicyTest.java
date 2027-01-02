@@ -34,6 +34,13 @@ public class DownloadRetryPolicyTest {
         yes(DownloadRetryPolicy.restartInterruptedExport(409,"OpenReader background rendering stopped. Resume the download."));
         yes(!DownloadRetryPolicy.restartInterruptedExport(409,"Export audio does not match the selected book and voice."));
         yes(!DownloadRetryPolicy.restartInterruptedExport(409,"OpenReader background rendering made no progress for 10 minutes. Resume the download."));
+        yes(DownloadRetryPolicy.requestDesktopRecovery("HTTP 503",false,false,true));
+        yes(DownloadRetryPolicy.requestDesktopRecovery("HTTP 502",false,false,true));
+        for(String error:new String[]{"HTTP 409","HTTP 401","HTTP 429","HTTP 504","connection timed out"})
+            yes(!DownloadRetryPolicy.requestDesktopRecovery(error,false,false,true));
+        yes(!DownloadRetryPolicy.requestDesktopRecovery("HTTP 503",true,false,true));
+        yes(!DownloadRetryPolicy.requestDesktopRecovery("HTTP 503",false,true,true));
+        yes(!DownloadRetryPolicy.requestDesktopRecovery("HTTP 503",false,false,false));
         System.out.println(n+" bounded integrity, sustained network recovery, queue-handoff and pause safety checks passed");
     }
 }

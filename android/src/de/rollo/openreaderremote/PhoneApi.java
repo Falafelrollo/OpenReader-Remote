@@ -189,6 +189,13 @@ final class PhoneApi {
             if(!retired&&!cache.offline())cache.rememberText(cacheHost,documentId,r);return r;
         }catch(Exception e){if(!connectionUnavailable(e))throw e;noteUnavailable();return cache.textWindow(cacheHost,documentId,ordinal);}
     }
+    private volatile boolean desktopDemandUnsupported;
+    void requestDesktopRecovery(){
+        if(desktopDemandUnsupported||retired||offline||cache.offline())return;
+        try{req("/v1/phone/desktop-demand",data("reason","download"),8000,3000);}
+        catch(HttpError e){if(e.status==404||e.status==405)desktopDemandUnsupported=true;}
+        catch(Exception ignored){} // The normal download retry owns progress.
+    }
     JSONObject heartbeat(JSONObject body)throws Exception{return req("/v1/phone/segment-tick",body,12000);}
     void closeDownload(String token,boolean background)throws Exception{req(background?"/v1/phone/background-stop":"/v1/phone/stop",data("token",token),8000,4000);}
     JSONObject req(String path,JSONObject body)throws Exception{return req(path,body,75000);}

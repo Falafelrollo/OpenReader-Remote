@@ -24,6 +24,11 @@ final class DownloadRetryPolicy {
         String m=error==null?"":error.trim().toLowerCase(Locale.ROOT);
         return m.isEmpty()||m.equals("server http 502")||m.equals("bad gateway")||m.equals("audio segment unavailable (http 502)");
     }
+    /** Only an active download receiving a gateway/desktop-service outage
+     * asks explicitly to reopen Desktop; never library, pause or checkpoint. */
+    static boolean requestDesktopRecovery(String reason,boolean cancelled,boolean offline,boolean storageMatches){
+        return !cancelled&&!offline&&storageMatches&&("HTTP 503".equals(reason)||"HTTP 502".equals(reason));
+    }
     static int backoffSeconds(int failures){
         return new int[]{3,5,10,20,30,60}[Math.max(0,Math.min(5,failures-1))];
     }
