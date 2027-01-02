@@ -21,6 +21,28 @@ public final class BridgeUpdateStateTest {
             check(!new BridgeUpdateState(true,true,"2.21","available","2.20","").canInstall());
             check(new BridgeUpdateState(true,true,"2.22","error","2.23","").canCheck());
             check(!new BridgeUpdateState(true,true,"2.22","error","2.23","").canInstall());
+            // A transient/legacy false manager reply receives bounded GET probes.
+            BridgeUpdateState unknown=new BridgeUpdateState(false,false,"2.21","idle","","Unreadable",false);
+            BridgeUpdateState legacyMissing=new BridgeUpdateState(false,false,"2.21","idle","","");
+            BridgeUpdateState.ManagerProbe probe=new BridgeUpdateState.ManagerProbe();
+            check(probe.shouldRetry(unknown));check(probe.shouldRetry(legacyMissing));
+            check(!probe.shouldRetry(unknown));check(!probe.shouldRetry(legacyMissing));
+            check(!probe.shouldRetry(available));check(probe.shouldRetry(unknown)); // valid response resets budget
+            BridgeUpdateState spoofed=new BridgeUpdateState(true,true,"2.21","available","2.22","",false);
+            check(!spoofed.canCheck()&&!spoofed.canInstall());
+            check(!new BridgeUpdateState(true,true,"2.22","complete","","",false).completed("2.22"));
+            BridgeUpdateState unknownRequest=new BridgeUpdateState(true,true,"2.21","available","2.22","",true,false,false);
+            check(!unknownRequest.canCheck()&&!unknownRequest.canInstall());
+            check(!probe.shouldRetry(available));check(probe.shouldRetry(unknownRequest));
+            BridgeUpdateState queued=new BridgeUpdateState(true,true,"2.21","available","2.22","",true,true,true);
+            check(queued.busy()&&!queued.canCheck()&&!queued.canInstall());
+            BridgeUpdateState.OpeningCheck queuedCheck=new BridgeUpdateState.OpeningCheck();
+            check(!queuedCheck.begin(queued)&&queuedCheck.waiting());
+            queuedCheck.observe(unknownRequest,true,false,false);
+            check(queuedCheck.waiting()&&!queuedCheck.canOfferInstall(unknownRequest));
+            queuedCheck.observe(available,true,true,false);
+            check(queuedCheck.confirmed()&&queuedCheck.canOfferInstall(available));
+
             // Opening is one automatic check, not an automatic install.
             BridgeUpdateState.OpeningCheck fresh=new BridgeUpdateState.OpeningCheck();
             check(fresh.begin(available));check(!fresh.begin(available));

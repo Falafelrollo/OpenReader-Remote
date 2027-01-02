@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.86 (development preview)
+- PC bridge update status now tolerates Windows manager file replacement races and distinguishes temporarily unreadable state from a missing manager. The phone retries read-only status briefly before reporting the manager unavailable, and never repeats an uncertain update request. Update the PC bridge to 2.86; no Windows manager reinstall is required.
+
 ## 2.85 (development preview)
 - Speed up downloaded-book playback and Read-along. Verified local audio text avoids redundant saved-page file probes; Read-along uses a smaller initial window from the exact selected render before contacting the PC. Local audio preloading can overlap auto-skip text lookup without bypassing the skip decision. Partial/legacy downloads retain offline text fallback and normal continuous pagination. No PC bridge update required (2.84).
 

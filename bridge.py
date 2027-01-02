@@ -14,8 +14,8 @@ if ISOLATED_TEST:
         t,p=test.resolve(),production.resolve()
         if t==p or p in t.parents or t in p.parents:raise RuntimeError("Isolated test directory overlaps production")
 REFRESH_UPSTREAM_TIMEOUT = 150
-BRIDGE_VERSION = "2.84"
-BRIDGE_VERSION_CODE = 84
+BRIDGE_VERSION = "2.86"
+BRIDGE_VERSION_CODE = 86
 SCOPES = "reader:read reader:control documents:read documents:write audio:generate offline_access"
 MAINTENANCE_LOCK = threading.RLock()
 MAINTENANCE_UNTIL = 0.0
@@ -332,31 +332,89 @@ BACKGROUND=BackgroundBook(PHONE,api,APIError,background_read_session,background_
 def manager_dir():
     return STATE/"bridge-manager"
 
+def open_manager_text(path):
+    # The Windows tray manager publishes by File.Replace. A normal Python
+    # text handle denies FILE_SHARE_DELETE, blocking that replacement or
+    # racing its transient removal. Open this small local IPC file directly
+    # and allow the same sharing as the manager's own reader. Never change
+    # the general credential/cache file policy.
+    if os.name!="nt":return path.open("r",encoding="utf-8")
+    import ctypes, msvcrt
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    create=kernel.CreateFileW
+    create.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+    create.restype=wintypes.HANDLE
+    close=kernel.CloseHandle
+    close.argtypes=[wintypes.HANDLE]
+    close.restype=wintypes.BOOL
+    handle=create(str(path),0x80000000,7,None,3,0x80,None) # GENERIC_READ, share read/write/delete, OPEN_EXISTING
+    if handle==wintypes.HANDLE(-1).value:raise ctypes.WinError(ctypes.get_last_error())
+    try:fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
+    except BaseException:
+        close(handle)
+        raise
+    try:return os.fdopen(fd,"r",encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+
+def read_manager_text_once(path):
+    with open_manager_text(path) as f:value=f.read(65537)
+    if len(value)>65536:raise ValueError("Manager record too large")
+    return value
+
+def read_manager_record(path, decode, default=None, *, retry_missing=True, short_missing=False):
+    # Bound retries (300 ms total sleep) to local file-read races. A missing
+    # file on every attempt is distinct from an unreadable/malformed record.
+    # No last-good status cache: stale data must never authorize a request.
+    error=None
+    for attempt,delay in enumerate((0,0.02,0.04,0.08,0.16)):
+        if delay:time.sleep(delay)
+        try:return decode(read_manager_text_once(path))
+        except FileNotFoundError:
+            if error is None and (not retry_missing or short_missing and attempt>=1):return default
+        except (OSError,ValueError) as e:error=e
+    if error is not None:raise error
+    return default
+
+def read_manager_json(path, *, retry_missing=True, short_missing=False):
+    def decode(text):
+        value=json.loads(text)
+        if not isinstance(value,dict):raise ValueError("Invalid manager record")
+        return value
+    return read_manager_record(path,decode,retry_missing=retry_missing,short_missing=short_missing)
+
+def manager_pending():
+    try:
+        existing=read_manager_json(manager_dir()/"request.json")
+        if existing is None or existing=={}:return False
+        if not isinstance(existing.get("id"),str) or not re.fullmatch(r"[a-f0-9]{32}",existing["id"]) or type(existing.get("created")) not in (int,float):raise ValueError("Invalid request")
+        if not -5<=time.time()-existing["created"]<=300:return False
+        handled=read_manager_record(manager_dir()/"last-request.txt",str.strip,"")
+        return existing["id"]!=handled
+    except (OSError,ValueError):return None
+
 def manager_status():
     # Only small, fixed, non-private values from the local manager are exposed.
-    now=time.time()
     # Read pending before status: the manager publishes checking before
     # consuming the request ID, so a consumed terminal result is fresh.
-    pending=None
+    pending=manager_pending()
+    known=True
     try:
-        existing=read_json(manager_dir()/"request.json")
-        try:handled=(manager_dir()/"last-request.txt").read_text(encoding="utf-8").strip()
-        except FileNotFoundError:handled=""
-        if not isinstance(existing,dict):raise ValueError("Invalid request")
-        if existing and (not isinstance(existing.get("id"),str) or not re.fullmatch(r"[a-f0-9]{32}",existing["id"]) or type(existing.get("created")) not in (int,float)):raise ValueError("Invalid request")
-        pending=bool(existing and existing.get("id")!=handled and -5<=now-existing["created"]<=300)
-    except (OSError,ValueError,TypeError,AttributeError):pass
-    try:
-        raw=read_json(manager_dir()/"status.json")
+        raw=read_manager_json(manager_dir()/"status.json")
+        if raw is None:raw={}
+        elif type(raw.get("managed")) is not bool or not isinstance(raw.get("version"),str) or type(raw.get("updated")) not in (int,float):
+            raise ValueError("Invalid manager status")
         stamp=raw.get("updated")
-        online=type(stamp) in (int,float) and -5<=now-stamp<=15
+        online=type(stamp) in (int,float) and -5<=time.time()-stamp<=15
         managed=raw.get("managed") is True and raw.get("version")==BRIDGE_VERSION
         state=raw.get("state") if managed and online and raw.get("state") in ("idle","checking","available","waiting","installing","complete","error") else "idle"
         available=raw.get("availableVersion")
         if not managed or not online or not isinstance(available,str) or not VERSION.fullmatch(available):available=None
         summary=raw.get("message") if managed and online else None
     except (OSError,ValueError,TypeError,AttributeError):
-        online=managed=False;state="idle";available=None;summary=None
+        known=False;online=managed=False;state="idle";available=None;summary=None
     messages={
         "idle":"PC bridge is ready.",
         "checking":"The PC is checking GitHub Releases.",
@@ -369,7 +427,8 @@ def manager_status():
     message=messages[state] if managed else "Open the new Windows bridge manager on the PC. It must own the running bridge."
     if managed and not online:message="The PC bridge manager is not running. Reopen it from Windows."
     elif summary in ("Bridge is up to date.","Update failed; previous bridge restored.","Update failed; automatic rollback needs PC attention.","Could not verify the bridge release.","Bridge update failed. Check the PC manager."):message=summary
-    return {"managed":managed,"version":BRIDGE_VERSION,"managerOnline":online,"state":state,"availableVersion":available,"message":message,"requestPending":pending}
+    if not known:message="PC manager status is temporarily unavailable. Try again shortly."
+    return {"managed":managed,"version":BRIDGE_VERSION,"managerOnline":online,"state":state,"availableVersion":available,"message":message,"requestPending":pending,"statusKnown":known}
 
 def manager_request(body):
     if not isinstance(body,dict) or body.get("action") not in ("check","install"):
@@ -379,6 +438,7 @@ def manager_request(body):
         raise APIError(400,{"error":"Invalid bridge update request"})
     with LOCK:
         status=manager_status()
+        if not status["statusKnown"]:raise APIError(409,{"error":"PC manager status is temporarily unavailable. Refresh before requesting an update."})
         if not status["managed"] or not status["managerOnline"]:raise APIError(409,{"error":"Install and run the Windows bridge manager first."})
         if status["state"] in ("checking","waiting","installing"):
             raise APIError(409,{"error":"A bridge update is already in progress."})
@@ -388,14 +448,12 @@ def manager_request(body):
                 raise APIError(409,{"error":"Check for updates again before installing."})
             if tuple(map(int,target.split(".")))<=tuple(map(int,BRIDGE_VERSION.split("."))):
                 raise APIError(400,{"error":"Bridge downgrade is not allowed."})
-        pending=manager_dir()/"request.json"
-        existing=read_json(pending)
-        # The manager records a consumed request ID before running the action.
-        try:handled=(manager_dir()/"last-request.txt").read_text(encoding="utf-8").strip()
-        except OSError:handled=""
-        if isinstance(existing,dict) and existing.get("id")!=handled and type(existing.get("created")) in (int,float) and -5<=time.time()-existing["created"]<=300:
-            raise APIError(409,{"error":"A bridge update request is waiting for the PC manager."})
-        save_json(pending,{"id":secrets.token_hex(16),"action":action,"version":target,"created":time.time()})
+        # Re-read pending after the status snapshot. An unreadable request
+        # or handled-ID record must never let a second mutation overwrite it.
+        if status["requestPending"] is not False or manager_pending() is not False:
+            raise APIError(409,{"error":"A bridge update request is waiting for the PC manager or could not be verified."})
+        try:save_json(manager_dir()/"request.json",{"id":secrets.token_hex(16),"action":action,"version":target,"created":time.time()})
+        except OSError:raise APIError(503,{"error":"PC manager request could not be confirmed. Refresh status before trying again."}) from None
         status["state"]="checking" if action=="check" else "waiting"
         status["message"]="Bridge update request sent to the PC."
         status["requestPending"]=True
@@ -410,7 +468,7 @@ def maintenance(body):
     global MAINTENANCE_UNTIL
     if not isinstance(body,dict) or set(body)!={"managerKey","action"} or body.get("action") not in ("lock","unlock"):
         raise APIError(400,{"error":"Invalid maintenance request"})
-    try:local=read_json(manager_dir()/"manager.json").get("key")
+    try:local=(read_manager_json(manager_dir()/"manager.json",retry_missing=False) or {}).get("key")
     except (OSError,ValueError,AttributeError):local=None
     supplied=body.get("managerKey")
     if not isinstance(local,str) or not isinstance(supplied,str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}",local) or not hmac.compare_digest(local,supplied):
@@ -430,8 +488,22 @@ def maintenance(body):
         return {"locked":True}
 
 def ensure_not_maintaining():
-    try:until=read_json(manager_dir()/"maintenance.json").get("until",0)
-    except (OSError,ValueError,TypeError,AttributeError):until=0
+    try:
+        path=manager_dir()/"maintenance.json"
+        record=read_manager_json(path,retry_missing=False)
+        if record is None:
+            # A managed bridge can start while its persisted maintenance gate
+            # is being atomically replaced. Retry a missing record whenever
+            # the manager's directory is present. A genuinely absent record
+            # only adds one 20 ms re-probe, not the longer error retry budget;
+            # a standalone bridge without a manager directory need not wait.
+            try:manager_dir().stat()
+            except FileNotFoundError:pass
+            else:record=read_manager_json(path,short_missing=True)
+        until=0 if record is None else record.get("until")
+        if type(until) not in (int,float):raise ValueError("Invalid maintenance record")
+    except (OSError,ValueError,TypeError,AttributeError):
+        raise APIError(503,{"error":"PC bridge maintenance status is temporarily unavailable. Try again shortly."}) from None
     pending=type(until) in (int,float) and 0<until-time.time()<=65
     if pending or time.monotonic()<MAINTENANCE_UNTIL:
         raise APIError(503,{"error":"PC bridge maintenance is underway. Try again shortly."})

@@ -1,5 +1,5 @@
 """Isolated bridge manager/voice contract regression tests, no live PC or book access."""
-import json, tempfile, time, threading, unittest, urllib.request, urllib.error
+import json, os, tempfile, time, threading, unittest, urllib.request, urllib.error
 from pathlib import Path
 from unittest.mock import patch, Mock
 import bridge
@@ -23,18 +23,157 @@ class ManagementTests(unittest.TestCase):
         status={"managed":True,"version":bridge.BRIDGE_VERSION,"updated":time.time(),"state":"available","availableVersion":NEXT_VERSION,"message":"private hidden"}
         status.update(changes);bridge.save_json(bridge.manager_dir()/"status.json",status)
     def test_manager_status_and_freshness(self):
-        self.assertFalse(bridge.dispatch("GET","/v1/bridge/update")["managed"])
+        missing=bridge.dispatch("GET","/v1/bridge/update")
+        self.assertTrue(missing["statusKnown"]);self.assertFalse(missing["managed"]);self.assertFalse(missing["managerOnline"])
         self.status()
         result=bridge.dispatch("GET","/v1/bridge/update")
-        self.assertTrue(result["managed"]);self.assertEqual(result["availableVersion"],NEXT_VERSION)
+        self.assertTrue(result["statusKnown"]);self.assertTrue(result["managed"]);self.assertEqual(result["availableVersion"],NEXT_VERSION)
         self.assertNotIn("private hidden",str(result))
-        self.status(updated=time.time()-60);self.assertFalse(bridge.manager_status()["managerOnline"])
+        self.status(updated=time.time()-60);stale=bridge.manager_status()
+        self.assertTrue(stale["statusKnown"]);self.assertTrue(stale["managed"]);self.assertFalse(stale["managerOnline"]);self.assertIsNone(stale["availableVersion"])
         self.status(managed=False);self.assertFalse(bridge.manager_status()["managed"])
         self.status(version="1.0");self.assertFalse(bridge.manager_status()["managed"])
+        self.status(updated="invalid");malformed=bridge.manager_status()
+        self.assertFalse(malformed["statusKnown"]);self.assertIsNone(malformed["availableVersion"])
         health=bridge.dispatch("GET","/v1/bridge/health")
         self.assertEqual(health,{"ok":True,"version":bridge.BRIDGE_VERSION,"bridgeId":bridge.bridge_identity()})
         bridge.save_json(self.state/"pairing.json",{"key":"x"*43})
         self.assertEqual(bridge.bridge_identity(),health["bridgeId"])
+    def test_manager_status_recovers_transient_reads_and_never_uses_stale_status(self):
+        self.status()
+        path=bridge.manager_dir()/"status.json"
+        original=bridge.read_manager_text_once
+        errors=[PermissionError("sharing violation"),FileNotFoundError("replacement gap"),TimeoutError("temporary"),ValueError("temporary JSON")]
+        def flaky(candidate):
+            if candidate==path and errors:raise errors.pop(0)
+            return original(candidate)
+        with patch.object(bridge,"read_manager_text_once",side_effect=flaky),patch.object(bridge.time,"sleep") as pause:
+            r=bridge.manager_status()
+            self.assertTrue(r["statusKnown"]);self.assertTrue(r["managed"]);self.assertEqual(r["availableVersion"],NEXT_VERSION)
+            self.assertFalse(errors)
+            self.assertLessEqual(sum(call.args[0] for call in pause.call_args_list),0.61)
+        def unavailable(candidate):
+            if candidate==path:raise PermissionError("locked")
+            return original(candidate)
+        with patch.object(bridge,"read_manager_text_once",side_effect=unavailable),patch.object(bridge.time,"sleep"):
+            r=bridge.manager_status()
+            self.assertFalse(r["statusKnown"]);self.assertFalse(r["managed"]);self.assertFalse(r["managerOnline"]);self.assertIsNone(r["availableVersion"])
+            with self.assertRaises(bridge.APIError) as error:bridge.manager_request({"action":"install","version":NEXT_VERSION})
+            self.assertEqual(error.exception.status,409)
+            self.assertFalse((bridge.manager_dir()/"request.json").exists())
+        path.write_text("{half",encoding="utf-8")
+        with patch.object(bridge.time,"sleep"):
+            self.assertFalse(bridge.manager_status()["statusKnown"])
+
+    def test_pending_read_failures_never_overwrite_an_unconfirmed_request(self):
+        self.status()
+        request=bridge.manager_dir()/"request.json"
+        handled=bridge.manager_dir()/"last-request.txt"
+        bridge.save_json(request,{"id":"a"*32,"created":time.time(),"action":"check","version":None})
+        before=request.read_bytes()
+        original=bridge.read_manager_text_once
+        for path in (request,handled):
+            def unavailable(candidate):
+                if candidate==path:raise PermissionError("locked")
+                return original(candidate)
+            with patch.object(bridge,"read_manager_text_once",side_effect=unavailable),patch.object(bridge.time,"sleep"):
+                self.assertIsNone(bridge.manager_status()["requestPending"])
+                with self.assertRaises(bridge.APIError) as error:bridge.manager_request({"action":"check"})
+                self.assertEqual(error.exception.status,409)
+                self.assertEqual(request.read_bytes(),before)
+        self.assertTrue(bridge.manager_status()["requestPending"])
+        handled.write_text("a"*32,encoding="utf-8")
+        self.assertFalse(bridge.manager_status()["requestPending"])
+        self.assertEqual(bridge.manager_request({"action":"check"})["state"],"checking")
+
+    def test_managed_maintenance_missing_race_at_fresh_process(self):
+        # A truly standalone bridge has no manager directory and can proceed
+        # without sleeping; the manager's own installation marker changes this.
+        with patch.object(bridge.time,"sleep") as pause:
+            bridge.ensure_not_maintaining();pause.assert_not_called()
+        bridge.save_json(bridge.manager_dir()/"manager.json",{"key":KEY})
+        for _ in range(3):
+            with patch.object(bridge.time,"sleep") as pause:
+                bridge.ensure_not_maintaining()
+                self.assertGreater(sum(c.args[0] for c in pause.call_args_list),0)
+                self.assertLessEqual(sum(c.args[0] for c in pause.call_args_list),0.03)
+        bridge.save_json(bridge.manager_dir()/"maintenance.json",{"until":time.time()+30})
+        original=bridge.read_manager_text_once
+        misses=[FileNotFoundError("replacement gap"),FileNotFoundError("replacement still underway")]
+        def race(path):
+            if path.name=="maintenance.json" and misses:raise misses.pop(0)
+            return original(path)
+        self.assertEqual(bridge.MAINTENANCE_UNTIL,0) # simulated fresh process
+        with patch.object(bridge,"read_manager_text_once",side_effect=race),patch.object(bridge.time,"sleep"):
+            with self.assertRaises(bridge.APIError) as blocked:bridge.ensure_not_maintaining()
+        self.assertEqual(blocked.exception.status,503);self.assertFalse(misses)
+
+    def test_unreadable_manager_key_and_maintenance_fail_closed(self):
+        bridge.save_json(bridge.manager_dir()/"manager.json",{"key":KEY})
+        bridge.save_json(bridge.manager_dir()/"maintenance.json",{"until":time.time()+30})
+        original=bridge.read_manager_text_once
+        def unavailable(candidate):
+            if candidate.name in ("manager.json","maintenance.json"):raise PermissionError("locked")
+            return original(candidate)
+        with patch.object(bridge,"read_manager_text_once",side_effect=unavailable),patch.object(bridge.time,"sleep"):
+            with self.assertRaises(bridge.APIError) as denied:bridge.maintenance({"managerKey":KEY,"action":"unlock"})
+            self.assertEqual(denied.exception.status,403)
+            with self.assertRaises(bridge.APIError) as blocked:bridge.ensure_not_maintaining()
+            self.assertEqual(blocked.exception.status,503)
+        self.assertGreater(bridge.read_json(bridge.manager_dir()/"maintenance.json")["until"],time.time())
+
+    @unittest.skipUnless(os.name=="nt","Windows file sharing semantics")
+    def test_actual_windows_manager_replace_and_retry(self):
+        import ctypes
+        from ctypes import wintypes
+        kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+        create=kernel.CreateFileW
+        create.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+        create.restype=wintypes.HANDLE
+        close=kernel.CloseHandle
+        close.argtypes=[wintypes.HANDLE];close.restype=wintypes.BOOL
+        replace=kernel.ReplaceFileW
+        replace.argtypes=[wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.LPCWSTR,wintypes.DWORD,wintypes.LPVOID,wintypes.LPVOID]
+        replace.restype=wintypes.BOOL
+        self.status()
+        p=bridge.manager_dir()/"status.json"
+        temp=p.with_name("status.new")
+        raw=bridge.read_json(p)
+        temp.write_text(json.dumps({**raw,"state":"checking","availableVersion":None}),encoding="utf-8")
+        # Same ReplaceFileW call used by .NET File.Replace. It succeeds while
+        # our safe read handle is open, and old/new snapshots stay coherent.
+        with bridge.open_manager_text(p) as old:
+            self.assertTrue(replace(str(p),str(temp),None,0,None,None),ctypes.get_last_error())
+            self.assertEqual(json.load(old)["state"],"available")
+        self.assertEqual(bridge.manager_status()["state"],"checking")
+        h=create(str(p),0x80000000,0,None,3,0x80,None)
+        self.assertNotEqual(h,wintypes.HANDLE(-1).value)
+        encountered=threading.Event();released=threading.Event();result=[];errors=[]
+        original=bridge.read_manager_text_once
+        def read_during_lock(candidate):
+            try:return original(candidate)
+            except PermissionError:
+                if candidate==p:
+                    encountered.set()
+                    if not released.wait(3):raise AssertionError("test lock not released")
+                raise
+        def query():
+            try:result.append(bridge.manager_status())
+            except BaseException as e:errors.append(e)
+        worker=threading.Thread(target=query)
+        with patch.object(bridge,"read_manager_text_once",side_effect=read_during_lock):
+            worker.start()
+            try:
+                self.assertTrue(encountered.wait(3),"did not reproduce Windows sharing conflict")
+            finally:
+                close(h)
+                try:self.status()
+                finally:released.set()
+                worker.join(5)
+        self.assertFalse(worker.is_alive());self.assertFalse(errors)
+        self.assertTrue(result[0]["statusKnown"]);self.assertTrue(result[0]["managed"])
+        self.assertEqual(result[0]["state"],"available")
+
     def test_manager_requests(self):
         self.status()
         with self.assertRaises(bridge.APIError):bridge.manager_request({"action":"install","version":OTHER_VERSION})

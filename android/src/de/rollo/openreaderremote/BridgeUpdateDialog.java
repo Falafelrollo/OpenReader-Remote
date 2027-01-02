@@ -28,8 +28,9 @@ final class BridgeUpdateDialog {
     private TextView heading,description;
     private ProgressBar progress;
     private BridgeUpdateState state;
-    private boolean closed,inFlight,installRequested,confirmingInstall;
+    private boolean closed,inFlight,installRequested,confirmingInstall,managerStatusRetry;
     private final BridgeUpdateState.OpeningCheck openingCheck=new BridgeUpdateState.OpeningCheck();
+    private final BridgeUpdateState.ManagerProbe managerProbe=new BridgeUpdateState.ManagerProbe();
     private String installVersion="";
     private long watchUntil,checkUntil;
     private final Runnable poll=()->request(null);
@@ -95,10 +96,15 @@ final class BridgeUpdateDialog {
         worker.submit(()->{
             try{
                 JSONObject raw=api.bridgeUpdate(command);
+                final boolean pendingPresent=raw.has("requestPending");
+                final boolean pendingKnown=raw.opt("requestPending") instanceof Boolean;
+                final boolean pending=pendingKnown&&raw.optBoolean("requestPending",false);
+                // Old bridges omit this field. Explicit null/malformed state
+                // is different: do not offer a mutation until it is known.
+                final boolean statusKnown=!raw.has("statusKnown")||Boolean.TRUE.equals(raw.opt("statusKnown"));
                 BridgeUpdateState next=new BridgeUpdateState(raw.optBoolean("managed"),raw.optBoolean("managerOnline"),
-                    raw.optString("version",""),raw.optString("state",""),raw.isNull("availableVersion")?"":raw.optString("availableVersion",""),raw.optString("message",""));
-                final boolean pendingKnown=raw.has("requestPending")&&!raw.isNull("requestPending");
-                final boolean pending=raw.optBoolean("requestPending",false);
+                    raw.optString("version",""),raw.optString("state",""),raw.isNull("availableVersion")?"":raw.optString("availableVersion",""),raw.optString("message",""),
+                    statusKnown,!pendingPresent||pendingKnown,pending);
                 ui.post(()->{if(closed)return;inFlight=false;render(next,command==null,pendingKnown,pending);});
             }catch(Exception e){
                 ui.post(()->{if(closed)return;inFlight=false;unavailable(e,command!=null);});
@@ -106,8 +112,17 @@ final class BridgeUpdateDialog {
         });
     }
     private void render(BridgeUpdateState next,boolean authoritative,boolean pendingKnown,boolean pending){
-        state=next;
         long now=SystemClock.elapsedRealtime();
+        // Older bridges reported a transient Windows replacement/read error
+        // as managed=false. Probe GET only, before beginning or timing out the
+        // opening check. A failed status can never offer Install.
+        managerStatusRetry=managerProbe.shouldRetry(next);
+        if(managerStatusRetry){
+            state=null;heading.setText("Reading PC manager status...");
+            description.setText("The manager status is temporarily unavailable. Checking again.");
+            buttons();ui.postDelayed(poll,350);return;
+        }
+        state=next;
         if(!openingCheck.started()){
             boolean submit=openingCheck.begin(next);
             if(submit){heading.setText(next.version.isEmpty()?"PC bridge":"PC bridge v"+next.version);check();return;}
@@ -115,13 +130,19 @@ final class BridgeUpdateDialog {
         }else openingCheck.observe(next,authoritative,pendingKnown,pending);
         if(openingCheck.waiting()&&now>=checkUntil)openingCheck.timeout();
         if(next.busy()&&!openingCheck.waiting()&&!openingCheck.timedOut())watchUntil=Math.max(watchUntil,now+180000);
-        if(!next.managed){
+        if(!next.statusKnown||!next.requestKnown||!next.managed){
             if(installRequested&&now<watchUntil){
                 heading.setText("Reconnecting to the updated bridge...");
                 description.setText("The Windows manager may still be verifying its new bridge. Please keep playback paused.");
             }else{
-                installRequested=false;openingCheck.timeout();watchUntil=0;heading.setText("Bridge manager not installed");
-                description.setText("Install or open the new Windows setup manager on your PC. Your existing bridge can keep running until you migrate it. The Android app update is separate.");
+                installRequested=false;openingCheck.timeout();watchUntil=0;
+                if(!next.statusKnown||!next.requestKnown){
+                    heading.setText("PC manager status temporarily unavailable");
+                    description.setText("The PC manager's status could not be read. Reopen this screen to retry. Do not start another update while one may be running.");
+                }else{
+                    heading.setText("Bridge manager not detected");
+                    description.setText("Install or open the Windows setup manager on your PC. It must own the running bridge. The Android app update is separate.");
+                }
             }
         }else if(!next.online){
             if(!installRequested)openingCheck.timeout();
@@ -164,6 +185,7 @@ final class BridgeUpdateDialog {
         buttons();schedule();
     }
     private void unavailable(Exception failure,boolean submitted){
+        managerStatusRetry=false;
         boolean watching=installRequested||openingCheck.waiting()||(state!=null&&state.busy()&&!openingCheck.timedOut())||SystemClock.elapsedRealtime()<watchUntil;
         boolean oldBridge=failure instanceof PhoneApi.HttpError&&((PhoneApi.HttpError)failure).status==404;
         boolean unauthorized=failure instanceof PhoneApi.HttpError&&((PhoneApi.HttpError)failure).status==401;
@@ -205,7 +227,7 @@ final class BridgeUpdateDialog {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(offer?"Install":"Done");
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setVisibility(offer?View.VISIBLE:View.GONE);
-        progress.setVisibility(inFlight||installRequested||openingCheck.waiting()||state!=null&&state.busy()&&!openingCheck.timedOut()?View.VISIBLE:View.GONE);
+        progress.setVisibility(inFlight||managerStatusRetry||installRequested||openingCheck.waiting()||state!=null&&state.busy()&&!openingCheck.timedOut()?View.VISIBLE:View.GONE);
     }
     void close(){
         if(closed)return;closed=true;ui.removeCallbacksAndMessages(null);worker.shutdownNow();
