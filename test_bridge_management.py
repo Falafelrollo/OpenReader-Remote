@@ -39,6 +39,33 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(health,{"ok":True,"version":bridge.BRIDGE_VERSION,"bridgeId":bridge.bridge_identity()})
         bridge.save_json(self.state/"pairing.json",{"key":"x"*43})
         self.assertEqual(bridge.bridge_identity(),health["bridgeId"])
+    def test_fresh_manager_record_with_missing_or_unknown_state_is_not_authoritative(self):
+        path=bridge.manager_dir()/"status.json"
+        for state in (None,"future-state",[],{}):
+            with self.subTest(state=state),patch.object(bridge.time,"sleep"):
+                self.status(state=state)
+                if state is None:
+                    raw=bridge.read_json(path);raw.pop("state");bridge.save_json(path,raw)
+                result=bridge.manager_status()
+                self.assertFalse(result["statusKnown"]);self.assertFalse(result["managed"]);self.assertIsNone(result["availableVersion"])
+                with self.assertRaises(bridge.APIError) as denied:bridge.manager_request({"action":"check"})
+                self.assertEqual(denied.exception.status,409)
+                self.assertFalse((bridge.manager_dir()/"request.json").exists())
+        self.status(updated=float("nan"))
+        with patch.object(bridge.time,"sleep"):
+            self.assertFalse(bridge.manager_status()["statusKnown"])
+
+    def test_nonfinite_pending_timestamp_is_unknown(self):
+        self.status()
+        path=bridge.manager_dir()/"request.json"
+        for value in (float("nan"),float("inf"),float("-inf"),10**400):
+            with self.subTest(value=value),patch.object(bridge.time,"sleep"):
+                bridge.save_json(path,{"id":"a"*32,"created":value,"action":"check","version":None})
+                before=path.read_bytes()
+                self.assertIsNone(bridge.manager_status()["requestPending"])
+                with self.assertRaises(bridge.APIError) as denied:bridge.manager_request({"action":"check"})
+                self.assertEqual(denied.exception.status,409);self.assertEqual(path.read_bytes(),before)
+
     def test_manager_status_recovers_transient_reads_and_never_uses_stale_status(self):
         self.status()
         path=bridge.manager_dir()/"status.json"
@@ -107,6 +134,17 @@ class ManagementTests(unittest.TestCase):
         with patch.object(bridge,"read_manager_text_once",side_effect=race),patch.object(bridge.time,"sleep"):
             with self.assertRaises(bridge.APIError) as blocked:bridge.ensure_not_maintaining()
         self.assertEqual(blocked.exception.status,503);self.assertFalse(misses)
+
+    def test_persisted_nonfinite_maintenance_timestamp_fails_closed_after_restart(self):
+        self.assertEqual(bridge.MAINTENANCE_UNTIL,0) # fresh process, persisted file is authoritative
+        path=bridge.manager_dir()/"maintenance.json"
+        for until in (float("nan"),float("inf"),float("-inf"),10**400):
+            with self.subTest(until=until):
+                bridge.save_json(path,{"until":until})
+                with self.assertRaises(bridge.APIError) as blocked:bridge.ensure_not_maintaining()
+                self.assertEqual(blocked.exception.status,503)
+        bridge.save_json(path,{"until":time.time()-1});bridge.ensure_not_maintaining()
+        bridge.save_json(path,{"until":0});bridge.ensure_not_maintaining()
 
     def test_unreadable_manager_key_and_maintenance_fail_closed(self):
         bridge.save_json(bridge.manager_dir()/"manager.json",{"key":KEY})

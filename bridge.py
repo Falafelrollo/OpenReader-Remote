@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, subprocess, hashlib, hmac, http.server, json, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
+import argparse, subprocess, hashlib, hmac, http.server, json, math, os, re, secrets, socket, threading, time, urllib.error, urllib.parse, urllib.request, webbrowser
 from pathlib import Path
 
 # Explicit process-only test mode. Never fall back to the installed profile.
@@ -385,11 +385,18 @@ def read_manager_json(path, *, retry_missing=True, short_missing=False):
         return value
     return read_manager_record(path,decode,retry_missing=retry_missing,short_missing=short_missing)
 
+def valid_manager_timestamp(value):
+    # JSON's Python decoder accepts non-standard NaN/Infinity tokens. Treat
+    # these (and integers too large for a finite float) as unknown, not stale.
+    if type(value) not in (int,float):return False
+    try:return math.isfinite(value)
+    except OverflowError:return False
+
 def manager_pending():
     try:
         existing=read_manager_json(manager_dir()/"request.json")
         if existing is None or existing=={}:return False
-        if not isinstance(existing.get("id"),str) or not re.fullmatch(r"[a-f0-9]{32}",existing["id"]) or type(existing.get("created")) not in (int,float):raise ValueError("Invalid request")
+        if not isinstance(existing.get("id"),str) or not re.fullmatch(r"[a-f0-9]{32}",existing["id"]) or not valid_manager_timestamp(existing.get("created")):raise ValueError("Invalid request")
         if not -5<=time.time()-existing["created"]<=300:return False
         handled=read_manager_record(manager_dir()/"last-request.txt",str.strip,"")
         return existing["id"]!=handled
@@ -404,12 +411,14 @@ def manager_status():
     try:
         raw=read_manager_json(manager_dir()/"status.json")
         if raw is None:raw={}
-        elif type(raw.get("managed")) is not bool or not isinstance(raw.get("version"),str) or type(raw.get("updated")) not in (int,float):
+        elif (type(raw.get("managed")) is not bool or not isinstance(raw.get("version"),str)
+              or not valid_manager_timestamp(raw.get("updated"))
+              or raw.get("state") not in ("idle","checking","available","waiting","installing","complete","error")):
             raise ValueError("Invalid manager status")
         stamp=raw.get("updated")
         online=type(stamp) in (int,float) and -5<=time.time()-stamp<=15
         managed=raw.get("managed") is True and raw.get("version")==BRIDGE_VERSION
-        state=raw.get("state") if managed and online and raw.get("state") in ("idle","checking","available","waiting","installing","complete","error") else "idle"
+        state=raw["state"] if managed and online else "idle"
         available=raw.get("availableVersion")
         if not managed or not online or not isinstance(available,str) or not VERSION.fullmatch(available):available=None
         summary=raw.get("message") if managed and online else None
@@ -501,7 +510,7 @@ def ensure_not_maintaining():
             except FileNotFoundError:pass
             else:record=read_manager_json(path,short_missing=True)
         until=0 if record is None else record.get("until")
-        if type(until) not in (int,float):raise ValueError("Invalid maintenance record")
+        if not valid_manager_timestamp(until):raise ValueError("Invalid maintenance record")
     except (OSError,ValueError,TypeError,AttributeError):
         raise APIError(503,{"error":"PC bridge maintenance status is temporarily unavailable. Try again shortly."}) from None
     pending=type(until) in (int,float) and 0<until-time.time()<=65
