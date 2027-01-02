@@ -1,0 +1,143 @@
+name: Publish signed Android and Windows bridge v2.83
+on:
+  push:
+    branches: [release/v2.83]
+permissions:
+  contents: read
+concurrency:
+  group: openreader-bridge-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a97e2b9513186296f0a1b6c508c8cf5778ef0cc8
+          persist-credentials: false
+      - name: Build and verify Windows setup
+        shell: pwsh
+        run: |
+          python -B build_windows_setup.py --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Windows setup tests failed' }
+      - name: Verify and publish signed assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $source='a97e2b9513186296f0a1b6c508c8cf5778ef0cc8'
+          if((git rev-parse HEAD) -ne $source -or (git rev-parse 'HEAD^{tree}') -ne 'be0216c041f9ce64e4cf1d1d5facf52ed2535fef'){throw 'Source tree mismatch'}
+          function FetchBlob($sha,$dest,$digest,$size) {
+            $data=gh api "repos/$($env:GITHUB_REPOSITORY)/git/blobs/$sha" --jq .content
+            if($LASTEXITCODE -ne 0){throw 'Asset blob download failed'}
+            [IO.File]::WriteAllBytes((Join-Path (Get-Location) $dest),[Convert]::FromBase64String(($data -join "")))
+            if((Get-FileHash $dest -Algorithm SHA256).Hash.ToLowerInvariant() -ne $digest -or (Get-Item $dest).Length -ne $size){throw "Asset mismatch: $dest"}
+          }
+          FetchBlob e1a88ff61620d230ce9338dbd399473b00422ebb 'OpenReader-Remote.apk' 'bda009fe596fc79871e0eafa7784f70c32ab56bbe470c45e62223fe5ff626f74' 283848
+          FetchBlob 973900f8daea3f19abc86b8a5345e04e4a731f72 'update.json' '6e982c19d37118846e140fb65a390e8b2cc242131bfa042e973218b51d94bb1e' 230
+          FetchBlob acbafdd991dde2745f66efcc70245afcbdce4a42 'OpenReader-Bridge.zip' '77ca5fcb30e6c82bdfb5b61d821574a5fab7e7c9a6a381d9ee3b90d7081c711a' 28887
+          FetchBlob c41a3a7d88534624dbf79c748c5fa6f56d6b7d49 'bridge-channel.json' '91daf5e5a50ed7ba3dc3d442a2e37685b7982170fb7293be656f3f79344048f2' 725
+          $app=Get-Content update.json -Raw|ConvertFrom-Json
+          if($app.versionCode -ne 87 -or $app.versionName -ne '2.83' -or $app.package -ne 'de.rollo.openreaderremote' -or $app.commit -ne $source -or $app.size -ne 283848 -or $app.sha256 -ne 'bda009fe596fc79871e0eafa7784f70c32ab56bbe470c45e62223fe5ff626f74'){throw 'APK metadata mismatch'}
+          $publicText=Get-Content windows/BridgeReleaseKey.cs -Raw
+          if($publicText -notmatch 'CertificateBase64\s*=\s*"([A-Za-z0-9+/=]+)"'){throw 'Public signing certificate missing'}
+          $certBytes=[Convert]::FromBase64String($Matches[1])
+          $certHash=[Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($certBytes)).ToLowerInvariant()
+          if($certHash -ne 'a7b7c819653e8ec6837c4196707b1ee672af8a05b48e66f5ec74f1470af462e2'){throw 'Unexpected bridge certificate'}
+          $cert=[System.Security.Cryptography.X509Certificates.X509Certificate2]::new($certBytes)
+          $rsa=[System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
+          function ReadSignedManifest($path) {
+            $envelope=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
+            $payload=[Convert]::FromBase64String($envelope.payload)
+            $sig=[Convert]::FromBase64String($envelope.signature)
+            if(-not $rsa.VerifyData($payload,$sig,[System.Security.Cryptography.HashAlgorithmName]::SHA256,[System.Security.Cryptography.RSASignaturePadding]::Pkcs1)){throw 'Invalid bridge manifest signature'}
+            $manifest=[Text.Encoding]::UTF8.GetString($payload)|ConvertFrom-Json
+            if($manifest.versionCode -isnot [long] -and $manifest.versionCode -isnot [int]){throw 'Invalid bridge version code'}
+            if($manifest.versionCode -lt 1 -or $manifest.tag -ne ('v'+$manifest.version)){throw 'Invalid bridge manifest version'}
+            return $manifest
+          }
+          $bridge=ReadSignedManifest 'bridge-channel.json'
+          if($bridge.versionCode -ne 83 -or $bridge.version -ne '2.83' -or $bridge.tag -ne 'v2.83' -or $bridge.sha256 -ne '77ca5fcb30e6c82bdfb5b61d821574a5fab7e7c9a6a381d9ee3b90d7081c711a' -or $bridge.size -ne 28887){throw 'Bridge metadata mismatch'}
+          # Verify only the three permitted script files, and their source bytes.
+          function NormalizeText([byte[]]$bytes) {
+            $s=[Text.UTF8Encoding]::new($false,$true).GetString($bytes)
+            if($s.Length -gt 0 -and $s[0] -eq [char]0xFEFF){$s=$s.Substring(1)}
+            return $s.Replace(([string][char]13+[char]10),[string][char]10)
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive=[IO.Compression.ZipFile]::OpenRead((Join-Path (Get-Location) 'OpenReader-Bridge.zip'))
+          try {
+            $names=@('bridge.py','phone_stream.py','update_channel.py')
+            if((($archive.Entries.FullName|Sort-Object)-join ',') -cne ($names-join ',')){throw 'Unexpected bridge bundle files'}
+            foreach($name in $names){
+              $stream=$archive.GetEntry($name).Open()
+              $buffer=[IO.MemoryStream]::new()
+              try {$stream.CopyTo($buffer); if((NormalizeText $buffer.ToArray()) -cne (NormalizeText ([IO.File]::ReadAllBytes((Join-Path (Get-Location) $name))))){throw "Bridge source mismatch: $name"}} finally {$stream.Dispose();$buffer.Dispose()}
+            }
+          } finally {$archive.Dispose()}
+          # Never publish over or roll back a newer immutable version or stable channel.
+          function GuardLatest {
+            $latest=gh api "repos/$($env:GITHUB_REPOSITORY)/releases/latest" --jq .tag_name
+            if($LASTEXITCODE -ne 0 -or $latest -notmatch '^v([0-9]+\.[0-9]+(?:\.[0-9]+)?)$'){throw 'Cannot determine current Android release'}
+            if([version]$Matches[1] -gt [version]'2.83'){throw 'Newer Android version already published; refusing downgrade'}
+            $main=gh api "repos/$($env:GITHUB_REPOSITORY)/commits/main" --jq .sha
+            if($LASTEXITCODE -ne 0 -or $main -ne $source){throw 'Main changed; refusing stale release'}
+          }
+          GuardLatest
+          $channelDir=Join-Path $env:RUNNER_TEMP 'reader-v283-existing-channel'
+          New-Item -ItemType Directory -Path $channelDir -Force|Out-Null
+          gh release download bridge-channel --repo $env:GITHUB_REPOSITORY --pattern bridge-channel.json --dir $channelDir
+          if($LASTEXITCODE -ne 0){throw 'Existing channel cannot be verified; refusing overwrite'}
+          $oldPath=Join-Path $channelDir 'bridge-channel.json'
+          $old=ReadSignedManifest $oldPath
+          $channelHash=(Get-FileHash $oldPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $previousChannel='5039ff92779e6590d4b8e4628ec01d740c38114957df9138c9278e2cb43fad17'
+          $newChannel='91daf5e5a50ed7ba3dc3d442a2e37685b7982170fb7293be656f3f79344048f2'
+          if(($channelHash -eq $previousChannel -and $old.versionCode -ne 82) -or ($channelHash -eq $newChannel -and $old.versionCode -ne 83) -or ($channelHash -ne $previousChannel -and $channelHash -ne $newChannel)){throw 'Unexpected stable channel; refusing overwrite'}
+          GuardLatest
+          $rsa.Dispose();$cert.Dispose()
+          $exe='android/build/windows-setup/OpenReader-Remote-Setup.exe'
+          $digest=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'OpenReader-Remote-Setup.exe.sha256'),"$digest  OpenReader-Remote-Setup.exe"+[Environment]::NewLine,[Text.UTF8Encoding]::new($false))
+          gh release view v2.83 --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
+          if($LASTEXITCODE -ne 0){
+            gh release create v2.83 OpenReader-Remote.apk update.json OpenReader-Bridge.zip bridge-channel.json LICENSE NOTICE $exe OpenReader-Remote-Setup.exe.sha256 --repo $env:GITHUB_REPOSITORY --target $source --title 'OpenReader Remote v2.83' --notes 'Optional demand-based Desktop auto-recovery, configured in Windows tray manager 2.10. Active phone downloads and playback can request reopening the selected OpenReader Desktop executable; passive browsing, pause and checkpoint saves never launch it. Recovery is rate-limited and avoids duplicate processes. Update Android and PC bridge to v2.83; install the optional manager to configure auto-reopen. 68 Python tests, 48 Android JVM programs, eight hosted CI jobs and independent re-review passed; live device recovery pending.' --latest=false
+            if($LASTEXITCODE -ne 0){throw 'Versioned release failed'}
+          }
+          $tagSource=gh api "repos/$($env:GITHUB_REPOSITORY)/commits/v2.83" --jq .sha
+          if($LASTEXITCODE -ne 0 -or $tagSource -ne $source){throw 'Version tag does not match approved source'}
+          $verify=Join-Path $env:RUNNER_TEMP 'reader-v283-verify'
+          New-Item -ItemType Directory -Path $verify -Force|Out-Null
+          gh release download v2.83 --repo $env:GITHUB_REPOSITORY --pattern OpenReader-Remote.apk --pattern update.json --pattern OpenReader-Bridge.zip --pattern bridge-channel.json --pattern OpenReader-Remote-Setup.exe --pattern OpenReader-Remote-Setup.exe.sha256 --dir $verify
+          if($LASTEXITCODE -ne 0){throw 'Published versioned release could not be verified'}
+          if((Get-FileHash (Join-Path $verify 'OpenReader-Remote.apk') -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'bda009fe596fc79871e0eafa7784f70c32ab56bbe470c45e62223fe5ff626f74'){throw 'Published OpenReader-Remote.apk mismatch'}
+          if((Get-FileHash (Join-Path $verify 'update.json') -Algorithm SHA256).Hash.ToLowerInvariant() -ne '6e982c19d37118846e140fb65a390e8b2cc242131bfa042e973218b51d94bb1e'){throw 'Published update.json mismatch'}
+          if((Get-FileHash (Join-Path $verify 'OpenReader-Bridge.zip') -Algorithm SHA256).Hash.ToLowerInvariant() -ne '77ca5fcb30e6c82bdfb5b61d821574a5fab7e7c9a6a381d9ee3b90d7081c711a'){throw 'Published OpenReader-Bridge.zip mismatch'}
+          if((Get-FileHash (Join-Path $verify 'bridge-channel.json') -Algorithm SHA256).Hash.ToLowerInvariant() -ne '91daf5e5a50ed7ba3dc3d442a2e37685b7982170fb7293be656f3f79344048f2'){throw 'Published bridge-channel.json mismatch'}
+          $installedChecksum=(Get-Content (Join-Path $verify 'OpenReader-Remote-Setup.exe.sha256') -Raw).Trim().Split(' ')[0]
+          if((Get-FileHash (Join-Path $verify 'OpenReader-Remote-Setup.exe') -Algorithm SHA256).Hash.ToLowerInvariant() -ne $installedChecksum){throw 'Published setup checksum mismatch'}
+          GuardLatest
+          $before=Join-Path $env:RUNNER_TEMP ('reader-v283-before-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $before|Out-Null
+          gh release download bridge-channel --repo $env:GITHUB_REPOSITORY --pattern bridge-channel.json --dir $before
+          if($LASTEXITCODE -ne 0){throw 'Stable channel recheck failed'}
+          $current=(Get-FileHash (Join-Path $before 'bridge-channel.json') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($current -ne $previousChannel -and $current -ne $newChannel){throw 'Stable channel changed'}
+          if($current -eq $previousChannel) {
+            gh release upload bridge-channel bridge-channel.json --repo $env:GITHUB_REPOSITORY --clobber
+            if($LASTEXITCODE -ne 0){throw 'Bridge channel publish failed'}
+          }
+          $channelVerify=Join-Path $env:RUNNER_TEMP 'reader-v283-channel-verify'
+          New-Item -ItemType Directory -Path $channelVerify -Force|Out-Null
+          gh release download bridge-channel --repo $env:GITHUB_REPOSITORY --pattern bridge-channel.json --dir $channelVerify
+          if($LASTEXITCODE -ne 0 -or (Get-FileHash (Join-Path $channelVerify 'bridge-channel.json') -Algorithm SHA256).Hash.ToLowerInvariant() -ne '91daf5e5a50ed7ba3dc3d442a2e37685b7982170fb7293be656f3f79344048f2'){throw 'Published channel manifest mismatch'}
+          GuardLatest
+          gh release edit v2.83 --repo $env:GITHUB_REPOSITORY --latest
+          if($LASTEXITCODE -ne 0){throw 'Android latest promotion failed'}
+          $published=gh api "repos/$($env:GITHUB_REPOSITORY)/releases/latest" --jq .tag_name
+          if($LASTEXITCODE -ne 0 -or $published -ne 'v2.83'){throw 'Latest release verification failed'}
