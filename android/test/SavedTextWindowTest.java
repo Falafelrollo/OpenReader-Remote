@@ -13,6 +13,43 @@ public final class SavedTextWindowTest {
         check(!SavedTextWindow.sameRender(id,scope,8000,WordTiming.digest("other book"),scope,8000));
         check(!SavedTextWindow.sameRender(id,scope,8000,id,scope,7999));
         check(!SavedTextWindow.sameRender(id,"",8000,id,"",8000)); // unknown render never authorizes local-first
+        // PC connection failure with an equal-count but different cached
+        // render must not fall through to the wrong voice's local text.
+        int[] remoteCalls={0},localCalls={0},outages={0};
+        SavedTextWindow.Fetch<String> wrongLocal=()->{localCalls[0]++;
+            SavedTextWindow.requireLocalRender(id,scope,8000,id,other,8000);return "wrong";};
+        SavedTextWindow.Fetch<String> unavailable=()->{remoteCalls[0]++;
+            throw new java.net.ConnectException("PC unavailable");};
+        java.util.function.Predicate<Exception> network=e->e instanceof java.net.ConnectException;
+        Runnable noted=()->outages[0]++;
+        try{SavedTextWindow.fallback(false,false,wrongLocal,unavailable,network,noted);throw new AssertionError();}
+        catch(IOException expected){check(expected.getMessage().contains("plan changed"));}
+        check(remoteCalls[0]==1&&localCalls[0]==1&&outages[0]==1);
+        try{SavedTextWindow.fallback(false,true,wrongLocal,unavailable,network,noted);throw new AssertionError();}
+        catch(IOException expected){check(expected.getMessage().contains("plan changed"));}
+        check(remoteCalls[0]==2&&localCalls[0]==3&&outages[0]==2);
+        try{SavedTextWindow.fallback(true,false,wrongLocal,unavailable,network,noted);throw new AssertionError();}
+        catch(IOException expected){check(expected.getMessage().contains("plan changed"));}
+        check(remoteCalls[0]==2&&localCalls[0]==4); // explicit offline never makes a PC request
+        SavedTextWindow.Fetch<String> exactLocal=()->{
+            SavedTextWindow.requireLocalRender(id,scope,8000,id,scope,8000);return "matching cached";};
+        check(SavedTextWindow.fallback(false,false,exactLocal,unavailable,network,noted).equals("matching cached"));
+        check(SavedTextWindow.fallback(false,true,wrongLocal,()->"actual PC different voice",network,noted).equals("actual PC different voice"));
+        check(SavedTextWindow.fallback(false,true,exactLocal,unavailable,network,noted).equals("matching cached"));
+        // Entering RSVP after a small Read-along page must restore the full
+        // window; otherwise long bracketed notes cannot verify their ending.
+        check(ReaderTextWindow.smallInitialPage(ReaderTextWindow.REPLACE,false));
+        check(!ReaderTextWindow.smallInitialPage(ReaderTextWindow.REPLACE,true));
+        check(!ReaderTextWindow.smallInitialPage(ReaderTextWindow.LATER,true));
+        TreeMap<Integer,String> shortNote=new TreeMap<>(),fullNote=new TreeMap<>();
+        for(int n=0;n<100;n++){
+            String sentence=n==0?"[TL note: This is a long note.":n==45?"The final note sentence.]":n<45?"Continued note sentence.":"Story sentence.";
+            fullNote.put(n,sentence);if(n<40)shortNote.put(n,sentence);
+        }
+        List<String> rules=Collections.singletonList("TL note:");
+        check(!AutoSkipRules.matchingOrdinals(shortNote,100,rules).contains(1));
+        Set<Integer> fullSkip=AutoSkipRules.matchingOrdinals(fullNote,100,rules);
+        check(fullSkip.size()==46&&fullSkip.contains(0)&&fullSkip.contains(45)&&!fullSkip.contains(46));
         SavedTextWindow.Range middle=new SavedTextWindow.Range(4050,8000,20,100);
         check(middle.start==4030&&middle.end==4130&&middle.contains(4050));
         SavedTextWindow.Range initial=new SavedTextWindow.Range(4050,8000,12,40);

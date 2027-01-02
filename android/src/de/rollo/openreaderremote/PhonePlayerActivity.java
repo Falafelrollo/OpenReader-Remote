@@ -1720,7 +1720,7 @@ public class PhonePlayerActivity extends Activity {
         final String id=doc;final ArrayList<Integer> indices=new ArrayList<>();final ArrayList<String> contents=new ArrayList<>();ArrayList<String> rules=skipStore.active();java.util.Set<Integer> skippedNotes=java.util.Collections.emptySet();
         void refreshSkipped(){TreeMap<Integer,String> rows=new TreeMap<>();for(int i=0;i<indices.size();i++)rows.put(indices.get(i),contents.get(i));skippedNotes=AutoSkipRules.matchingOrdinals(rows,count,rules);}
         ListView list;FrameLayout textViewport;LinearLayout rsvpPanel;RsvpWordView rsvpWord;TextView rsvpStatus,rsvpSpeedLabel;Button playerBack;
-        boolean rsvpMode,rsvpRunning,rsvpFinished;int wpm=RsvpCursor.speed(playerPreferences().getInt("rsvp_wpm",RsvpCursor.DEFAULT_WPM));RsvpCursor cursor;
+        boolean rsvpMode,rsvpRunning,rsvpFinished,rsvpNeedsFullPage;int wpm=RsvpCursor.speed(playerPreferences().getInt("rsvp_wpm",RsvpCursor.DEFAULT_WPM));RsvpCursor cursor;
         String tokenText;java.util.List<RsvpCursor.Word> tokenWords;int tokenOrdinal=-1,shownOrdinal=-1,shownOffset=-1;long shownAt,lastRsvpSave;
         final Runnable rsvpStep=new Runnable(){public void run(){if(!rsvpMode||!rsvpRunning||closed||!resumed)return;advanceRsvp();}};
         View followSpacer,textFade;TextView caption;TransportButton playPause,prev,next;Button follow,done,chapterNav,marks,floatReader,sleepButton;SentenceAdapter adapter;
@@ -1793,7 +1793,7 @@ public class PhonePlayerActivity extends Activity {
                 RsvpCursor saved=RsvpProgressStore.load(PhonePlayerActivity.this,base,id,count);
                 RsvpCursor entry=audio!=null?RsvpCursor.fromAudio(n,audio):saved!=null&&saved.ordinal==n?saved:RsvpCursor.sentence(n);
                 if(!PhonePlaybackService.stopForRsvp(id)){Toast.makeText(PhonePlayerActivity.this,"Stop other playback first.",Toast.LENGTH_SHORT).show();return;}
-                rsvpMode=true;rsvpFinished=false;rsvpRunning=false;shownOrdinal=-1;shownOffset=-1;cursor=entry;ordinal=n;phoneResume=n;stopWordUpdates();setFollowing(true);current=-1;retryAfter=0;
+                rsvpMode=true;rsvpFinished=false;rsvpRunning=false;rsvpNeedsFullPage=true;shownOrdinal=-1;shownOffset=-1;cursor=entry;ordinal=n;phoneResume=n;stopWordUpdates();setFollowing(true);current=-1;retryAfter=0;
                 done.setText("Read along");playerBack.setVisibility(View.VISIBLE);follow.setText("Silent reading");follow.setEnabled(false);follow.setVisibility(View.GONE);list.setVisibility(View.GONE);rsvpPanel.setVisibility(View.VISIBLE);floatReader.setVisibility(View.GONE);sleepButton.setVisibility(View.GONE);rsvpWord.style(RsvpAppearance.load(PhonePlayerActivity.this,appearance));updateRsvpSpeedControls();updateTextFade();
                 saveRsvp(true);updateRsvp();
             }else{
@@ -1806,7 +1806,7 @@ public class PhonePlayerActivity extends Activity {
             long now=SystemClock.elapsedRealtime();if(durable||now-lastRsvpSave>=1000){RsvpProgressStore.save(PhonePlayerActivity.this,base,id,count,cursor,durable);if(api!=null)api.savePosition(id,renderScope,cursor.ordinal);lastRsvpSave=now;}
         }
         void seekRsvp(int n){
-            if(!rsvpMode)return;pauseRsvp();rsvpFinished=false;cursor=RsvpCursor.sentence(Math.max(0,Math.min(count-1,n)));tokenOrdinal=-1;retryAfter=0;saveRsvp(true);updateRsvp();
+            if(!rsvpMode)return;pauseRsvp();rsvpFinished=false;rsvpNeedsFullPage=true;cursor=RsvpCursor.sentence(Math.max(0,Math.min(count-1,n)));tokenOrdinal=-1;retryAfter=0;saveRsvp(true);updateRsvp();
         }
         void pauseRsvp(){
             if(!rsvpMode)return;rsvpRunning=false;h.removeCallbacks(rsvpStep);ReaderScreenSettings.window(PhonePlayerActivity.this,dialog.getWindow(),false);saveRsvp(true);if(playPause!=null)playPause.setIcon(TransportButton.Icon.PLAY,"Start silent reading");if(rsvpStatus!=null&&!rsvpFinished)rsvpStatus.setText("Paused");
@@ -1840,6 +1840,14 @@ public class PhonePlayerActivity extends Activity {
             if(!rsvpMode||cursor==null||closed||rsvpFinished)return;
             playPause.setIcon(rsvpRunning?TransportButton.Icon.PAUSE:TransportButton.Icon.PLAY,rsvpRunning?"Pause silent reading":"Start silent reading");
             int n=cursor.ordinal;caption.setText("Sentence "+(n+1)+" / "+count+"  |  RSVP");
+            // The fast Read-along first page intentionally contains less
+            // surrounding text. Before displaying or skipping any word in
+            // RSVP, restore the normal 100-sentence lookahead at the cursor.
+            if(rsvpNeedsFullPage){
+                tokenOrdinal=-1;shownOrdinal=-1;rsvpWord.word("");rsvpStatus.setText("Loading text.");
+                if(!loading&&SystemClock.elapsedRealtime()>=retryAfter)loadPage(n,ReaderTextWindow.REPLACE,n);
+                return;
+            }
             // Look up each actual sentence before advancing; never jump across a missing page.
             for(int attempts=0;attempts<100;attempts++){
                 n=cursor.ordinal;int i=indices.indexOf(n);
@@ -1987,7 +1995,8 @@ public class PhonePlayerActivity extends Activity {
         }
         void loadPage(int n,int direction,int edge){
             if(closed||loading||n<0||n>=count)return;loading=true;final int g=++loadGeneration,total=count;final PhoneApi a=api;
-            final String scope=renderScope;final boolean initial=direction==ReaderTextWindow.REPLACE;
+            final String scope=renderScope;final boolean fullRsvp=rsvpMode&&direction==ReaderTextWindow.REPLACE;
+            final boolean initial=ReaderTextWindow.smallInitialPage(direction,rsvpMode);
             if(indices.isEmpty())caption.setText("Loading text...");
             loader.submit(()->{try{
                 TreeMap<Integer,String> incoming;
@@ -2005,6 +2014,7 @@ public class PhonePlayerActivity extends Activity {
                         // render while we were reading these old records.
                         loading=false;retryAfter=0;indices.clear();contents.clear();refreshSkipped();adapter.notifyDataSetChanged();current=-1;update();return;
                     }
+                    if(fullRsvp&&rsvpMode&&cursor!=null&&cursor.ordinal==n)rsvpNeedsFullPage=false;
                     applyPage(g,page,direction);
                 });
             }catch(Exception e){runOnUiThread(()->{if(closed||g!=loadGeneration)return;loading=false;retryAfter=!id.equals(doc)||total!=count||!scope.equals(renderScope)?0:SystemClock.elapsedRealtime()+8000;caption.setText("Text unavailable. Retrying...");});}});

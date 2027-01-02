@@ -194,14 +194,8 @@ final class PhoneApi {
      * page gives first paint quickly; adjacent pages keep normal geometry. */
     JSONObject readAlongText(String id,String scope,int ordinal,int total,boolean initial)throws Exception{
         int before=initial?12:20,size=initial?40:100;
-        if(offline||cache.offline()){
-            JSONObject local=cache.textWindow(cacheHost,id,ordinal,before,size);
-            if(!id.equals(local.optString("documentId"))||total!=local.optInt("count",-1)
-                ||StoredAudio.validScope(scope)&&!scope.equals(local.optString("renderScope")))
-                throw new IOException("Reading plan changed. Reopen the book.");
-            return local; // explicit offline never requests the PC, even for gaps
-        }
-        if(StoredAudio.validScope(scope))try{
+        boolean localOnly=offline||cache.offline();
+        if(!localOnly&&StoredAudio.validScope(scope))try{
             JSONObject local=cache.textWindow(cacheHost,id,ordinal,before,size,false);
             if(SavedTextWindow.sameRender(id,scope,total,local.optString("documentId"),local.optString("renderScope"),local.optInt("count",-1))){
                 SavedTextWindow.Range range=new SavedTextWindow.Range(ordinal,total,before,size);
@@ -212,9 +206,18 @@ final class PhoneApi {
                 if(range.complete(rows))return local;
             }
         }catch(InterruptedIOException interrupted){throw interrupted;}catch(Exception ignored){}
-        // Preserve the existing PC fallback, including harmless voice-only
-        // scope changes; only the new local shortcut requires exact identity.
-        return textWindow(id,ordinal);
+        // Preserve the existing actual PC response, including harmless voice-
+        // only scope changes. All local outage and offline responses require
+        // the exact selected render, not merely the same sentence count.
+        return SavedTextWindow.fallback(localOnly||cache.offline(),recentlyUnavailable(),()->{
+            JSONObject local=cache.textWindow(cacheHost,id,ordinal,before,size);
+            SavedTextWindow.requireLocalRender(id,scope,total,local.optString("documentId"),local.optString("renderScope"),local.optInt("count",-1));
+            return local;
+        },()->{
+            JSONObject remote=req("/v1/phone/text",data("documentId",id,"ordinal",ordinal),5000);
+            if(!retired&&!cache.offline())cache.rememberText(cacheHost,id,remote);
+            return remote;
+        },PhoneApi::connectionUnavailable,this::noteUnavailable);
     }
     private volatile boolean desktopDemandUnsupported;
     void requestDesktopRecovery(){

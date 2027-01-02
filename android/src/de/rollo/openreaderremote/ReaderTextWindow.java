@@ -6,6 +6,7 @@ import java.util.TreeMap;
 /** Bounded, ordered cache of canonical sentence ordinals. */
 final class ReaderTextWindow {
     static final int REPLACE=0,EARLIER=-1,LATER=1,MAX_ROWS=400,EDGE=10;
+    static boolean smallInitialPage(int direction,boolean rsvp){return direction==REPLACE&&!rsvp;}
     static int edge(int firstVisible,int visibleCount,int size,int firstOrdinal,int lastOrdinal,int total,int direction){
         if(size<=0||firstVisible<0||firstVisible>=size||visibleCount<=0)return REPLACE;
         boolean earlier=firstOrdinal>0&&firstVisible<=EDGE;

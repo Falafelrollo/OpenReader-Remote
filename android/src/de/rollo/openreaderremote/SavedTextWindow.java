@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.Map;
 import java.util.ArrayList;
+import java.util.function.Predicate;
 import java.util.TreeMap;
 
 /** Bounded text-first reads for already downloaded sentences. */
@@ -22,6 +23,20 @@ final class SavedTextWindow {
     }
     static boolean sameRender(String id,String scope,int count,String savedId,String savedScope,int savedCount){
         return StoredAudio.validScope(scope)&&scope.equals(savedScope)&&id.equals(savedId)&&count==savedCount;
+    }
+    static void requireLocalRender(String id,String scope,int count,String savedId,String savedScope,int savedCount)throws IOException{
+        if(!sameRender(id,scope,count,savedId,savedScope,savedCount))throw new IOException("Reading plan changed. Reopen the book.");
+    }
+    interface Fetch<T> { T get()throws Exception; }
+    /** Keep network responses distinct from verified local fallbacks. A
+     * known PC outage never licenses a different cached render. */
+    static <T> T fallback(boolean offline,boolean recentOutage,Fetch<T> local,Fetch<T> remote,
+                          Predicate<Exception> connectionUnavailable,Runnable noteUnavailable)throws Exception{
+        if(offline)return local.get();
+        if(recentOutage)try{return local.get();}
+            catch(InterruptedIOException interrupted){throw interrupted;}catch(Exception ignored){}
+        try{return remote.get();}
+        catch(Exception e){if(!connectionUnavailable.test(e))throw e;noteUnavailable.run();return local.get();}
     }
     interface Record { String text(int ordinal)throws IOException; }
     interface Page { Map<Integer,String> text(int ordinal)throws IOException; }
